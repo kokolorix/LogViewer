@@ -114,6 +114,8 @@ private:
     HWND lastFocus_ = nullptr;
     DetailPane detail_;
     bool detailOpen_ = false;
+    bool detailMax_ = false;                      // Detailbereich ueber die ganze Breite
+    std::optional<std::uint32_t> clickToggle_;    // Zeile, deren Details der letzte Klick geoeffnet hat
     int detailWidth96_ = 620;
     HACCEL accel_ = nullptr;
     std::vector<lv::Column> listColumns_;                  // ListView-Spalte -> Column
