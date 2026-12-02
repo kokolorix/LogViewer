@@ -21,6 +21,22 @@ Windows (MSVC): `cmake -S . -B build -G "Visual Studio 17 2022"` → Ziel `LogVi
 Cross-Build von Linux (MinGW-w64, statisch gelinkte Einzel-EXE):
 `cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release`
 
+## Version und Deploy
+
+Wie in ClipWatch: Die Basisversion steht in `Version.txt` (`major.minor.patch`), der Rest kommt aus git.
+Vor jedem Build schreibt `tools/GenerateVersion.ps1` (VS) bzw. `cmake/GenerateVersion.cmake` (CMake) die Datei
+`Version.h` nach `obj\generated\` bzw. `<build>/generated/` (nicht eingecheckt): Version
+`major.minor.patch.<Anzahl Commits>`, Branch, Commit-Hash und ob der Arbeitsbaum Änderungen hatte (`dirty`).
+Daraus entstehen die VERSIONINFO der EXE (Datei-Eigenschaften) und der About-Dialog (Systemmenü oder F1).
+
+Ein **Release**-Build in Visual Studio deployt danach automatisch:
+
+1. `tools/WriteBuildInfo.ps1` schreibt `LogViewer.version.json` neben die EXE (Version, Branch, Commit, Link-Zeit, Größe, SHA-256).
+2. `tools/Deploy.ps1` beendet einen LogViewer, der aus dem Deploy-Ordner läuft, kopiert `LogViewer.exe` und danach die JSON-Datei
+   nach `P:\Sachen\SW\Tools\LogViewer\x64` (pCloud Drive). Fehlt der Ordner, wird nichts deployt und der Build läuft trotzdem durch.
+
+Der Zielordner lässt sich mit der MSBuild-Eigenschaft `LvDeployDir` überschreiben, z. B. `msbuild /p:LvDeployDir=D:\Deploy`.
+
 ## LogViewer.exe
 
 ```
@@ -31,6 +47,7 @@ LogViewer.exe [-e utf-8|1252|utf-16le] [datei1.log datei2.log ...]
 |---|---|
 | Strg+F / Strg+R | Suche fokussieren / Regex an-aus |
 | Klick auf Zeile, Enter, Strg+D | Detailbereich (Esc oder ✕ schließt) |
+| F1 / Systemmenü „About LogViewer" | Version, Branch, Commit, Build-Zeit |
 | ↑ / ↓ | navigieren, Detail folgt |
 | Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen (`LOGVIEWER_EDITOR`, Standard `code -g "{file}:{line}"`) |
 | Spaltenkopf / ▼ im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion, Datei) |

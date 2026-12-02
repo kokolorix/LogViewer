@@ -40,6 +40,16 @@ add_test(NAME core_tests COMMAND core_tests)
 
 # Win32-UI
 if(WIN32)
+    # Version.h aus Version.txt und git, bei jedem Build (Gegenstueck zu tools/GenerateVersion.ps1)
+    set(LV_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    add_custom_target(lv_version
+        COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                -DOUTPUT=${LV_GENERATED_DIR}/Version.h
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateVersion.cmake
+        BYPRODUCTS "${LV_GENERATED_DIR}/Version.h"
+        COMMENT "Generating Version.h from Version.txt and git"
+        VERBATIM)
+
     add_executable(LogViewer WIN32
         src/win32/main.cpp
         src/win32/MainWindow.cpp
@@ -48,6 +58,8 @@ if(WIN32)
         src/win32/Watcher.cpp
         res/LogViewer.rc
     )
+    add_dependencies(LogViewer lv_version)
+    target_include_directories(LogViewer PRIVATE "${LV_GENERATED_DIR}")
     target_link_libraries(LogViewer PRIVATE lvcore comctl32 comdlg32 shell32 uxtheme advapi32 ole32 uuid)
     if(MSVC)
         # Manifest kommt aus der .rc-Datei

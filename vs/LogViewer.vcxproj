@@ -38,6 +38,10 @@
   <PropertyGroup>
     <GenerateManifest>false</GenerateManifest>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- Release builds are deployed here (tools/Deploy.ps1); a missing folder is skipped. -->
+    <LvDeployDir Condition="'$(LvDeployDir)'==''">P:\Sachen\SW\Tools\$(ProjectName)\$(Platform)</LvDeployDir>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
@@ -46,7 +50,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)obj\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>_DEBUG;UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
     </ClCompile>
@@ -55,6 +59,14 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>comctl32.lib;comdlg32.lib;shell32.lib;uxtheme.lib;advapi32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)obj\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+    <PreBuildEvent>
+      <Command>powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(SolutionDir)tools\GenerateVersion.ps1" -ProjectDir "$(SolutionDir)." -OutputPath "$(SolutionDir)obj\generated\Version.h" -VersionFile "$(SolutionDir)Version.txt"</Command>
+      <Message>Generating Version.h from Version.txt and git</Message>
+    </PreBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
@@ -64,7 +76,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)obj\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -77,6 +89,22 @@
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalDependencies>comctl32.lib;comdlg32.lib;shell32.lib;uxtheme.lib;advapi32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)obj\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+    <PreBuildEvent>
+      <Command>powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(SolutionDir)tools\GenerateVersion.ps1" -ProjectDir "$(SolutionDir)." -OutputPath "$(SolutionDir)obj\generated\Version.h" -VersionFile "$(SolutionDir)Version.txt"</Command>
+      <Message>Generating Version.h from Version.txt and git</Message>
+    </PreBuildEvent>
+    <PostBuildEvent>
+      <Command>powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(SolutionDir)tools\WriteBuildInfo.ps1" -ExePath "$(TargetPath)" -VersionHeader "$(SolutionDir)obj\generated\Version.h" -OutputPath "$(TargetDir)LogViewer.version.json"
+if errorlevel 1 exit /b 1
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(SolutionDir)tools\Deploy.ps1" -TargetDir "$(TargetDir)." -ExeName "$(TargetFileName)" -DeployDir "$(LvDeployDir)"
+if errorlevel 1 exit /b 1
+      </Command>
+      <Message>Writing LogViewer.version.json and deploying to pCloud</Message>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\src\win32\main.cpp" />
@@ -92,12 +120,17 @@
     <ClInclude Include="..\src\win32\Watcher.h" />
     <ClInclude Include="..\src\win32\Theme.h" />
     <ClInclude Include="..\src\win32\Util.h" />
+    <ClInclude Include="..\obj\generated\Version.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\res\LogViewer.rc" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\res\LogViewer.manifest" />
+    <None Include="..\Version.txt" />
+    <None Include="..\tools\GenerateVersion.ps1" />
+    <None Include="..\tools\WriteBuildInfo.ps1" />
+    <None Include="..\tools\Deploy.ps1" />
     <Image Include="..\res\LogViewer.ico" />
   </ItemGroup>
   <ItemGroup>
