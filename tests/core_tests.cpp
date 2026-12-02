@@ -424,6 +424,6 @@ int main(int argc, char** argv) {
     testMultiFileMerge();
     testChunkedReadProgress();
     testMisc();
-    std::cout << g_ok << " ok, " << g_fail << " fehlgeschlagen\n";
+    std::cout << g_ok << " ok, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

@@ -1,48 +1,101 @@
 #pragma once
-// Detailbereich rechts (wie #panel im HTML-Viewer): Titelzeile, Uebersicht +
-// Meldung + Detail als Text, Callstack als Liste. Doppelklick auf einen Frame
-// oeffnet Datei:Zeile im Editor.
+// Detailbereich rechts (wie #panel im HTML-Viewer): Titelzeile mit Maximieren/Schliessen,
+// darunter scrollbarer Inhalt mit klappbaren Abschnitten Overview, Message, Detail, Callstack.
+// Der Inhalt wird komplett selbst gezeichnet; Doppelklick auf einen Callstack-Frame oeffnet
+// Datei:Zeile im Editor, Rechtsklick bietet Kopieren an.
 
 #include "Theme.h"
 #include "Util.h"
 #include "core/Callstack.h"
 #include "core/LogModel.h"
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <vector>
 
 namespace lvw {
 
+class DetailPane;
+
+// Scrollbarer Inhaltsbereich (eigenes Fenster, damit die Scrollbar nicht neben der Titelzeile liegt)
+class DetailBody : public Window<DetailBody> {
+public:
+    HWND create(HWND parent, DetailPane* pane);
+    LRESULT handle(UINT m, WPARAM w, LPARAM l);
+
+private:
+    friend class DetailPane;
+    friend class Window<DetailBody>;
+    DetailPane* pane_ = nullptr;
+};
+
 class DetailPane : public Window<DetailPane> {
 public:
     using OpenLocation = std::function<void(const std::string& file, int line)>;
-    using OnClose = std::function<void()>;
+    using Action = std::function<void()>;
 
-    HWND create(HWND parent, const theme::Fonts* fonts, OpenLocation open, OnClose onClose);
+    HWND create(HWND parent, const theme::Fonts* fonts, OpenLocation open, Action onClose, Action onMaximize);
     void show(const lv::LogModel& model, std::uint32_t entry);
     void clear();
     void applyFonts();
+    void setMaximized(bool m);
     std::optional<std::uint32_t> current() const { return entry_; }
-    HWND callstackList() const { return stack_; }
-    std::wstring callstackText() const;
+    HWND body() const { return body_.hwnd(); }
+    std::wstring allText() const;
 
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
 
 private:
-    void layout();
-    void paint(HDC dc);
+    friend class DetailBody;
+
+    enum Section { Overview, Message, Detail, Callstack, SectionCount };
+    struct Field {
+        std::wstring label, value;
+        bool badge = false;
+        theme::Pair colors{};
+    };
+    struct Item {
+        enum Kind { Header, Body, StackRow } kind;
+        int index;   // Section bzw. Frame-Index
+        RECT rc;     // Inhaltskoordinaten (ohne Scroll-Offset)
+    };
+
+    int s(int v) const { return MulDiv(v, static_cast<int>(dpiOf(hwnd_)), 96); }
+    bool hasSection(int sec) const;
+    std::wstring sectionTitle(int sec) const;
+    std::wstring sectionText(int sec) const;
+    void relayout();
+    void updateScroll();
+    void scrollTo(int y);
+    void paintTitle(HDC dc);
+    void paintBody(HDC dc, const RECT& client);
+    const Item* hit(POINT clientPt) const;
     RECT closeRect() const;
-    RECT stackLabelRect() const;
+    RECT maxRect() const;
+
+    // Body-Ereignisse
+    LRESULT bodyMessage(UINT m, WPARAM w, LPARAM l);
+    void bodyContextMenu(POINT screenPt);
 
     const theme::Fonts* fonts_ = nullptr;
-    HWND text_ = nullptr, stack_ = nullptr;
-    std::wstring title_;
-    std::optional<std::uint32_t> entry_;
-    std::vector<lv::StackFrame> frames_;
+    DetailBody body_;
     OpenLocation open_;
-    OnClose onClose_;
-    bool hotClose_ = false;
+    Action onClose_, onMaximize_;
+
+    std::optional<std::uint32_t> entry_;
+    std::wstring title_;
+    std::vector<Field> overview_;
+    std::wstring message_, detail_;
+    std::vector<lv::StackFrame> frames_;
+    std::array<bool, SectionCount> collapsed_{}; // bleibt beim Wechsel der Zeile erhalten
+
+    std::vector<Item> items_;
+    int contentHeight_ = 0;
+    int scrollY_ = 0;
+    int hotItem_ = -1;
+    int hotButton_ = 0;      // 1 = maximieren, 2 = schliessen
+    bool maximized_ = false;
 };
 
 } // namespace lvw
