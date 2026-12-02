@@ -216,10 +216,12 @@ SourceReader::Batch SourceReader::readNew() {
     }
     if (size == offset_) {
         out.encoding = encoding();
+        out.bytesDone = out.bytesTotal = size;
         return out;
     }
 
-    std::string buf(static_cast<std::size_t>(size - offset_), '\0');
+    const auto toRead = std::min<std::uint64_t>(size - offset_, chunkSize_);
+    std::string buf(static_cast<std::size_t>(toRead), '\0');
     f.seekg(static_cast<std::streamoff>(offset_));
     f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
     buf.resize(static_cast<std::size_t>(f.gcount()));
@@ -228,6 +230,8 @@ SourceReader::Batch SourceReader::readNew() {
 
     Batch fed = feed(buf, false);
     fed.reset = out.reset;
+    fed.bytesDone = offset_;
+    fed.bytesTotal = std::max(size, offset_);
     return fed;
 }
 
@@ -338,8 +342,13 @@ LogModel::ApplyResult LogModel::poll() {
     ApplyResult total;
     total.firstNew = entries_.size();
     for (std::uint16_t i = 0; i < readers_.size(); ++i) {
-        auto r = apply(i, readers_[i]->readNew());
-        if (r.invalidated) total.invalidated = true;
+        for (;;) {
+            auto batch = readers_[i]->readNew();
+            const bool more = batch.more();
+            auto r = apply(i, std::move(batch));
+            if (r.invalidated) total.invalidated = true;
+            if (!more) break;
+        }
     }
     if (total.invalidated) total.firstNew = 0;
     total.added = entries_.size() - total.firstNew;
@@ -349,6 +358,8 @@ LogModel::ApplyResult LogModel::poll() {
 LogModel::ApplyResult LogModel::apply(std::uint16_t src, SourceReader::Batch&& batch) {
     ApplyResult r;
     sources_[src].error = std::move(batch.error);
+    sources_[src].bytesDone = batch.bytesDone;
+    sources_[src].bytesTotal = batch.bytesTotal;
     if (batch.encoding) sources_[src].encoding = batch.encoding;
     if (batch.reset) {
         std::erase_if(entries_, [src](const LogEntry& e) { return e.source == src; });
@@ -363,6 +374,15 @@ LogModel::ApplyResult LogModel::apply(std::uint16_t src, SourceReader::Batch&& b
     }
     r.added = batch.entries.size();
     return r;
+}
+
+LogModel::Progress LogModel::progress() const {
+    Progress p;
+    for (const auto& s : sources_) {
+        p.done += s.bytesDone;
+        p.total += std::max(s.bytesTotal, s.bytesDone);
+    }
+    return p;
 }
 
 void LogModel::index(LogEntry& e) {

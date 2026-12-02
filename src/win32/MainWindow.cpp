@@ -57,6 +57,7 @@ MainWindow::MainWindow() {
 
 MainWindow::~MainWindow() {
     watcher_.reset();
+    if (taskbar_) taskbar_->Release();
     if (accel_) DestroyAcceleratorTable(accel_);
 }
 
@@ -72,6 +73,7 @@ bool MainWindow::create(std::vector<std::filesystem::path> files, std::optional<
         {FVIRTKEY | FCONTROL, 'D', IDM_DETAIL},
     };
     accel_ = CreateAcceleratorTableW(acc, static_cast<int>(std::size(acc)));
+    msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
 
     CreateWindowExW(WS_EX_ACCEPTFILES, kClass, L"LogViewer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
                     CW_USEDEFAULT, 1600, 900, nullptr, nullptr, GetModuleHandleW(nullptr), this);
@@ -131,6 +133,8 @@ void MainWindow::loadFiles(std::vector<std::filesystem::path> files, bool append
     sourceSeen_.assign(files_.size(), 0);
     sourcesSeen_ = 0;
     pendingFirst_.reset();
+    lastFlush_ = 0;
+    loadStart_ = GetTickCount64();
     regexError_.clear();
 
     ListView_SetItemCountEx(list_, 0, 0);
@@ -148,6 +152,7 @@ void MainWindow::loadFiles(std::vector<std::filesystem::path> files, bool append
 void MainWindow::onBatch(BatchMsg* raw) {
     std::unique_ptr<BatchMsg> msg(raw);
     if (!model_ || msg->generation != generation_ || msg->source >= model_->sourceCount()) return;
+    if (watcher_) watcher_->batchConsumed();
 
     if (!sourceSeen_[msg->source]) {
         sourceSeen_[msg->source] = 1;
@@ -166,15 +171,41 @@ void MainWindow::onBatch(BatchMsg* raw) {
         pendingFirst_.reset();
         restore(snap, Keep::Anchor);
     } else if (r.added) {
-        if (paused_) {
-            if (!pendingFirst_) pendingFirst_ = r.firstNew;
-        } else {
-            view_->appendFrom(r.firstNew);
-            restore(snap, Keep::Anchor);
-        }
+        if (!pendingFirst_) pendingFirst_ = r.firstNew;
     }
+    // Beim Laden grosser Dateien die Tabelle hoechstens jede Sekunde nachziehen
+    // (appendFrom ist O(n) fuer den Merge); der letzte Block wird sofort uebernommen.
+    const bool throttled = loading() && GetTickCount64() - lastFlush_ < 1000;
+    if (pendingFirst_ && !paused_ && !throttled) flushView(snap);
     InvalidateRect(hwnd_, &headerRc_, FALSE);
     InvalidateRect(hwnd_, &toolbarRc_, FALSE);
+    updateTaskbarProgress();
+}
+
+void MainWindow::flushView(const Snapshot& snap) {
+    view_->appendFrom(*pendingFirst_);
+    pendingFirst_.reset();
+    lastFlush_ = GetTickCount64();
+    restore(snap, Keep::Anchor);
+}
+
+bool MainWindow::loading() const {
+    return model_ && (sourcesSeen_ < model_->sourceCount() || model_->progress().loading());
+}
+
+void MainWindow::updateTaskbarProgress() {
+    if (!taskbar_) return;
+    if (!loading()) {
+        taskbar_->SetProgressState(hwnd_, TBPF_NOPROGRESS);
+        return;
+    }
+    auto p = model_->progress();
+    if (p.total == 0) {
+        taskbar_->SetProgressState(hwnd_, TBPF_INDETERMINATE);
+    } else {
+        taskbar_->SetProgressState(hwnd_, TBPF_NORMAL);
+        taskbar_->SetProgressValue(hwnd_, p.done, p.total);
+    }
 }
 
 void MainWindow::applyFilter(lv::FilterState f) {
@@ -199,12 +230,7 @@ void MainWindow::applySort(lv::SortState st) {
 
 void MainWindow::setPaused(bool p) {
     paused_ = p;
-    if (!paused_ && pendingFirst_ && view_) {
-        Snapshot snap = snapshot();
-        view_->appendFrom(*pendingFirst_);
-        pendingFirst_.reset();
-        restore(snap, Keep::Anchor);
-    }
+    if (!paused_ && pendingFirst_ && view_) flushView(snapshot());
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -740,7 +766,19 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             if (!src.error.empty()) enc += L" (" + widen(src.tag) + L": " + widen(src.error) + L")";
         }
         sub += L"  |  " + enc;
-        if (sourcesSeen_ < model_->sourceCount()) sub += L"  |  lade\u2026";
+        if (loading()) {
+            auto p = model_->progress();
+            const double mb = 1024.0 * 1024.0;
+            wchar_t buf[160];
+            double secs = static_cast<double>(GetTickCount64() - loadStart_) / 1000.0;
+            if (p.total)
+                swprintf(buf, 160, L"  |  l\u00e4dt %.0f %%  (%.0f / %.0f MB, %.0f MB/s)", p.fraction() * 100.0,
+                         static_cast<double>(p.done) / mb, static_cast<double>(p.total) / mb,
+                         secs > 0.2 ? static_cast<double>(p.done) / mb / secs : 0.0);
+            else
+                swprintf(buf, 160, L"  |  l\u00e4dt\u2026");
+            sub += buf;
+        }
         else if (paused_) sub += L"  |  pausiert";
         else sub += L"  |  live";
     }
@@ -756,6 +794,15 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     if (model_) {
         std::wstring tot = std::to_wstring(model_->size()) + L" Eintr.";
         DrawTextW(dc, tot.c_str(), -1, &totalRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+    }
+    // Fortschrittsbalken am unteren Rand des Kopfbands
+    if (loading()) {
+        auto p = model_->progress();
+        RECT track{headerRc_.left, headerRc_.bottom - s(3), headerRc_.right, headerRc_.bottom};
+        theme::fillRect(dc, track, hex(0x2c4f7c));
+        RECT bar = track;
+        bar.right = bar.left + static_cast<LONG>((track.right - track.left) * p.fraction());
+        theme::fillRect(dc, bar, hex(0x5aa0ff));
     }
 
     // Toolbar
@@ -1012,6 +1059,14 @@ void MainWindow::saveSettings() {
 // ======================================================= Nachrichten ==
 
 LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
+    if (msgTaskbarCreated_ && m == msgTaskbarCreated_) {
+        // Taskleisten-Button existiert erst jetzt: Fortschritt im Taskleisten-Icon
+        if (!taskbar_ && SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
+                                                    IID_PPV_ARGS(&taskbar_))))
+            taskbar_->HrInit();
+        updateTaskbarProgress();
+        return 0;
+    }
     switch (m) {
     case WM_CREATE: {
         dpi_ = dpiOf(hwnd_);

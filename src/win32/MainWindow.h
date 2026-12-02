@@ -8,6 +8,8 @@
 #include "Watcher.h"
 #include "core/LogView.h"
 
+#include <shobjidl.h>
+
 #include <array>
 #include <filesystem>
 #include <memory>
@@ -44,6 +46,9 @@ private:
     void applyFilter(lv::FilterState f);
     void applySort(lv::SortState s);
     void setPaused(bool p);
+    void flushView(const Snapshot& snap);   // gesammelte neue Eintraege in die Tabelle uebernehmen
+    bool loading() const;
+    void updateTaskbarProgress();
     void toggleLevel(lv::Level l);
     bool levelExcluded(lv::Level l) const;
 
@@ -93,7 +98,11 @@ private:
     std::size_t sourcesSeen_ = 0;
     std::vector<char> sourceSeen_;
     bool paused_ = false;
-    std::optional<std::size_t> pendingFirst_;
+    std::optional<std::size_t> pendingFirst_;   // erster Eintrag, der noch nicht in der View ist
+    ULONGLONG lastFlush_ = 0;                    // Drosselung der Tabellen-Updates beim Laden
+    ULONGLONG loadStart_ = 0;
+    ITaskbarList3* taskbar_ = nullptr;
+    UINT msgTaskbarCreated_ = 0;
     std::string regexError_;
 
     // UI

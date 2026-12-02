@@ -48,7 +48,7 @@ if(WIN32)
         src/win32/Watcher.cpp
         res/LogViewer.rc
     )
-    target_link_libraries(LogViewer PRIVATE lvcore comctl32 comdlg32 shell32 uxtheme advapi32)
+    target_link_libraries(LogViewer PRIVATE lvcore comctl32 comdlg32 shell32 uxtheme advapi32 ole32 uuid)
     if(MSVC)
         # Manifest kommt aus der .rc-Datei
         target_link_options(LogViewer PRIVATE /MANIFEST:NO)

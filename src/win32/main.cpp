@@ -12,6 +12,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
     // Fallback, falls das Manifest fehlt (PerMonitorV2 steht auch im Manifest)
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
+    // COM fuer ITaskbarList3 (Fortschritt im Taskleisten-Icon)
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
+
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
 
@@ -31,14 +34,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
         LocalFree(argv);
     }
 
-    lvw::MainWindow win;
-    if (!win.create(std::move(files), forced, nCmdShow)) return 1;
-
-    MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (win.preTranslate(msg)) continue;
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-    return static_cast<int>(msg.wParam);
+    int rc = 1;
+    {
+        lvw::MainWindow win;
+        if (win.create(std::move(files), forced, nCmdShow)) {
+            MSG msg;
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+                if (win.preTranslate(msg)) continue;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            rc = static_cast<int>(msg.wParam);
+        }
+    } // MainWindow (und ITaskbarList3) vor CoUninitialize freigeben
+    if (com) CoUninitialize();
+    return rc;
 }
