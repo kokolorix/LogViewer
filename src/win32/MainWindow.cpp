@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "FilterPopup.h"
+#include "Version.h" // generiert: tools/GenerateVersion.ps1 bzw. cmake/GenerateVersion.cmake
 
 #include <commdlg.h>
 #include <shellapi.h>
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <ctime>
 #include <thread>
 
 namespace lvw {
@@ -26,8 +28,11 @@ constexpr int kIdSearch = 2;
 constexpr UINT_PTR kTimerSearch = 1;
 
 enum Cmd : WORD {
-    IDM_FIND = 40001, IDM_OPEN, IDM_RELOAD, IDM_COPY, IDM_ESCAPE, IDM_REGEX, IDM_PAUSE, IDM_DETAIL,
+    IDM_FIND = 40001, IDM_OPEN, IDM_RELOAD, IDM_COPY, IDM_ESCAPE, IDM_REGEX, IDM_PAUSE, IDM_DETAIL, IDM_ABOUT,
 };
+
+// Eintrag im Systemmenue: < 0xF000 und die unteren 4 Bit frei (WM_SYSCOMMAND maskiert sie)
+constexpr UINT kSysAbout = 0x0010;
 
 constexpr int kDefaultWidth[lv::kColumnCount] = {55, 105, 72, 155, 155, 68, 190, 380, 300, 260, 110};
 
@@ -70,7 +75,7 @@ bool MainWindow::create(std::vector<std::filesystem::path> files, std::optional<
         {FVIRTKEY, VK_F5, IDM_RELOAD},            {FVIRTKEY | FCONTROL, 'C', IDM_COPY},
         {FVIRTKEY, VK_ESCAPE, IDM_ESCAPE},        {FVIRTKEY | FCONTROL, 'R', IDM_REGEX},
         {FVIRTKEY, VK_PAUSE, IDM_PAUSE},          {FVIRTKEY | FCONTROL, 'P', IDM_PAUSE},
-        {FVIRTKEY | FCONTROL, 'D', IDM_DETAIL},
+        {FVIRTKEY | FCONTROL, 'D', IDM_DETAIL},   {FVIRTKEY, VK_F1, IDM_ABOUT},
     };
     accel_ = CreateAcceleratorTableW(acc, static_cast<int>(std::size(acc)));
     msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
@@ -921,6 +926,68 @@ void MainWindow::onChip(const Chip& c) {
     }
 }
 
+namespace {
+
+// TimeDateStamp des eigenen PE-Headers: der Link-Zeitpunkt, wie ihn auch
+// tools/WriteBuildInfo.ps1 in LogViewer.version.json schreibt.
+std::uint32_t ownLinkTime() {
+    auto* base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+    return nt->FileHeader.TimeDateStamp;
+}
+
+// Link-Zeitpunkt in Ortszeit, z.B. "02.12.2026 23:40"; leer, wenn unbekannt.
+std::wstring builtText() {
+    std::uint32_t lt = ownLinkTime();
+    if (!lt) return {};
+    std::time_t tt = lt;
+    std::tm local{};
+    if (localtime_s(&local, &tt) != 0) return {};
+    wchar_t buf[64];
+    std::wcsftime(buf, std::size(buf), L"%d.%m.%Y %H:%M", &local);
+    return buf;
+}
+
+std::wstring versionText() {
+    std::wstring t = L"LogViewer " VER_WIDEN(VER_VERSION_STR) L"\r\n"
+                     L"Branch: " VER_WIDEN(VER_BRANCH) L"\r\n"
+                     L"Commit: " VER_WIDEN(VER_COMMIT_FULL) VER_WIDEN(VER_DIRTY_SUFFIX) L"\r\n";
+    if (auto b = builtText(); !b.empty()) t += L"Built: " + b + L"\r\n";
+    return t;
+}
+
+} // namespace
+
+void MainWindow::showAbout() {
+    constexpr int kCopy = 100;
+    const TASKDIALOG_BUTTON buttons[] = {{kCopy, L"&Copy version info"}};
+    std::wstring content = L"Branch: " VER_WIDEN(VER_BRANCH) L"\nCommit: " VER_WIDEN(VER_COMMIT_SHORT);
+    if (auto b = builtText(); !b.empty()) content += L"\nBuilt: " + b;
+#if VER_DIRTY
+    content += L"\n\nBuilt from a working tree with uncommitted changes.";
+#endif
+
+    TASKDIALOGCONFIG tdc{sizeof(tdc)};
+    tdc.hwndParent = hwnd_;
+    tdc.hInstance = GetModuleHandleW(nullptr);
+    tdc.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    tdc.dwCommonButtons = TDCBF_OK_BUTTON;
+    tdc.pszWindowTitle = L"About LogViewer";
+    tdc.pszMainIcon = MAKEINTRESOURCEW(1); // Anwendungs-Icon
+    tdc.pszMainInstruction = L"LogViewer " VER_WIDEN(VER_VERSION_STR);
+    tdc.pszContent = content.c_str();
+    tdc.pszExpandedInformation = L"Commit " VER_WIDEN(VER_COMMIT_FULL);
+    tdc.cButtons = static_cast<UINT>(std::size(buttons));
+    tdc.pButtons = buttons;
+    tdc.nDefaultButton = IDOK;
+    int pressed = 0;
+    if (SUCCEEDED(TaskDialogIndirect(&tdc, &pressed, nullptr, nullptr)) && pressed == kCopy)
+        setClipboard(hwnd_, versionText());
+}
+
 void MainWindow::updateTitle() {
     std::wstring t = L"LogViewer";
     if (!files_.empty()) {
@@ -1092,6 +1159,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         SendMessageW(search_, EM_SETCUEBANNER, TRUE,
                      reinterpret_cast<LPARAM>(L"Search log\u2026 (Ctrl+F, Ctrl+R = regex)"));
         createList();
+        if (HMENU sys = GetSystemMenu(hwnd_, FALSE)) {
+            AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(sys, MF_STRING, kSysAbout, L"&About LogViewer\tF1");
+        }
         detail_.create(
             hwnd_, &fonts_, [this](const std::string& f, int ln) { openLocation(f, ln); }, [this] { closeDetail(); },
             [this] {
@@ -1170,6 +1241,12 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
         break;
+    case WM_SYSCOMMAND:
+        if ((w & 0xFFF0) == kSysAbout) {
+            showAbout();
+            return 0;
+        }
+        break;
     case WM_COMMAND:
         if (LOWORD(w) == kIdSearch && HIWORD(w) == EN_CHANGE) {
             SetTimer(hwnd_, kTimerSearch, 200, nullptr); // Debounce wie im HTML-Viewer
@@ -1192,6 +1269,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             return 0;
         case IDM_PAUSE: setPaused(!paused_); return 0;
         case IDM_DETAIL: detailOpen_ ? closeDetail() : openDetail(); return 0;
+        case IDM_ABOUT: showAbout(); return 0;
         case IDM_ESCAPE:
             if (detailOpen_) closeDetail();
             else if (GetFocus() == search_ && GetWindowTextLengthW(search_) > 0) SetWindowTextW(search_, L"");

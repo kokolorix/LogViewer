@@ -1,0 +1,54 @@
+/**
+ * @file Version.h
+ * @brief Version and git information for LogViewer.
+ *
+ * GENERATED FILE - DO NOT EDIT AND DO NOT COMMIT.
+ *
+ * Written by cmake/GenerateVersion.cmake. Change the base version in
+ * Version.txt; everything else comes from git.
+ */
+
+#pragma once
+
+// Base version, from Version.txt.
+#define VER_MAJOR @VER_MAJOR@
+#define VER_MINOR @VER_MINOR@
+#define VER_PATCH @VER_PATCH@
+
+// Git information.
+
+/// Commits reachable from HEAD; the fourth version field.
+#define VER_COMMIT_COUNT @VER_COMMIT_COUNT@
+
+/// Abbreviated commit hash, seven characters as GitKraken shows it.
+#define VER_COMMIT_SHORT "@VER_COMMIT_SHORT@"
+
+/// Full commit hash.
+#define VER_COMMIT_FULL "@VER_COMMIT_FULL@"
+
+/// Current branch, or "detached" for a detached HEAD.
+#define VER_BRANCH "@VER_BRANCH@"
+
+/// 1 when the working tree had uncommitted changes at build time.
+#define VER_DIRTY @VER_DIRTY@
+
+/// " (dirty)" for an unclean build, an empty string otherwise.
+#define VER_DIRTY_SUFFIX "@VER_DIRTY_SUFFIX@"
+
+// Composed values for the resource script and the about box.
+
+/// Numeric version; a hash does not fit into a 16 bit field.
+#define VER_FILEVERSION    VER_MAJOR,VER_MINOR,VER_PATCH,VER_COMMIT_COUNT
+#define VER_PRODUCTVERSION VER_FILEVERSION
+
+/// Displayed version, matching the numeric one.
+#define VER_VERSION_STR "@VER_VERSION_STR@"
+#define VER_FILEVERSION_STR    VER_VERSION_STR
+#define VER_PRODUCTVERSION_STR VER_VERSION_STR
+
+/// VS_FF_PRIVATEBUILD for a dirty build, 0 otherwise.
+#define VER_FILEFLAGS_DIRTY @VER_FILEFLAGS_DIRTY@
+
+/// Turns a narrow string literal macro into a wide one.
+#define VER_WIDEN_(text) L ## text
+#define VER_WIDEN(text)  VER_WIDEN_(text)

@@ -79,6 +79,7 @@ private:
     int chipAt(POINT p) const;
     void onChip(const Chip& c);
     void updateTitle();
+    void showAbout();       // Version, Branch, Commit und Link-Zeit (Systemmenue, F1)
 
     // Aktionen
     void copySelection();
