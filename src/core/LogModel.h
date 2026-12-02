@@ -48,13 +48,22 @@ public:
         bool reset = false;   // Datei abgeschnitten/rotiert: alle bisherigen Eintraege dieser Quelle verwerfen
         std::string error;
         std::optional<Encoding> encoding; // erkanntes Encoding (sobald bekannt)
+        std::uint64_t bytesDone = 0;      // gelesene Bytes nach diesem Batch
+        std::uint64_t bytesTotal = 0;     // Dateigroesse beim Lesen
+        bool more() const { return bytesDone < bytesTotal; }
     };
 
     SourceReader(std::filesystem::path path, std::string tag, std::uint16_t index,
                  std::optional<Encoding> forced = {});
 
-    // Liest alles Neue seit dem letzten Aufruf (Tailing). Thread-sicher bzgl. LogModel.
+    // Liest das Naechste seit dem letzten Aufruf, hoechstens chunkSize() Bytes (Tailing).
+    // Batch::more() == true: es liegt noch mehr an, sofort erneut aufrufen.
+    // Thread-sicher bzgl. LogModel.
     Batch readNew();
+
+    // Blockgroesse fuer readNew(): begrenzt Speicherspitzen und ermoeglicht Fortschritt.
+    void setChunkSize(std::size_t bytes) { chunkSize_ = bytes ? bytes : 1; }
+    std::size_t chunkSize() const { return chunkSize_; }
 
     // Fuer Tests / In-Memory-Quellen: rohe Bytes einspeisen.
     Batch feed(std::string_view bytes, bool final);
@@ -72,6 +81,7 @@ private:
     std::string tag_;
     std::uint16_t index_;
     std::optional<Encoding> forced_;
+    std::size_t chunkSize_ = 32u << 20;  // 32 MiB
 
     std::uint64_t offset_ = 0;           // gelesene Bytes der Datei
     std::string headSig_;                // erste Bytes, um Rotation zu erkennen
@@ -97,7 +107,17 @@ public:
         int colorIndex = 0;
         std::optional<Encoding> encoding; // via apply() aus dem Reader-Thread uebernommen
         std::string error;                // letzter Lesefehler, leer = ok
+        std::uint64_t bytesDone = 0;      // Fortschritt laut letztem Batch
+        std::uint64_t bytesTotal = 0;
     };
+
+    struct Progress {
+        std::uint64_t done = 0, total = 0;
+        bool loading() const { return done < total; }
+        double fraction() const { return total ? static_cast<double>(done) / static_cast<double>(total) : 1.0; }
+    };
+    // Summe ueber alle Quellen (nur aus den angewendeten Batches -> UI-Thread-sicher).
+    Progress progress() const;
 
     // Registriert eine Datei (liest noch nichts). Liefert den Quellindex.
     std::uint16_t addFile(const std::filesystem::path& path, std::optional<Encoding> forced = {});
@@ -108,7 +128,7 @@ public:
         bool invalidated = false;     // Eintraege wurden entfernt -> Views komplett neu aufbauen
     };
 
-    // Synchron: alle Quellen pollen und Ergebnisse anwenden.
+    // Synchron: alle Quellen pollen (bis jeweils alles gelesen ist) und Ergebnisse anwenden.
     ApplyResult poll();
 
     // Asynchron: Batch eines Workers anwenden (UI-Thread).

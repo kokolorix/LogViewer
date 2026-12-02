@@ -36,23 +36,23 @@ std::string clip(std::string s, std::size_t w) {
 }
 
 void printHeader(const LogModel& m, const LogView& v) {
-    std::cout << "Quellen:";
+    std::cout << "Sources:";
     for (std::uint16_t i = 0; i < m.sourceCount(); ++i) {
         auto& src = m.source(i);
         auto enc = const_cast<LogModel&>(m).reader(i).encoding();
         std::cout << "  [" << src.tag << "] " << src.path.filename().string() << " ("
                   << (enc ? encodingName(*enc) : "?") << ")";
     }
-    std::cout << "\n" << m.size() << " Eintr. | " << m.firstTimeText() << " - " << m.lastTimeText()
-              << " | " << m.pool(FilterColumn::Thread).size() << " Threads |";
+    std::cout << "\n" << m.size() << " entries | " << m.firstTimeText() << " - " << m.lastTimeText()
+              << " | " << m.pool(FilterColumn::Thread).size() << " threads |";
     for (Level l : {Level::Fatal, Level::Error, Level::Warning, Level::Info, Level::Debug, Level::Trace})
         if (auto n = m.levelCounts()[l]) std::cout << " " << levelName(l) << ": " << n;
-    std::cout << " | sichtbar " << v.size() << " / " << m.size() << "\n";
+    std::cout << " | visible " << v.size() << " / " << m.size() << "\n";
 }
 
 void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_t to) {
-    std::printf("%5s  %-12s  %-7s  %-20s  %6s  %-28s  %-30s  %s\n", "ZEILE", "ZEIT", "LEVEL",
-                "THREAD", "DAUER", "FUNKTION", "MELDUNG", m.multiFile() ? "DATEI" : "DETAILS");
+    std::printf("%5s  %-12s  %-7s  %-20s  %6s  %-28s  %-30s  %s\n", "LINE", "TIME", "LEVEL",
+                "THREAD", "DUR", "FUNCTION", "MESSAGE", m.multiFile() ? "FILE" : "DETAILS");
     for (std::size_t r = from; r < to && r < v.size(); ++r) {
         std::printf("%5s  %-12s  %-7s  %-20s  %6s  %-28s  %-30s  %s\n",
                     v.cellText(r, Column::Line).c_str(), clip(v.cellText(r, Column::Time), 12).c_str(),
@@ -67,13 +67,13 @@ void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_
 void printDetail(const LogModel& m, std::uint32_t line) {
     for (const auto& e : m.entries()) {
         if (e.line != line) continue;
-        std::cout << "Zeile " << e.line << " - " << e.field(Field::Time) << " - " << e.field(Field::Level)
+        std::cout << "Line " << e.line << " - " << e.field(Field::Time) << " - " << e.field(Field::Level)
                   << " - [" << m.source(e.source).tag << "]\n"
-                  << "  Prozess : " << e.field(Field::Process) << "\n"
+                  << "  Process : " << e.field(Field::Process) << "\n"
                   << "  Thread  : " << e.field(Field::Thread) << "\n"
-                  << "  Funktion: " << e.field(Field::Function) << "\n"
-                  << "  Quelle  : " << e.field(Field::LogSource) << "\n"
-                  << "  Meldung : " << e.field(Field::Message) << "\n";
+                  << "  Function: " << e.field(Field::Function) << "\n"
+                  << "  Source  : " << e.field(Field::LogSource) << "\n"
+                  << "  Message : " << e.field(Field::Message) << "\n";
         if (!e.field(Field::Detail).empty()) std::cout << "  Detail  : " << e.field(Field::Detail) << "\n";
         auto frames = parseCallstack(e.field(Field::Callstack));
         if (!frames.empty()) std::cout << "  Callstack:\n";
@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         std::string_view a = argv[i];
         auto next = [&]() -> std::string_view {
-            if (i + 1 >= argc) { std::cerr << "Wert fehlt fuer " << a << "\n"; std::exit(2); }
+            if (i + 1 >= argc) { std::cerr << "missing value for " << a << "\n"; std::exit(2); }
             return argv[++i];
         };
         if (a == "-s") filter.search = next();
@@ -126,32 +126,32 @@ int main(int argc, char** argv) {
         else if (a == "--asc") sort.descending = false;
         else if (a == "--sort") {
             auto c = columnByName(next());
-            if (!c) { std::cerr << "unbekannte Spalte\n"; return 2; }
+            if (!c) { std::cerr << "unknown column\n"; return 2; }
             sort.column = *c;
         } else if (a == "-x") {
             std::string_view kv = next();
             auto eq = kv.find('=');
             auto fc = filterColByName(kv.substr(0, eq));
-            if (eq == std::string_view::npos || !fc) { std::cerr << "-x Spalte=Wert\n"; return 2; }
+            if (eq == std::string_view::npos || !fc) { std::cerr << "-x column=value\n"; return 2; }
             filter.excluded[static_cast<std::size_t>(*fc)].insert(std::string(kv.substr(eq + 1)));
         } else if (a == "-n") maxRows = std::stoul(std::string(next()));
         else if (a == "--detail") detailLine = static_cast<std::uint32_t>(std::stoul(std::string(next())));
         else if (a == "-f") follow = true;
         else if (a == "-e") {
             Encoding e;
-            if (!parseEncodingName(next(), e)) { std::cerr << "unbekanntes Encoding\n"; return 2; }
+            if (!parseEncodingName(next(), e)) { std::cerr << "unknown encoding\n"; return 2; }
             forced = e;
         } else model.addFile(std::string(a), forced);
     }
     if (model.sourceCount() == 0) {
-        std::cerr << "Aufruf: lvdump [optionen] datei.log [...]\n";
+        std::cerr << "usage: lvdump [options] file.log [...]\n";
         return 2;
     }
 
     model.poll();
     LogView view(model);
     std::string rxErr;
-    if (!view.setFilter(filter, &rxErr)) std::cerr << "Regex-Fehler: " << rxErr << "\n";
+    if (!view.setFilter(filter, &rxErr)) std::cerr << "regex error: " << rxErr << "\n";
     view.setSort(sort);
 
     if (detailLine) { printDetail(model, *detailLine); return 0; }
@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
     while (follow) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         auto r = model.poll();
-        if (r.invalidated) { std::cout << "-- Datei rotiert/abgeschnitten, neu geladen --\n"; view.rebuild(); }
+        if (r.invalidated) { std::cout << "-- file rotated/truncated, reloaded --\n"; view.rebuild(); }
         else if (r.added) view.appendFrom(r.firstNew);
         else continue;
         std::cout << "-- +" << r.added << " --\n";

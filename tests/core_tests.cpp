@@ -344,6 +344,46 @@ static void testMultiFileMerge() {
     fs::remove_all(dir);
 }
 
+static void testChunkedReadProgress() {
+    LogModel whole;
+    whole.addFile(g_data / "ClipWatch.exe-Debug.log");
+    whole.poll();
+
+    for (std::size_t chunk : {1u, 97u, 1000u}) {
+        LogModel m;
+        m.addFile(g_data / "ClipWatch.exe-Debug.log");
+        m.reader(0).setChunkSize(chunk);
+        std::uint64_t last = 0;
+        int batches = 0;
+        bool monotonic = true;
+        for (;;) {
+            auto b = m.reader(0).readNew();
+            monotonic &= b.bytesDone >= last && b.bytesDone <= b.bytesTotal;
+            last = b.bytesDone;
+            const bool more = b.more();
+            m.apply(0, std::move(b));
+            ++batches;
+            CHECK(m.progress().loading() == more);
+            if (!more) break;
+        }
+        CHECK(monotonic);
+        CHECK_EQ(last, static_cast<std::uint64_t>(fs::file_size(g_data / "ClipWatch.exe-Debug.log")));
+        CHECK(batches > 1);
+        CHECK_EQ(m.size(), whole.size());
+        bool same = m.size() == whole.size();
+        for (std::size_t i = 0; same && i < m.size(); ++i) same = m.entry(i).text == whole.entry(i).text;
+        CHECK(same);
+        CHECK_EQ(m.progress().fraction(), 1.0);
+    }
+
+    // poll() liest trotz kleiner Bloecke alles
+    LogModel m;
+    m.addFile(g_data / "ClipWatch.exe-Debug.log");
+    m.reader(0).setChunkSize(256);
+    m.poll();
+    CHECK_EQ(m.size(), std::size_t(14));
+}
+
 static void testMisc() {
     CHECK_EQ(makeFileTag("ClipWatch.exe-Debug.log"), std::string("ClipWatch"));
     CHECK_EQ(makeFileTag("Server_Debug2.log"), std::string("Server"));
@@ -382,7 +422,8 @@ int main(int argc, char** argv) {
     testView();
     testTailingAndRotation();
     testMultiFileMerge();
+    testChunkedReadProgress();
     testMisc();
-    std::cout << g_ok << " ok, " << g_fail << " fehlgeschlagen\n";
+    std::cout << g_ok << " ok, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

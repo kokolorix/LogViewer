@@ -30,6 +30,7 @@ public:
     Watcher& operator=(const Watcher&) = delete;
 
     void kick();                       // sofort pollen (F5)
+    void batchConsumed() { --inFlight_; } // UI-Thread: ein WM_APP_BATCH wurde verarbeitet
     void setIntervalMs(DWORD ms) { interval_ = ms; }
 
 private:
@@ -41,6 +42,7 @@ private:
     HANDLE stop_ = nullptr;
     HANDLE kick_ = nullptr;
     std::atomic<DWORD> interval_{500};
+    std::atomic<int> inFlight_{0};     // Gegendruck beim Laden grosser Dateien
     std::thread thread_;
 };
 

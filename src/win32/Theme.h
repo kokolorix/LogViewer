@@ -46,7 +46,8 @@ inline Pair sourceColors(int i) {
 
 // Schriften fuer eine DPI-Stufe
 struct Fonts {
-    GdiObj<HFONT> ui, uiBold, small, smallBold, mono, title;
+    // Hinweis: nicht "small" nennen -- rpcndr.h (via shobjidl.h) definiert #define small char
+    GdiObj<HFONT> ui, uiBold, uiSmall, uiSmallBold, mono, title;
 
     void create(UINT dpi) {
         auto mk = [dpi](int pt, int weight, const wchar_t* face) {
@@ -60,8 +61,8 @@ struct Fonts {
         };
         ui.reset(mk(9, FW_NORMAL, L"Segoe UI"));
         uiBold.reset(mk(9, FW_SEMIBOLD, L"Segoe UI"));
-        small.reset(mk(8, FW_NORMAL, L"Segoe UI"));
-        smallBold.reset(mk(7, FW_BOLD, L"Segoe UI"));
+        uiSmall.reset(mk(8, FW_NORMAL, L"Segoe UI"));
+        uiSmallBold.reset(mk(7, FW_BOLD, L"Segoe UI"));
         title.reset(mk(12, FW_SEMIBOLD, L"Segoe UI"));
         // Cascadia Mono, falls installiert; sonst ersetzt GDI durch Consolas-aehnlich -> explizit Consolas
         mono.reset(mk(9, FW_NORMAL, hasFont(L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas"));

@@ -57,6 +57,7 @@ MainWindow::MainWindow() {
 
 MainWindow::~MainWindow() {
     watcher_.reset();
+    if (taskbar_) taskbar_->Release();
     if (accel_) DestroyAcceleratorTable(accel_);
 }
 
@@ -72,6 +73,7 @@ bool MainWindow::create(std::vector<std::filesystem::path> files, std::optional<
         {FVIRTKEY | FCONTROL, 'D', IDM_DETAIL},
     };
     accel_ = CreateAcceleratorTableW(acc, static_cast<int>(std::size(acc)));
+    msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
 
     CreateWindowExW(WS_EX_ACCEPTFILES, kClass, L"LogViewer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
                     CW_USEDEFAULT, 1600, 900, nullptr, nullptr, GetModuleHandleW(nullptr), this);
@@ -131,6 +133,8 @@ void MainWindow::loadFiles(std::vector<std::filesystem::path> files, bool append
     sourceSeen_.assign(files_.size(), 0);
     sourcesSeen_ = 0;
     pendingFirst_.reset();
+    lastFlush_ = 0;
+    loadStart_ = GetTickCount64();
     regexError_.clear();
 
     ListView_SetItemCountEx(list_, 0, 0);
@@ -148,6 +152,7 @@ void MainWindow::loadFiles(std::vector<std::filesystem::path> files, bool append
 void MainWindow::onBatch(BatchMsg* raw) {
     std::unique_ptr<BatchMsg> msg(raw);
     if (!model_ || msg->generation != generation_ || msg->source >= model_->sourceCount()) return;
+    if (watcher_) watcher_->batchConsumed();
 
     if (!sourceSeen_[msg->source]) {
         sourceSeen_[msg->source] = 1;
@@ -166,15 +171,41 @@ void MainWindow::onBatch(BatchMsg* raw) {
         pendingFirst_.reset();
         restore(snap, Keep::Anchor);
     } else if (r.added) {
-        if (paused_) {
-            if (!pendingFirst_) pendingFirst_ = r.firstNew;
-        } else {
-            view_->appendFrom(r.firstNew);
-            restore(snap, Keep::Anchor);
-        }
+        if (!pendingFirst_) pendingFirst_ = r.firstNew;
     }
+    // Beim Laden grosser Dateien die Tabelle hoechstens jede Sekunde nachziehen
+    // (appendFrom ist O(n) fuer den Merge); der letzte Block wird sofort uebernommen.
+    const bool throttled = loading() && GetTickCount64() - lastFlush_ < 1000;
+    if (pendingFirst_ && !paused_ && !throttled) flushView(snap);
     InvalidateRect(hwnd_, &headerRc_, FALSE);
     InvalidateRect(hwnd_, &toolbarRc_, FALSE);
+    updateTaskbarProgress();
+}
+
+void MainWindow::flushView(const Snapshot& snap) {
+    view_->appendFrom(*pendingFirst_);
+    pendingFirst_.reset();
+    lastFlush_ = GetTickCount64();
+    restore(snap, Keep::Anchor);
+}
+
+bool MainWindow::loading() const {
+    return model_ && (sourcesSeen_ < model_->sourceCount() || model_->progress().loading());
+}
+
+void MainWindow::updateTaskbarProgress() {
+    if (!taskbar_) return;
+    if (!loading()) {
+        taskbar_->SetProgressState(hwnd_, TBPF_NOPROGRESS);
+        return;
+    }
+    auto p = model_->progress();
+    if (p.total == 0) {
+        taskbar_->SetProgressState(hwnd_, TBPF_INDETERMINATE);
+    } else {
+        taskbar_->SetProgressState(hwnd_, TBPF_NORMAL);
+        taskbar_->SetProgressValue(hwnd_, p.done, p.total);
+    }
 }
 
 void MainWindow::applyFilter(lv::FilterState f) {
@@ -182,7 +213,7 @@ void MainWindow::applyFilter(lv::FilterState f) {
     Snapshot snap = snapshot();
     regexError_.clear();
     std::string err;
-    if (!view_->setFilter(std::move(f), &err)) regexError_ = err.empty() ? "Ungueltige Regex" : err;
+    if (!view_->setFilter(std::move(f), &err)) regexError_ = err.empty() ? "Invalid regex" : err;
     pendingFirst_.reset(); // setFilter baut aus allen Eintraegen neu auf
     restore(snap, Keep::Selection);
     updateHeaderMarkers();
@@ -199,12 +230,7 @@ void MainWindow::applySort(lv::SortState st) {
 
 void MainWindow::setPaused(bool p) {
     paused_ = p;
-    if (!paused_ && pendingFirst_ && view_) {
-        Snapshot snap = snapshot();
-        view_->appendFrom(*pendingFirst_);
-        pendingFirst_.reset();
-        restore(snap, Keep::Anchor);
-    }
+    if (!paused_ && pendingFirst_ && view_) flushView(snapshot());
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -242,7 +268,7 @@ void MainWindow::createList() {
     list_ = CreateWindowExW(0, WC_LISTVIEWW, L"",
                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_OWNERDRAWFIXED |
                                 LVS_SINGLESEL | LVS_SHOWSELALWAYS,
-                            0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdList), GetModuleHandleW(nullptr), nullptr);
+                            0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdList)), GetModuleHandleW(nullptr), nullptr);
     SetWindowTheme(list_, L"Explorer", nullptr);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
     SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
@@ -398,7 +424,7 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
     UINT fmt = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
 
     auto badge = [&](const std::wstring& text, theme::Pair colors, int minW) {
-        SelectObject(dc, fonts_.smallBold);
+        SelectObject(dc, fonts_.uiSmallBold);
         SIZE sz{};
         GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &sz);
         int w = std::min<int>(std::max<int>(sz.cx + s(12), s(minW)), tr.right - tr.left);
@@ -433,7 +459,7 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
         fmt |= DT_RIGHT;
         break;
     case Column::LogSource:
-        SelectObject(dc, fonts_.small);
+        SelectObject(dc, fonts_.uiSmall);
         SetTextColor(dc, theme::kText2);
         fmt = (fmt & ~DT_END_ELLIPSIS) | DT_PATH_ELLIPSIS;
         break;
@@ -487,13 +513,23 @@ void MainWindow::onListNotify(NMHDR* hdr, LRESULT& result) {
         auto* nm = reinterpret_cast<NMLISTVIEW*>(hdr);
         if (suppressSel_ || !(nm->uChanged & LVIF_STATE)) break;
         if (((nm->uOldState ^ nm->uNewState) & LVIS_SELECTED) == 0) break;
-        if (detailOpen_)
-            if (auto e = selectedEntry()) detail_.show(*model_, *e);
+        auto e = selectedEntry();
+        if (e != clickToggle_) clickToggle_.reset(); // andere Zeile (Maus oder Tastatur)
+        if (detailOpen_ && e) detail_.show(*model_, *e);
         break;
     }
-    case NM_CLICK:
-        if (reinterpret_cast<NMITEMACTIVATE*>(hdr)->iItem >= 0) openDetail();
+    case NM_CLICK: {
+        // Erster Klick oeffnet die Details, ein weiterer Klick auf dieselbe Zeile schliesst sie.
+        if (reinterpret_cast<NMITEMACTIVATE*>(hdr)->iItem < 0) break;
+        auto e = selectedEntry();
+        if (detailOpen_ && e && e == clickToggle_) {
+            closeDetail();
+        } else {
+            openDetail();
+            clickToggle_ = e;
+        }
         break;
+    }
     case NM_DBLCLK:
         if (auto e = selectedEntry()) openSourceOf(*e);
         break;
@@ -523,22 +559,22 @@ void MainWindow::contextMenu(POINT pt) {
     Column col = listColumns_.at(static_cast<std::size_t>(std::max(0, hit.iSubItem)));
     auto fcol = lv::filterColumnOf(col);
     std::string value = fcol ? std::string(model_->filterValue(e, *fcol)) : std::string{};
-    std::wstring shown = value.empty() ? L"(Leer)" : widenCell(value);
+    std::wstring shown = value.empty() ? L"(empty)" : widenCell(value);
     if (shown.size() > 40) shown = shown.substr(0, 39) + L"\u2026";
 
     enum { CopyRow = 1, CopyCell, OnlyThis, HideThis, ResetFilters, OpenSource };
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, CopyRow, L"Zeile kopieren\tStrg+C");
-    AppendMenuW(m, MF_STRING, CopyCell, L"Zelle kopieren");
+    AppendMenuW(m, MF_STRING, CopyRow, L"Copy row\tCtrl+C");
+    AppendMenuW(m, MF_STRING, CopyCell, L"Copy cell");
     if (fcol) {
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(m, MF_STRING, OnlyThis, (L"Nur \u201E" + shown + L"\u201C anzeigen").c_str());
-        AppendMenuW(m, MF_STRING, HideThis, (L"\u201E" + shown + L"\u201C ausblenden").c_str());
+        AppendMenuW(m, MF_STRING, OnlyThis, (L"Show only \u201C" + shown + L"\u201D").c_str());
+        AppendMenuW(m, MF_STRING, HideThis, (L"Hide \u201C" + shown + L"\u201D").c_str());
     }
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, ResetFilters, L"Alle Filter zur\u00fccksetzen");
+    AppendMenuW(m, MF_STRING, ResetFilters, L"Reset all filters");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, OpenSource, L"Quelle im Editor \u00f6ffnen\tDoppelklick");
+    AppendMenuW(m, MF_STRING, OpenSource, L"Open source in editor\tDouble-click");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
 
@@ -610,8 +646,11 @@ void MainWindow::openDetail() {
 }
 
 void MainWindow::closeDetail() {
+    clickToggle_.reset();
     if (!detailOpen_) return;
     detailOpen_ = false;
+    detailMax_ = false;
+    detail_.setMaximized(false);
     ShowWindow(detail_.hwnd(), SW_HIDE);
     detail_.clear();
     layout();
@@ -641,7 +680,11 @@ void MainWindow::layout() {
     MoveWindow(search_, s(14), toolbarRc_.top + (s(44) - eh) / 2, std::max(s(120), chipsLeft - s(24)), eh, TRUE);
 
     int h = std::max<int>(0, rc.bottom - top);
-    if (detailOpen_) {
+    if (detailOpen_ && detailMax_) {
+        MoveWindow(list_, 0, top, 0, h, TRUE);
+        splitRc_ = {};
+        MoveWindow(detail_.hwnd(), 0, top, rc.right, h, TRUE);
+    } else if (detailOpen_) {
         int pw = std::clamp(s(detailWidth96_), s(280), std::max(s(280), static_cast<int>(rc.right) - s(300)));
         int split = s(5);
         int lw = std::max(0, static_cast<int>(rc.right) - pw - split);
@@ -675,12 +718,12 @@ void MainWindow::layoutChips(HDC dc) {
             std::size_t n = model_->levelCounts()[*it];
             if (!n) continue;
             std::wstring t = widen(lv::levelName(*it)) + L": " + std::to_wstring(n);
-            int w = textW(fonts_.smallBold, t) + s(18);
+            int w = textW(fonts_.uiSmallBold, t) + s(18);
             chips_.push_back({{x - w, by, x, by + bh}, ChipKind::Level, static_cast<int>(*it)});
             x -= w + s(6);
         }
-        std::wstring tot = std::to_wstring(model_->size()) + L" Eintr.";
-        int w = textW(fonts_.small, tot);
+        std::wstring tot = std::to_wstring(model_->size()) + L" entries";
+        int w = textW(fonts_.uiSmall, tot);
         totalRc_ = {x - w, headerRc_.top, x, headerRc_.bottom};
     } else {
         totalRc_ = {};
@@ -694,19 +737,19 @@ void MainWindow::layoutChips(HDC dc) {
         chips_.push_back({{x - w, ty, x, ty + th}, k, idx});
         x -= w + s(8);
     };
-    add(ChipKind::Open, 0, L"\u00d6ffnen\u2026", fonts_.uiBold);
-    std::wstring pauseText = paused_ ? L"\u25B6 Weiter" : L"\u23F8 Live";
+    add(ChipKind::Open, 0, L"Open\u2026", fonts_.uiBold);
+    std::wstring pauseText = paused_ ? L"\u25B6 Resume" : L"\u23F8 Live";
     add(ChipKind::Pause, 0, pauseText, fonts_.uiBold);
 
     std::wstring cnt = view_ ? std::to_wstring(view_->size()) + L" / " + std::to_wstring(model_->size()) : L"";
     if (!regexError_.empty()) cnt = widen(regexError_);
-    int cw = std::min<int>(textW(fonts_.small, cnt) + s(8), s(320));
+    int cw = std::min<int>(textW(fonts_.uiSmall, cnt) + s(8), s(320));
     countRc_ = {x - cw, toolbarRc_.top, x, toolbarRc_.bottom};
     x -= cw + s(8);
 
     if (model_ && model_->multiFile()) {
         for (int i = static_cast<int>(model_->sourceCount()) - 1; i >= 0; --i)
-            add(ChipKind::Source, i, widen(model_->source(static_cast<std::uint16_t>(i)).tag), fonts_.smallBold);
+            add(ChipKind::Source, i, widen(model_->source(static_cast<std::uint16_t>(i)).tag), fonts_.uiSmallBold);
     }
     add(ChipKind::Regex, 0, L".*", fonts_.mono);
 }
@@ -719,7 +762,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     std::wstring title, sub;
     if (files_.empty()) {
         title = L"\U0001F50D LogViewer";
-        sub = L"Datei \u00f6ffnen (Strg+O) oder Log-Dateien hierher ziehen. Strg+Ziehen f\u00fcgt hinzu.";
+        sub = L"Open a file (Ctrl+O) or drop log files here. Hold Ctrl while dropping to add files.";
     } else {
         title = L"\U0001F50D ";
         for (std::size_t i = 0; i < files_.size(); ++i) {
@@ -728,10 +771,10 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
         }
         const auto& procs = model_->pool(FilterColumn::Process);
         if (procs.size() == 1) sub = widen(procs.value(0));
-        else if (procs.size() > 1) sub = std::to_wstring(procs.size()) + L" Prozesse";
+        else if (procs.size() > 1) sub = std::to_wstring(procs.size()) + L" processes";
         if (!model_->firstTimeText().empty())
             sub += L"  |  " + widen(model_->firstTimeText()) + L" \u2013 " + widen(model_->lastTimeText());
-        sub += L"  |  " + std::to_wstring(model_->pool(FilterColumn::Thread).size()) + L" Threads";
+        sub += L"  |  " + std::to_wstring(model_->pool(FilterColumn::Thread).size()) + L" threads";
         std::wstring enc;
         for (std::uint16_t i = 0; i < model_->sourceCount(); ++i) {
             auto& src = model_->source(i);
@@ -740,8 +783,20 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             if (!src.error.empty()) enc += L" (" + widen(src.tag) + L": " + widen(src.error) + L")";
         }
         sub += L"  |  " + enc;
-        if (sourcesSeen_ < model_->sourceCount()) sub += L"  |  lade\u2026";
-        else if (paused_) sub += L"  |  pausiert";
+        if (loading()) {
+            auto p = model_->progress();
+            const double mb = 1024.0 * 1024.0;
+            wchar_t buf[160];
+            double secs = static_cast<double>(GetTickCount64() - loadStart_) / 1000.0;
+            if (p.total)
+                swprintf(buf, 160, L"  |  loading %.0f %%  (%.0f / %.0f MB, %.0f MB/s)", p.fraction() * 100.0,
+                         static_cast<double>(p.done) / mb, static_cast<double>(p.total) / mb,
+                         secs > 0.2 ? static_cast<double>(p.done) / mb / secs : 0.0);
+            else
+                swprintf(buf, 160, L"  |  loading\u2026");
+            sub += buf;
+        }
+        else if (paused_) sub += L"  |  paused";
         else sub += L"  |  live";
     }
     int left = s(20);
@@ -750,12 +805,21 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     SelectObject(dc, fonts_.title);
     DrawTextW(dc, title.c_str(), -1, &t1, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     RECT t2{left, t1.bottom, limit, headerRc_.bottom - s(4)};
-    SelectObject(dc, fonts_.small);
+    SelectObject(dc, fonts_.uiSmall);
     SetTextColor(dc, hex(0xc9d3e0));
     DrawTextW(dc, sub.c_str(), -1, &t2, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (model_) {
-        std::wstring tot = std::to_wstring(model_->size()) + L" Eintr.";
+        std::wstring tot = std::to_wstring(model_->size()) + L" entries";
         DrawTextW(dc, tot.c_str(), -1, &totalRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+    }
+    // Fortschrittsbalken am unteren Rand des Kopfbands
+    if (loading()) {
+        auto p = model_->progress();
+        RECT track{headerRc_.left, headerRc_.bottom - s(3), headerRc_.right, headerRc_.bottom};
+        theme::fillRect(dc, track, hex(0x2c4f7c));
+        RECT bar = track;
+        bar.right = bar.left + static_cast<LONG>((track.right - track.left) * p.fraction());
+        theme::fillRect(dc, bar, hex(0x5aa0ff));
     }
 
     // Toolbar
@@ -768,7 +832,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
                                ? std::to_wstring(view_->size()) + L" / " + std::to_wstring(model_->size())
                                : widen(regexError_);
         SetTextColor(dc, regexError_.empty() ? theme::kText2 : theme::kErrorBad);
-        SelectObject(dc, fonts_.small);
+        SelectObject(dc, fonts_.uiSmall);
         DrawTextW(dc, cnt.c_str(), -1, &countRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
     }
 
@@ -783,7 +847,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             auto l = static_cast<Level>(c.index);
             text = widen(lv::levelName(l)) + L": " + std::to_wstring(model_->levelCounts()[l]);
             auto col = theme::levelColors(l);
-            font = fonts_.smallBold;
+            font = fonts_.uiSmallBold;
             if (levelExcluded(l)) { fg = hex(0x9fb0c4); bg = theme::kHeader; br = hex(0x5a7494); }
             else { fg = hex(0xffffff); bg = col.fg; br = col.fg; }
             break;
@@ -798,20 +862,20 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
         case ChipKind::Source: {
             auto& src = model_->source(static_cast<std::uint16_t>(c.index));
             text = widen(src.tag);
-            font = fonts_.smallBold;
+            font = fonts_.uiSmallBold;
             bool off = view_->filter().excluded[fc(FilterColumn::Source)].count(src.tag) > 0;
             auto col = theme::sourceColors(src.colorIndex);
             if (!off) { fg = col.fg; bg = col.bg; br = col.fg; }
             break;
         }
         case ChipKind::Pause:
-            text = paused_ ? L"\u25B6 Weiter" : L"\u23F8 Live";
+            text = paused_ ? L"\u25B6 Resume" : L"\u23F8 Live";
             if (paused_) { fg = hex(0xe67c00); bg = hex(0xfff3e0); br = fg; }
             else { fg = theme::kGreen; br = theme::kGreen; }
             if (paused_ && pendingFirst_ && model_) text += L" (+" + std::to_wstring(model_->size() - *pendingFirst_) + L")";
             break;
         case ChipKind::Open:
-            text = L"\u00d6ffnen\u2026";
+            text = L"Open\u2026";
             fg = theme::kAccent;
             br = theme::kAccent;
             break;
@@ -901,10 +965,6 @@ void MainWindow::copySelection() {
         SendMessageW(focus, WM_COPY, 0, 0);
         return;
     }
-    if (focus && focus == detail_.callstackList()) {
-        setClipboard(hwnd_, detail_.callstackText());
-        return;
-    }
     auto e = selectedEntry();
     if (!e) return;
     const auto& en = model_->entry(*e);
@@ -921,10 +981,10 @@ void MainWindow::openFileDialog() {
     std::wstring buf(65536, L'\0');
     OPENFILENAMEW ofn{sizeof(ofn)};
     ofn.hwndOwner = hwnd_;
-    ofn.lpstrFilter = L"Log-Dateien (*.log;*.txt;*.csv;*.tsv)\0*.log;*.txt;*.csv;*.tsv\0Alle Dateien (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"Log files (*.log;*.txt;*.csv;*.tsv)\0*.log;*.txt;*.csv;*.tsv\0All files (*.*)\0*.*\0";
     ofn.lpstrFile = buf.data();
     ofn.nMaxFile = static_cast<DWORD>(buf.size());
-    ofn.lpstrTitle = L"Log-Dateien \u00f6ffnen (Mehrfachauswahl = zusammenf\u00fchren)";
+    ofn.lpstrTitle = L"Open log files (select several to merge them)";
     ofn.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameW(&ofn)) return;
 
@@ -943,7 +1003,7 @@ void MainWindow::openFileDialog() {
 void MainWindow::openLocation(const std::string& file, int line) {
     std::wstring wf = widen(file);
     if (GetFileAttributesW(wf.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        MessageBoxW(hwnd_, (L"Datei nicht gefunden:\n" + wf).c_str(), L"LogViewer", MB_ICONINFORMATION);
+        MessageBoxW(hwnd_, (L"File not found:\n" + wf).c_str(), L"LogViewer", MB_ICONINFORMATION);
         return;
     }
     // Editor konfigurierbar: LOGVIEWER_EDITOR, z.B.
@@ -1012,20 +1072,33 @@ void MainWindow::saveSettings() {
 // ======================================================= Nachrichten ==
 
 LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
+    if (msgTaskbarCreated_ && m == msgTaskbarCreated_) {
+        // Taskleisten-Button existiert erst jetzt: Fortschritt im Taskleisten-Icon
+        if (!taskbar_ && SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
+                                                    IID_PPV_ARGS(&taskbar_))))
+            taskbar_->HrInit();
+        updateTaskbarProgress();
+        return 0;
+    }
     switch (m) {
     case WM_CREATE: {
         dpi_ = dpiOf(hwnd_);
         fonts_.create(dpi_);
         loadSettings();
         search_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
-                                  0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdSearch), GetModuleHandleW(nullptr),
+                                  0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdSearch)), GetModuleHandleW(nullptr),
                                   nullptr);
         SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
         SendMessageW(search_, EM_SETCUEBANNER, TRUE,
-                     reinterpret_cast<LPARAM>(L"Protokoll durchsuchen\u2026 (Strg+F, Strg+R = Regex)"));
+                     reinterpret_cast<LPARAM>(L"Search log\u2026 (Ctrl+F, Ctrl+R = regex)"));
         createList();
-        detail_.create(hwnd_, &fonts_, [this](const std::string& f, int ln) { openLocation(f, ln); },
-                       [this] { closeDetail(); });
+        detail_.create(
+            hwnd_, &fonts_, [this](const std::string& f, int ln) { openLocation(f, ln); }, [this] { closeDetail(); },
+            [this] {
+                detailMax_ = !detailMax_;
+                detail_.setMaximized(detailMax_);
+                layout();
+            });
         layout();
         return 0;
     }

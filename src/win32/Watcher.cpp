@@ -37,13 +37,19 @@ void Watcher::run() {
     // Lokal gefuehrt: LogModel::source(i).encoding wird vom UI-Thread geschrieben.
     std::vector<char> announced(model_.sourceCount(), 0);
     std::vector<std::string> lastError(model_.sourceCount());
+    constexpr int kMaxInFlight = 3;    // so viele Bloecke duerfen auf die UI warten
     for (;;) {
+        bool anyMore = false;
+        // Reihum je ein Block pro Quelle, damit mehrere grosse Dateien parallel fortschreiten.
         for (std::uint16_t i = 0; i < model_.sourceCount(); ++i) {
             if (WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) goto done;
+            while (inFlight_ >= kMaxInFlight)
+                if (WaitForSingleObject(stop_, 5) == WAIT_OBJECT_0) goto done;
             auto msg = std::make_unique<BatchMsg>();
             msg->generation = generation_;
             msg->source = i;
             msg->batch = model_.reader(i).readNew();
+            if (msg->batch.more()) anyMore = true;
             // Leere Batches nur senden, wenn sie etwas mitteilen (Fehler, Encoding, Reset).
             const bool errorChanged = msg->batch.error != lastError[i];
             lastError[i] = msg->batch.error;
@@ -51,8 +57,11 @@ void Watcher::run() {
                 (announced[i] || !msg->batch.encoding))
                 continue;
             if (msg->batch.encoding) announced[i] = 1;
+            ++inFlight_;
             if (PostMessageW(target_, WM_APP_BATCH, 0, reinterpret_cast<LPARAM>(msg.get()))) msg.release();
+            else --inFlight_;
         }
+        if (anyMore) continue; // Datei noch nicht fertig gelesen: ohne Pause weiter
         DWORD r = WaitForMultipleObjects(static_cast<DWORD>(waits.size()), waits.data(), FALSE, interval_);
         if (r == WAIT_OBJECT_0) break;
         if (r >= WAIT_OBJECT_0 + 2 && r < WAIT_OBJECT_0 + waits.size()) {

@@ -33,17 +33,17 @@ template <class T> int cmp3(T a, T b) { return a < b ? -1 : (b < a ? 1 : 0); }
 
 std::string_view columnTitle(Column c) {
     switch (c) {
-    case Column::Line:      return "Zeile";
-    case Column::Time:      return "Zeit";
+    case Column::Line:      return "Line";
+    case Column::Time:      return "Time";
     case Column::Level:     return "Level";
-    case Column::Process:   return "Prozess";
+    case Column::Process:   return "Process";
     case Column::Thread:    return "Thread";
-    case Column::Duration:  return "Dauer(ms)";
-    case Column::Function:  return "Funktion";
-    case Column::Message:   return "Meldung";
+    case Column::Duration:  return "Duration (ms)";
+    case Column::Function:  return "Function";
+    case Column::Message:   return "Message";
     case Column::Detail:    return "Details";
-    case Column::LogSource: return "Quelle";
-    case Column::File:      return "Datei";
+    case Column::LogSource: return "Source";
+    case Column::File:      return "File";
     default:                return "";
     }
 }

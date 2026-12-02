@@ -1,80 +1,82 @@
 #include "DetailPane.h"
 
 #include <algorithm>
+#include <cstring>
+#include <cwctype>
 
 namespace lvw {
 
 namespace {
-constexpr wchar_t kClass[] = L"LvDetailPane";
-constexpr int kIdText = 200;
-constexpr int kIdStack = 201;
+constexpr wchar_t kPaneClass[] = L"LvDetailPane";
+constexpr wchar_t kBodyClass[] = L"LvDetailBody";
 
-int sc(HWND h, int v) { return MulDiv(v, static_cast<int>(dpiOf(h)), 96); }
+// Anzeigetexte: CR, LF, CRLF -> CRLF (DrawText bricht dann korrekt um)
+std::wstring multiline(std::string_view s) { return widenMultiline(s); }
 } // namespace
 
-HWND DetailPane::create(HWND parent, const theme::Fonts* fonts, OpenLocation open, OnClose onClose) {
-    registerClass(kClass, CS_HREDRAW | CS_VREDRAW, nullptr);
+// ================================================================ Body ==
+
+HWND DetailBody::create(HWND parent, DetailPane* pane) {
+    registerClass(kBodyClass, CS_DBLCLKS, nullptr);
+    pane_ = pane;
+    CreateWindowExW(0, kBodyClass, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL, 0, 0, 0, 0, parent, nullptr,
+                    GetModuleHandleW(nullptr), this);
+    return hwnd_;
+}
+
+LRESULT DetailBody::handle(UINT m, WPARAM w, LPARAM l) {
+    if (pane_ && hwnd_) return pane_->bodyMessage(m, w, l);
+    return DefWindowProcW(hwnd_, m, w, l);
+}
+
+// ================================================================ Pane ==
+
+HWND DetailPane::create(HWND parent, const theme::Fonts* fonts, OpenLocation open, Action onClose,
+                        Action onMaximize) {
+    registerClass(kPaneClass, CS_HREDRAW | CS_VREDRAW, nullptr);
     fonts_ = fonts;
     open_ = std::move(open);
     onClose_ = std::move(onClose);
-    CreateWindowExW(0, kClass, L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0, parent, nullptr,
+    onMaximize_ = std::move(onMaximize);
+    CreateWindowExW(0, kPaneClass, L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0, parent, nullptr,
                     GetModuleHandleW(nullptr), this);
     return hwnd_;
 }
 
 void DetailPane::applyFonts() {
-    SendMessageW(text_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_->mono.get()), TRUE);
-    SendMessageW(stack_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_->mono.get()), TRUE);
-    layout();
+    relayout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void DetailPane::setMaximized(bool m) {
+    maximized_ = m;
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 RECT DetailPane::closeRect() const {
     RECT rc;
     GetClientRect(hwnd_, &rc);
-    int h = sc(hwnd_, 34);
+    int h = s(34);
     return {rc.right - h, 0, rc.right, h};
 }
 
-RECT DetailPane::stackLabelRect() const {
-    RECT rc;
-    GetClientRect(hwnd_, &rc);
-    int top = sc(hwnd_, 34);
-    int avail = rc.bottom - top;
-    int textH = frames_.empty() ? avail : avail * 45 / 100;
-    int y = top + textH;
-    return {0, y, rc.right, y + sc(hwnd_, 24)};
-}
-
-void DetailPane::layout() {
-    if (!text_) return;
-    RECT rc;
-    GetClientRect(hwnd_, &rc);
-    int top = sc(hwnd_, 34);
-    RECT lab = stackLabelRect();
-    MoveWindow(text_, 0, top, rc.right, lab.top - top, TRUE);
-    if (frames_.empty()) {
-        ShowWindow(stack_, SW_HIDE);
-    } else {
-        MoveWindow(stack_, 0, lab.bottom, rc.right, rc.bottom - lab.bottom, TRUE);
-        ShowWindow(stack_, SW_SHOW);
-        RECT lr;
-        GetClientRect(stack_, &lr);
-        int wNr = sc(hwnd_, 34), wMod = sc(hwnd_, 120), wFn = sc(hwnd_, 230);
-        ListView_SetColumnWidth(stack_, 0, wNr);
-        ListView_SetColumnWidth(stack_, 1, wMod);
-        ListView_SetColumnWidth(stack_, 2, wFn);
-        ListView_SetColumnWidth(stack_, 3, std::max<int>(sc(hwnd_, 200), lr.right - wNr - wMod - wFn));
-    }
-    InvalidateRect(hwnd_, nullptr, TRUE);
+RECT DetailPane::maxRect() const {
+    RECT c = closeRect();
+    int h = c.bottom;
+    return {c.left - h, 0, c.left, h};
 }
 
 void DetailPane::clear() {
     entry_.reset();
-    frames_.clear();
     title_.clear();
-    SetWindowTextW(text_, L"");
-    ListView_DeleteAllItems(stack_);
-    layout();
+    overview_.clear();
+    message_.clear();
+    detail_.clear();
+    frames_.clear();
+    scrollY_ = 0;
+    hotItem_ = -1;
+    relayout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
@@ -83,183 +85,532 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
     const lv::LogEntry& e = model.entry(idx);
     using lv::Field;
 
-    title_ = L"Zeile " + std::to_wstring(e.line) + L" — " + widen(e.field(Field::Time)) + L" — " +
+    title_ = L"Line " + std::to_wstring(e.line) + L" — " + widen(e.field(Field::Time)) + L" — " +
              widen(e.field(Field::Level));
     if (model.multiFile()) title_ += L" — " + widen(model.source(e.source).tag);
 
-    std::wstring t;
-    auto row = [&](const wchar_t* k, std::string_view v) {
-        if (v.empty()) return;
-        t += k;
-        t += widenCell(v);
-        t += L"\r\n";
+    overview_.clear();
+    auto add = [&](const wchar_t* label, std::string_view v) {
+        if (!v.empty()) overview_.push_back({label, widenCell(v)});
     };
-    row(L"Zeit       ", e.field(Field::Time));
-    row(L"Prozess    ", e.field(Field::Process));
-    row(L"Thread     ", e.field(Field::Thread));
-    row(L"Level      ", e.field(Field::Level));
-    row(L"Dauer(ms)  ", e.field(Field::Duration));
-    row(L"Funktion   ", e.field(Field::Function));
-    row(L"Quelle     ", e.field(Field::LogSource));
+    add(L"TIME", e.field(Field::Time));
+    add(L"PROCESS", e.field(Field::Process));
+    add(L"THREAD", e.field(Field::Thread));
+    if (!e.field(Field::Level).empty())
+        overview_.push_back({L"LEVEL", widenCell(e.field(Field::Level)), true, theme::levelColors(e.level)});
+    add(L"DURATION (MS)", e.field(Field::Duration));
+    add(L"FUNCTION", e.field(Field::Function));
+    add(L"SOURCE", e.field(Field::LogSource));
     if (model.multiFile()) {
-        auto u8 = model.source(e.source).path.u8string();
-        row(L"Datei      ", std::string_view(reinterpret_cast<const char*>(u8.data()), u8.size()));
+        const auto& src = model.source(e.source);
+        overview_.push_back({L"FILE", widen(src.tag), true, theme::sourceColors(src.colorIndex)});
+        overview_.push_back({L"PATH", src.path.wstring()});
     }
-    t += L"\r\n── Meldung ──\r\n";
-    t += widenMultiline(e.field(Field::Message));
-    if (!e.field(Field::Detail).empty()) {
-        t += L"\r\n\r\n── Detail ──\r\n";
-        t += widenMultiline(e.field(Field::Detail));
-    }
-    SetWindowTextW(text_, t.c_str());
-
+    message_ = multiline(e.field(Field::Message));
+    detail_ = multiline(e.field(Field::Detail));
     frames_ = lv::parseCallstack(e.field(Field::Callstack));
-    SendMessageW(stack_, WM_SETREDRAW, FALSE, 0);
-    ListView_DeleteAllItems(stack_);
-    for (std::size_t i = 0; i < frames_.size(); ++i) {
-        auto& f = frames_[i];
-        std::wstring cols[4];
-        if (f.number.empty()) {
-            cols[3] = widen(f.raw);
-        } else {
-            cols[0] = widen(f.number);
-            cols[1] = widen(f.module);
-            cols[2] = widen(f.function);
-            cols[3] = widen(f.location);
+    scrollY_ = 0;
+    hotItem_ = -1;
+    relayout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    InvalidateRect(body(), nullptr, FALSE);
+}
+
+bool DetailPane::hasSection(int sec) const {
+    switch (sec) {
+    case Overview: return !overview_.empty();
+    case Message: return entry_.has_value();
+    case Detail: return !detail_.empty();
+    case Callstack: return !frames_.empty();
+    default: return false;
+    }
+}
+
+std::wstring DetailPane::sectionTitle(int sec) const {
+    switch (sec) {
+    case Overview: return L"OVERVIEW";
+    case Message: return L"MESSAGE";
+    case Detail: return L"DETAIL";
+    case Callstack: return L"CALLSTACK  (" + std::to_wstring(frames_.size()) + L" frames, double-click opens file)";
+    default: return {};
+    }
+}
+
+std::wstring DetailPane::sectionText(int sec) const {
+    std::wstring t;
+    switch (sec) {
+    case Overview:
+        for (auto& f : overview_) {
+            std::wstring label = f.label;
+            label.resize(std::max<std::size_t>(label.size(), 14), L' ');
+            t += label + L" " + f.value + L"\r\n";
         }
-        LVITEMW it{};
-        it.mask = LVIF_TEXT;
-        it.iItem = static_cast<int>(i);
-        it.pszText = cols[0].data();
-        int row = ListView_InsertItem(stack_, &it);
-        for (int c = 1; c < 4; ++c) ListView_SetItemText(stack_, row, c, cols[c].data());
+        break;
+    case Message: t = message_ + L"\r\n"; break;
+    case Detail: t = detail_ + L"\r\n"; break;
+    case Callstack:
+        for (auto& f : frames_) {
+            t += f.number.empty() ? widen(f.raw)
+                                  : widen(f.number) + L"  # " + widen(f.module) + L"  " + widen(f.function) +
+                                        (f.location.empty() ? L"" : L"  " + widen(f.location));
+            t += L"\r\n";
+        }
+        break;
     }
-    SendMessageW(stack_, WM_SETREDRAW, TRUE, 0);
-    layout();
+    return t;
 }
 
-std::wstring DetailPane::callstackText() const {
-    std::wstring s;
-    for (auto& f : frames_) {
-        s += f.number.empty() ? widen(f.raw)
-                              : widen(f.number) + L"  # " + widen(f.module) + L"  " + widen(f.function) +
-                                    (f.location.empty() ? L"" : L"  " + widen(f.location));
-        s += L"\r\n";
-    }
-    return s;
+std::wstring DetailPane::allText() const {
+    std::wstring t = title_ + L"\r\n";
+    for (int sec = 0; sec < SectionCount; ++sec)
+        if (hasSection(sec)) t += L"\r\n[" + sectionTitle(sec).substr(0, sectionTitle(sec).find(L"  (")) + L"]\r\n" +
+                                  sectionText(sec);
+    return t;
 }
 
-void DetailPane::paint(HDC dc) {
+// --------------------------------------------------------------- Layout --
+
+void DetailPane::relayout() {
+    items_.clear();
+    contentHeight_ = 0;
+    HWND b = body();
+    if (!b || !fonts_) return;
+    RECT rc;
+    GetClientRect(b, &rc);
+    const int width = std::max<int>(rc.right, s(120));
+    const int pad = s(14), headerH = s(26), rowH = s(19), labelW = s(110);
+
+    HDC dc = GetDC(b);
+    auto measure = [&](HFONT f, const std::wstring& text, int w) {
+        auto of = SelectObject(dc, f);
+        RECT r{0, 0, std::max(w, 10), 0};
+        DrawTextW(dc, text.empty() ? L" " : text.c_str(), -1, &r,
+                  DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_EXPANDTABS | DT_NOPREFIX);
+        SelectObject(dc, of);
+        return static_cast<int>(r.bottom);
+    };
+
+    int y = 0;
+    for (int sec = 0; sec < SectionCount; ++sec) {
+        if (!hasSection(sec)) continue;
+        items_.push_back({Item::Header, sec, {0, y, width, y + headerH}});
+        y += headerH;
+        if (collapsed_[sec]) { y += 1; continue; }
+        int top = y;
+        y += s(8);
+        switch (sec) {
+        case Overview:
+            for (auto& f : overview_) {
+                int h = f.badge ? rowH : std::max(rowH, measure(fonts_->mono, f.value, width - pad * 2 - labelW) + s(3));
+                y += h;
+            }
+            break;
+        case Message:
+            y += measure(fonts_->mono, message_, width - pad * 2);
+            break;
+        case Detail:
+            y += measure(fonts_->mono, detail_, width - pad * 2);
+            break;
+        case Callstack:
+            for (std::size_t i = 0; i < frames_.size(); ++i) {
+                items_.push_back({Item::StackRow, static_cast<int>(i), {0, y, width, y + rowH}});
+                y += rowH;
+            }
+            break;
+        }
+        y += s(8);
+        items_.push_back({Item::Body, sec, {0, top, width, y}});
+        y += 1; // Trennlinie
+    }
+    ReleaseDC(b, dc);
+    contentHeight_ = y;
+    updateScroll();
+}
+
+void DetailPane::updateScroll() {
+    HWND b = body();
+    RECT rc;
+    GetClientRect(b, &rc);
+    scrollY_ = std::clamp(scrollY_, 0, std::max(0, contentHeight_ - static_cast<int>(rc.bottom)));
+    SCROLLINFO si{sizeof(si)};
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    si.nMin = 0;
+    si.nMax = std::max(0, contentHeight_ - 1);
+    si.nPage = static_cast<UINT>(rc.bottom);
+    si.nPos = scrollY_;
+    SetScrollInfo(b, SB_VERT, &si, TRUE);
+}
+
+void DetailPane::scrollTo(int y) {
+    int old = scrollY_;
+    scrollY_ = y;
+    updateScroll();
+    if (scrollY_ != old) InvalidateRect(body(), nullptr, FALSE);
+}
+
+const DetailPane::Item* DetailPane::hit(POINT p) const {
+    p.y += scrollY_;
+    for (const auto& it : items_)
+        if (it.kind != Item::Body && PtInRect(&it.rc, p)) return &it;
+    return nullptr;
+}
+
+// ---------------------------------------------------------------- Paint --
+
+void DetailPane::paintTitle(HDC dc) {
     RECT rc;
     GetClientRect(hwnd_, &rc);
-    int top = sc(hwnd_, 34);
-    RECT hdr{0, 0, rc.right, top};
+    RECT hdr{0, 0, rc.right, s(34)};
     theme::fillRect(dc, hdr, theme::kHeader);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, theme::kHeaderTx);
     auto of = SelectObject(dc, fonts_->uiBold);
     RECT tr = hdr;
-    tr.left += sc(hwnd_, 12);
-    tr.right = closeRect().left;
+    tr.left += s(12);
+    tr.right = maxRect().left;
     DrawTextW(dc, title_.empty() ? L"Details" : title_.c_str(), -1, &tr,
               DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-    RECT cr = closeRect();
-    if (hotClose_) theme::fillRect(dc, cr, hex(0xab3535));
+    RECT mr = maxRect(), cr = closeRect();
+    if (hotButton_ == 1) theme::fillRect(dc, mr, hex(0x34557f));
+    if (hotButton_ == 2) theme::fillRect(dc, cr, hex(0xab3535));
+    DrawTextW(dc, maximized_ ? L"⧉" : L"⊞", -1, &mr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     DrawTextW(dc, L"✕", -1, &cr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-
-    if (!frames_.empty()) {
-        RECT lab = stackLabelRect();
-        theme::fillRect(dc, lab, theme::kAccentL);
-        SetTextColor(dc, theme::kAccent);
-        SelectObject(dc, fonts_->smallBold);
-        lab.left += sc(hwnd_, 12);
-        std::wstring s = L"CALLSTACK  (" + std::to_wstring(frames_.size()) + L" Frames, Doppelklick öffnet Datei)";
-        DrawTextW(dc, s.c_str(), -1, &lab, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-    }
     SelectObject(dc, of);
 }
 
+void DetailPane::paintBody(HDC dc, const RECT& client) {
+    theme::fillRect(dc, client, theme::kCard);
+    SetBkMode(dc, TRANSPARENT);
+    const int pad = s(14), labelW = s(110);
+    const int dy = -scrollY_;
+    auto shifted = [&](RECT r) {
+        OffsetRect(&r, 0, dy);
+        return r;
+    };
+
+    for (std::size_t i = 0; i < items_.size(); ++i) {
+        const Item& it = items_[i];
+        RECT r = shifted(it.rc);
+        if (r.bottom < client.top || r.top > client.bottom) continue;
+        switch (it.kind) {
+        case Item::Header: {
+            theme::fillRect(dc, r, static_cast<int>(i) == hotItem_ ? hex(0xcfe0fb) : theme::kAccentL);
+            SetTextColor(dc, theme::kAccent);
+            SelectObject(dc, fonts_->uiSmallBold);
+            RECT tr = r;
+            tr.left += s(10);
+            DrawTextW(dc, collapsed_[it.index] ? L"▶" : L"▼", -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+            tr.left += s(16);
+            std::wstring t = sectionTitle(it.index);
+            DrawTextW(dc, t.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            break;
+        }
+        case Item::Body: {
+            RECT line{r.left, r.bottom, r.right, r.bottom + 1};
+            theme::fillRect(dc, line, hex(0xe2e8f0));
+            RECT tr{r.left + pad, r.top + s(8), r.right - pad, r.bottom - s(8)};
+            if (it.index == Overview) {
+                int y = tr.top;
+                const int rowH = s(19);
+                for (auto& f : overview_) {
+                    RECT lr{tr.left, y, tr.left + labelW, y + rowH};
+                    SelectObject(dc, fonts_->uiSmallBold);
+                    SetTextColor(dc, theme::kText2);
+                    DrawTextW(dc, f.label.c_str(), -1, &lr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+                    if (f.badge) {
+                        SIZE sz{};
+                        GetTextExtentPoint32W(dc, f.value.c_str(), static_cast<int>(f.value.size()), &sz);
+                        int bh = s(16), bw = std::max<int>(sz.cx + s(14), s(48));
+                        RECT b{tr.left + labelW, y + (rowH - bh) / 2, tr.left + labelW + bw, y + (rowH - bh) / 2 + bh};
+                        theme::fillRound(dc, b, f.colors.bg, f.colors.bg, s(6));
+                        SetTextColor(dc, f.colors.fg);
+                        DrawTextW(dc, f.value.c_str(), -1, &b, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+                        y += rowH;
+                    } else {
+                        SelectObject(dc, fonts_->mono);
+                        SetTextColor(dc, theme::kText1);
+                        RECT vr{tr.left + labelW, y + s(2), tr.right, tr.bottom};
+                        RECT calc = vr;
+                        DrawTextW(dc, f.value.c_str(), -1, &calc,
+                                  DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+                        DrawTextW(dc, f.value.c_str(), -1, &vr, DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+                        y += std::max<int>(rowH, calc.bottom - calc.top + s(3));
+                    }
+                }
+            } else if (it.index == Message || it.index == Detail) {
+                SelectObject(dc, fonts_->mono);
+                SetTextColor(dc, theme::kText1);
+                const std::wstring& t = it.index == Message ? message_ : detail_;
+                DrawTextW(dc, t.c_str(), -1, &tr, DT_WORDBREAK | DT_EDITCONTROL | DT_EXPANDTABS | DT_NOPREFIX);
+            }
+            break;
+        }
+        case Item::StackRow: {
+            const auto& f = frames_[static_cast<std::size_t>(it.index)];
+            if (static_cast<int>(i) == hotItem_) theme::fillRect(dc, r, hex(0xf0f4f8));
+            SelectObject(dc, fonts_->mono);
+            RECT nr{r.left + pad, r.top, r.left + pad + s(26), r.bottom};
+            RECT mr{nr.right + s(8), r.top, nr.right + s(8) + s(150), r.bottom};
+            RECT fr{mr.right + s(8), r.top, r.right - pad, r.bottom};
+            const UINT fmt = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+            if (f.number.empty()) {
+                SetTextColor(dc, theme::kText1);
+                RECT all{r.left + pad, r.top, r.right - pad, r.bottom};
+                std::wstring raw = widen(f.raw);
+                DrawTextW(dc, raw.c_str(), -1, &all, fmt);
+                break;
+            }
+            std::wstring num = widen(f.number), mod = widen(f.module), fn = widen(f.function);
+            SetTextColor(dc, theme::kText2);
+            DrawTextW(dc, num.c_str(), -1, &nr, fmt | DT_RIGHT);
+            SetTextColor(dc, theme::kAccent);
+            DrawTextW(dc, mod.c_str(), -1, &mr, fmt);
+            SetTextColor(dc, theme::kText1);
+            SIZE sz{};
+            GetTextExtentPoint32W(dc, fn.c_str(), static_cast<int>(fn.size()), &sz);
+            RECT fnr = fr;
+            fnr.right = std::min<LONG>(fr.right, fr.left + sz.cx);
+            DrawTextW(dc, fn.c_str(), -1, &fnr, fmt);
+            if (!f.location.empty() && fnr.right + s(12) < fr.right) {
+                RECT lr{fnr.right + s(12), r.top, fr.right, r.bottom};
+                std::wstring loc = widen(f.location);
+                SetTextColor(dc, f.file.empty() ? theme::kText2 : hex(0x2b6cb0));
+                DrawTextW(dc, loc.c_str(), -1, &lr, (fmt & ~DT_END_ELLIPSIS) | DT_PATH_ELLIPSIS);
+            }
+            break;
+        }
+        }
+    }
+}
+
+// --------------------------------------------------------------- Pane msgs --
+
 LRESULT DetailPane::handle(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
-    case WM_CREATE: {
-        auto inst = GetModuleHandleW(nullptr);
-        text_ = CreateWindowExW(0, WC_EDITW, L"",
-                                WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL |
-                                    ES_NOHIDESEL,
-                                0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdText), inst, nullptr);
-        SendMessageW(text_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(sc(hwnd_, 10), sc(hwnd_, 6)));
-        stack_ = CreateWindowExW(0, WC_LISTVIEWW, L"",
-                                 WS_CHILD | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 0, 0,
-                                 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdStack), inst, nullptr);
-        ListView_SetExtendedListViewStyle(stack_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-        const wchar_t* names[] = {L"#", L"Modul", L"Funktion", L"Ort"};
-        for (int i = 0; i < 4; ++i) {
-            LVCOLUMNW c{};
-            c.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
-            c.fmt = i == 0 ? LVCFMT_RIGHT : LVCFMT_LEFT;
-            c.cx = 80;
-            c.pszText = const_cast<wchar_t*>(names[i]);
-            ListView_InsertColumn(stack_, i, &c);
-        }
-        applyFonts();
+    case WM_CREATE:
+        body_.create(hwnd_, this);
+        return 0;
+    case WM_SIZE: {
+        int top = s(34);
+        MoveWindow(body(), 0, top, LOWORD(l), std::max(0, HIWORD(l) - top), TRUE);
         return 0;
     }
-    case WM_SIZE:
-        layout();
-        return 0;
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd_, &ps);
-        paint(dc);
+        paintTitle(dc);
         EndPaint(hwnd_, &ps);
         return 0;
     }
-    case WM_CTLCOLORSTATIC: // read-only EDIT
-        SetBkColor(reinterpret_cast<HDC>(w), theme::kCard);
-        SetTextColor(reinterpret_cast<HDC>(w), theme::kText1);
-        SetDCBrushColor(reinterpret_cast<HDC>(w), theme::kCard);
-        return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     case WM_MOUSEMOVE: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        RECT cr = closeRect();
-        bool hot = PtInRect(&cr, p) != 0;
-        if (hot != hotClose_) {
-            hotClose_ = hot;
-            InvalidateRect(hwnd_, &cr, FALSE);
-            if (hot) {
-                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
-                TrackMouseEvent(&tme);
-            }
+        RECT mr = maxRect(), cr = closeRect();
+        int hot = PtInRect(&mr, p) ? 1 : PtInRect(&cr, p) ? 2 : 0;
+        if (hot != hotButton_) {
+            hotButton_ = hot;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
+            TrackMouseEvent(&tme);
         }
         return 0;
     }
     case WM_MOUSELEAVE:
-        if (hotClose_) {
-            hotClose_ = false;
-            RECT cr = closeRect();
-            InvalidateRect(hwnd_, &cr, FALSE);
+        if (hotButton_) {
+            hotButton_ = 0;
+            InvalidateRect(hwnd_, nullptr, FALSE);
         }
         return 0;
     case WM_LBUTTONUP: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        RECT cr = closeRect();
+        RECT mr = maxRect(), cr = closeRect();
         if (PtInRect(&cr, p) && onClose_) onClose_();
+        else if (PtInRect(&mr, p) && onMaximize_) onMaximize_();
         return 0;
     }
-    case WM_NOTIFY: {
-        auto* hdr = reinterpret_cast<NMHDR*>(l);
-        if (hdr->hwndFrom == stack_ && (hdr->code == NM_DBLCLK || hdr->code == NM_RETURN)) {
-            int i = ListView_GetNextItem(stack_, -1, LVNI_SELECTED);
-            if (i >= 0 && static_cast<std::size_t>(i) < frames_.size() && !frames_[i].file.empty() && open_)
-                open_(frames_[i].file, frames_[i].line);
-            return 0;
+    case WM_LBUTTONDBLCLK: // Doppelklick auf die Titelzeile = maximieren (wie im HTML-Viewer)
+        if (onMaximize_) onMaximize_();
+        return 0;
+    }
+    return DefWindowProcW(hwnd_, m, w, l);
+}
+
+// --------------------------------------------------------------- Body msgs --
+
+LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
+    HWND b = body();
+    switch (m) {
+    case WM_SIZE:
+        relayout();
+        InvalidateRect(b, nullptr, FALSE);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(b, &ps);
+        RECT rc;
+        GetClientRect(b, &rc);
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, std::max<LONG>(1, rc.right), std::max<LONG>(1, rc.bottom));
+        auto ob = SelectObject(mem, bmp);
+        auto of = SelectObject(mem, fonts_->mono);
+        paintBody(mem, rc);
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, of);
+        SelectObject(mem, ob);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(b, &ps);
+        return 0;
+    }
+    case WM_VSCROLL: {
+        SCROLLINFO si{sizeof(si)};
+        si.fMask = SIF_ALL;
+        GetScrollInfo(b, SB_VERT, &si);
+        int y = scrollY_;
+        switch (LOWORD(w)) {
+        case SB_LINEUP: y -= s(19); break;
+        case SB_LINEDOWN: y += s(19); break;
+        case SB_PAGEUP: y -= static_cast<int>(si.nPage); break;
+        case SB_PAGEDOWN: y += static_cast<int>(si.nPage); break;
+        case SB_THUMBTRACK:
+        case SB_THUMBPOSITION: y = si.nTrackPos; break;
+        case SB_TOP: y = 0; break;
+        case SB_BOTTOM: y = contentHeight_; break;
         }
+        scrollTo(y);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        UINT lines = 3;
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        int delta = GET_WHEEL_DELTA_WPARAM(w);
+        scrollTo(scrollY_ - MulDiv(delta, static_cast<int>(lines) * s(19), WHEEL_DELTA));
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT) {
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(b, &p);
+            const Item* it = hit(p);
+            bool hand = it && (it->kind == Item::Header ||
+                               (it->kind == Item::StackRow && !frames_[static_cast<std::size_t>(it->index)].file.empty()));
+            SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : IDC_ARROW));
+            return TRUE;
+        }
+        break;
+    case WM_MOUSEMOVE: {
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        const Item* it = hit(p);
+        int hot = it ? static_cast<int>(it - items_.data()) : -1;
+        if (hot != hotItem_) {
+            hotItem_ = hot;
+            InvalidateRect(b, nullptr, FALSE);
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, b, 0};
+            TrackMouseEvent(&tme);
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        if (hotItem_ >= 0) {
+            hotItem_ = -1;
+            InvalidateRect(b, nullptr, FALSE);
+        }
+        return 0;
+    case WM_LBUTTONDOWN: {
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (const Item* it = hit(p); it && it->kind == Item::Header) {
+            collapsed_[static_cast<std::size_t>(it->index)] = !collapsed_[static_cast<std::size_t>(it->index)];
+            hotItem_ = -1;
+            relayout();
+            InvalidateRect(b, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_LBUTTONDBLCLK: {
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        const Item* it = hit(p);
+        if (it && it->kind == Item::StackRow) {
+            const auto& f = frames_[static_cast<std::size_t>(it->index)];
+            if (!f.file.empty() && open_) open_(f.file, f.line);
+        } else if (it && it->kind == Item::Header) { // Doppelklick = zweimal umschalten -> wieder umschalten
+            collapsed_[static_cast<std::size_t>(it->index)] = !collapsed_[static_cast<std::size_t>(it->index)];
+            relayout();
+            InvalidateRect(b, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_CONTEXTMENU: {
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (p.x == -1 && p.y == -1) GetCursorPos(&p);
+        bodyContextMenu(p);
+        return 0;
+    }
+    }
+    return DefWindowProcW(b, m, w, l);
+}
+
+void DetailPane::bodyContextMenu(POINT screen) {
+    if (!entry_) return;
+    POINT p = screen;
+    ScreenToClient(body(), &p);
+    // Abschnitt unter dem Cursor bestimmen
+    int section = -1, frame = -1;
+    POINT cp{p.x, p.y + scrollY_};
+    for (const auto& it : items_) {
+        if (!PtInRect(&it.rc, cp)) continue;
+        if (it.kind == Item::StackRow) { frame = it.index; section = Callstack; }
+        else if (section < 0) section = it.index;
+    }
+
+    enum { CopySection = 1, CopyAll, ExpandAll, CollapseAll, OpenFile };
+    HMENU m = CreatePopupMenu();
+    if (frame >= 0 && !frames_[static_cast<std::size_t>(frame)].file.empty()) {
+        AppendMenuW(m, MF_STRING, OpenFile, L"Open in editor\tDouble-click");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    }
+    if (section >= 0) {
+        std::wstring t = sectionTitle(section);
+        t = t.substr(0, t.find(L"  ("));
+        for (std::size_t i = 1; i < t.size(); ++i) t[i] = static_cast<wchar_t>(towlower(t[i]));
+        AppendMenuW(m, MF_STRING, CopySection, (L"Copy " + t).c_str());
+    }
+    AppendMenuW(m, MF_STRING, CopyAll, L"Copy all details");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING, ExpandAll, L"Expand all sections");
+    AppendMenuW(m, MF_STRING, CollapseAll, L"Collapse all sections");
+    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, body(), nullptr);
+    DestroyMenu(m);
+
+    auto copy = [this](const std::wstring& text) {
+        if (!OpenClipboard(body())) return;
+        EmptyClipboard();
+        std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+        if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+            memcpy(GlobalLock(mem), text.c_str(), bytes);
+            GlobalUnlock(mem);
+            if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+        }
+        CloseClipboard();
+    };
+    switch (cmd) {
+    case CopySection: copy(sectionText(section)); break;
+    case CopyAll: copy(allText()); break;
+    case ExpandAll:
+    case CollapseAll:
+        collapsed_.fill(cmd == CollapseAll);
+        relayout();
+        InvalidateRect(body(), nullptr, FALSE);
+        break;
+    case OpenFile: {
+        const auto& f = frames_[static_cast<std::size_t>(frame)];
+        if (open_) open_(f.file, f.line);
         break;
     }
     }
-    return DefWindowProcW(hwnd_, m, w, l);
 }
 
 } // namespace lvw
