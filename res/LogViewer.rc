@@ -1,0 +1,5 @@
+// RT_MANIFEST = 24, CREATEPROCESS_MANIFEST_RESOURCE_ID = 1
+1 24 "LogViewer.manifest"
+
+// Anwendungs-Icon (ID 1 wird in Window<T>::registerClass geladen)
+1 ICON "LogViewer.ico"

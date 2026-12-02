@@ -6,6 +6,10 @@ Architektur und Plan: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md)
 
 ## Bauen
 
+**Visual Studio 2022:** `LogViewer.sln` öffnen, x64 Debug/Release. Projekte: `LogViewer` (Win32-UI, Startprojekt), `lvcore` (Kern, statische Lib), `lvdump` (CLI), `core_tests` (Tests; Testdaten werden nach `bin\x64\<Config>\data` kopiert). Ausgabe nach `bin\x64\<Config>\`.
+
+**CMake:**
+
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release

@@ -1,0 +1,409 @@
+#include "LogModel.h"
+
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <fstream>
+#include <regex>
+
+namespace lv {
+
+// ---------------------------------------------------------------- LogEntry --
+
+namespace {
+
+bool ieq(std::string_view a, std::string_view b) {
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(static_cast<unsigned char>(x)) ==
+                      std::tolower(static_cast<unsigned char>(y));
+           });
+}
+
+std::string_view trim(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    return s;
+}
+
+bool digits(std::string_view s, std::size_t pos, std::size_t n, int& v) {
+    if (pos + n > s.size()) return false;
+    v = 0;
+    for (std::size_t i = pos; i < pos + n; ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(s[i]))) return false;
+        v = v * 10 + (s[i] - '0');
+    }
+    return true;
+}
+
+// Howard Hinnant, days_from_civil
+std::int64_t daysFromCivil(int y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return static_cast<std::int64_t>(era) * 146097 + doe - 719468;
+}
+
+} // namespace
+
+std::string_view levelName(Level l) {
+    switch (l) {
+    case Level::Trace:   return "TRACE";
+    case Level::Debug:   return "DEBUG";
+    case Level::Info:    return "INFO";
+    case Level::Warning: return "WARNING";
+    case Level::Error:   return "ERROR";
+    case Level::Fatal:   return "FATAL";
+    default:             return "";
+    }
+}
+
+Level parseLevel(std::string_view s) {
+    s = trim(s);
+    if (ieq(s, "TRACE") || ieq(s, "VERBOSE")) return Level::Trace;
+    if (ieq(s, "DEBUG")) return Level::Debug;
+    if (ieq(s, "INFO") || ieq(s, "INFORMATION")) return Level::Info;
+    if (ieq(s, "WARNING") || ieq(s, "WARN")) return Level::Warning;
+    if (ieq(s, "ERROR") || ieq(s, "ERR")) return Level::Error;
+    if (ieq(s, "FATAL") || ieq(s, "CRITICAL")) return Level::Fatal;
+    return Level::Unknown;
+}
+
+std::int64_t parseTimeKey(std::string_view s) {
+    s = trim(s);
+    std::int64_t days = 0;
+    std::size_t p = 0;
+    int y = 0, mo = 0, d = 0;
+    if (s.size() >= 10 && s[4] == '-' && s[7] == '-' && digits(s, 0, 4, y) && digits(s, 5, 2, mo) &&
+        digits(s, 8, 2, d)) {
+        days = daysFromCivil(y, mo, d);
+        p = 10;
+    } else if (s.size() >= 10 && s[2] == '.' && s[5] == '.' && digits(s, 0, 2, d) &&
+               digits(s, 3, 2, mo) && digits(s, 6, 4, y)) {
+        days = daysFromCivil(y, mo, d);
+        p = 10;
+    }
+    if (p) {
+        if (p >= s.size() || (s[p] != ' ' && s[p] != 'T')) return -1;
+        ++p;
+    }
+    int h = 0, m = 0, sec = 0;
+    if (!digits(s, p, 2, h) || p + 2 >= s.size() || s[p + 2] != ':' || !digits(s, p + 3, 2, m) ||
+        p + 5 >= s.size() || s[p + 5] != ':' || !digits(s, p + 6, 2, sec))
+        return -1;
+    p += 8;
+    int ms = 0;
+    if (p < s.size() && (s[p] == '.' || s[p] == ',')) {
+        ++p;
+        int scale = 100;
+        while (p < s.size() && std::isdigit(static_cast<unsigned char>(s[p]))) {
+            ms += (s[p] - '0') * scale;
+            scale /= 10;
+            ++p;
+        }
+    }
+    return days * 86'400'000 + ((h * 60 + m) * 60 + sec) * 1000LL + ms;
+}
+
+// -------------------------------------------------------------- StringPool --
+
+std::uint32_t StringPool::intern(std::string_view s) {
+    if (auto it = map_.find(s); it != map_.end()) return it->second;
+    auto id = static_cast<std::uint32_t>(values_.size());
+    values_.emplace_back(s);
+    map_.emplace(values_.back(), id);
+    return id;
+}
+
+std::optional<std::uint32_t> StringPool::find(std::string_view s) const {
+    if (auto it = map_.find(s); it != map_.end()) return it->second;
+    return std::nullopt;
+}
+
+std::string makeFileTag(const std::filesystem::path& p) {
+    auto u8 = p.stem().u8string(); // nicht string(): auf Windows ANSI-Codepage
+    std::string stem(u8.begin(), u8.end());
+    static const std::regex rxExe(R"([._-]exe.*$)", std::regex::icase);
+    static const std::regex rxDbg(R"([._-]Debug\d*$)", std::regex::icase);
+    static const std::regex rxRel(R"([._-]Release\d*$)", std::regex::icase);
+    std::string t = std::regex_replace(stem, rxExe, "");
+    t = std::regex_replace(t, rxDbg, "");
+    t = std::regex_replace(t, rxRel, "");
+    return t.empty() ? stem : t;
+}
+
+// ------------------------------------------------------------ SourceReader --
+
+namespace {
+
+constexpr std::size_t kSigBytes = 64;
+constexpr std::size_t kSniffBytes = 100'000;
+
+struct HeaderName { std::string_view name; Field field; };
+constexpr HeaderName kHeaderNames[] = {
+    {"zeit", Field::Time},          {"time", Field::Time},           {"timestamp", Field::Time},
+    {"prozess", Field::Process},    {"process", Field::Process},     {"pid", Field::Process},
+    {"thread", Field::Thread},      {"tid", Field::Thread},
+    {"loglevel", Field::Level},     {"level", Field::Level},         {"severity", Field::Level},
+    {"duration(ms)", Field::Duration}, {"dauer(ms)", Field::Duration}, {"duration", Field::Duration},
+    {"message", Field::Message},    {"meldung", Field::Message},     {"msg", Field::Message},
+    {"function", Field::Function},  {"funktion", Field::Function},
+    {"logsource", Field::LogSource}, {"quelle", Field::LogSource},   {"source", Field::LogSource},
+    {"detail", Field::Detail},      {"details", Field::Detail},
+    {"callstack", Field::Callstack}, {"stack", Field::Callstack},    {"stacktrace", Field::Callstack},
+};
+
+std::optional<Field> headerField(std::string_view s) {
+    s = trim(s);
+    for (auto& h : kHeaderNames)
+        if (ieq(s, h.name)) return h.field;
+    return std::nullopt;
+}
+
+} // namespace
+
+SourceReader::SourceReader(std::filesystem::path path, std::string tag, std::uint16_t index,
+                           std::optional<Encoding> forced)
+    : path_(std::move(path)), tag_(std::move(tag)), index_(index), forced_(forced) {
+    restart();
+}
+
+std::optional<Encoding> SourceReader::encoding() const {
+    if (decoder_) return decoder_->encoding();
+    return std::nullopt;
+}
+
+void SourceReader::restart() {
+    offset_ = 0;
+    headSig_.clear();
+    sniff_.clear();
+    decoder_.reset();
+    text_.clear();
+    parser_ = TsvParser{};
+    headerDone_ = false;
+    for (std::size_t i = 0; i < kFieldCount; ++i) fieldCol_[i] = static_cast<int>(i);
+    nextLine_ = 1;
+}
+
+SourceReader::Batch SourceReader::readNew() {
+    Batch out;
+    // MSVC: std::ifstream oeffnet mit _SH_DENYNO, d.h. der Schreiber wird nicht blockiert.
+    // Die Datei wird pro Poll neu geoeffnet, damit Rotation/Loeschen moeglich bleibt.
+    std::ifstream f(path_, std::ios::binary);
+    if (!f) {
+        out.error = "Datei kann nicht geoeffnet werden";
+        out.encoding = encoding();
+        return out;
+    }
+    // Groesse ueber das offene Handle bestimmen: der Verzeichniseintrag (file_size /
+    // GetFileAttributesEx) wird unter NTFS fuer offene Dateien nur verzoegert aktualisiert.
+    f.seekg(0, std::ios::end);
+    const auto size = static_cast<std::uint64_t>(f.tellg());
+    f.seekg(0);
+
+    bool rotated = size < offset_;
+    if (!rotated && !headSig_.empty()) {
+        std::string sig(headSig_.size(), '\0');
+        f.read(sig.data(), static_cast<std::streamsize>(sig.size()));
+        rotated = f.gcount() != static_cast<std::streamsize>(sig.size()) || sig != headSig_;
+        f.clear();
+    }
+    if (rotated) {
+        restart();
+        out.reset = true;
+    }
+    if (size == offset_) {
+        out.encoding = encoding();
+        return out;
+    }
+
+    std::string buf(static_cast<std::size_t>(size - offset_), '\0');
+    f.seekg(static_cast<std::streamoff>(offset_));
+    f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+    buf.resize(static_cast<std::size_t>(f.gcount()));
+    if (headSig_.empty()) headSig_ = buf.substr(0, kSigBytes);
+    offset_ += buf.size();
+
+    Batch fed = feed(buf, false);
+    fed.reset = out.reset;
+    return fed;
+}
+
+SourceReader::Batch SourceReader::feed(std::string_view bytes, bool final) {
+    Batch out;
+    std::string joined;
+    if (!decoder_) {
+        if (!sniff_.empty()) {
+            joined = std::move(sniff_);
+            joined.append(bytes);
+            sniff_.clear();
+            bytes = joined;
+        }
+        if (bytes.size() < 4 && !final) { // BOM koennte noch unvollstaendig sein
+            sniff_.assign(bytes);
+            return out;
+        }
+        Encoding detected = detectEncoding(bytes.substr(0, kSniffBytes));
+        Encoding enc = forced_.value_or(detected);
+        if (bomSize(detected) && (!forced_ || bomSize(*forced_))) bytes.remove_prefix(bomSize(detected));
+        decoder_.emplace(enc);
+    }
+
+    decoder_->decode(bytes, text_);
+    std::size_t used = parser_.parse(
+        text_, [&](const std::vector<std::string>& f) { emitRecord(f, out); }, final);
+    text_.erase(0, used);
+    out.encoding = encoding();
+    return out;
+}
+
+void SourceReader::mapHeader(const std::vector<std::string>& fields) {
+    fieldCol_.fill(-1);
+    for (std::size_t c = 0; c < fields.size(); ++c)
+        if (auto f = headerField(fields[c]); f && fieldCol_[static_cast<std::size_t>(*f)] < 0)
+            fieldCol_[static_cast<std::size_t>(*f)] = static_cast<int>(c);
+}
+
+void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out) {
+    const std::uint32_t line = nextLine_++;
+    if (!headerDone_) {
+        headerDone_ = true;
+        int known = 0;
+        for (auto& f : fields) known += headerField(f).has_value();
+        if (known >= 2) { mapHeader(fields); return; }
+        // kein Header: Standardreihenfolge (fieldCol_ aus restart())
+    }
+
+    LogEntry e;
+    std::size_t total = 0;
+    for (int c : fieldCol_)
+        if (c >= 0 && static_cast<std::size_t>(c) < fields.size()) total += fields[c].size();
+    e.text.reserve(total);
+    for (std::size_t i = 0; i < kFieldCount; ++i) {
+        e.off[i] = static_cast<std::uint32_t>(e.text.size());
+        int c = fieldCol_[i];
+        if (c >= 0 && static_cast<std::size_t>(c) < fields.size()) e.text += fields[c];
+    }
+    e.off[kFieldCount] = static_cast<std::uint32_t>(e.text.size());
+
+    e.source = index_;
+    e.line = line;
+    e.timeKey = parseTimeKey(e.field(Field::Time));
+    e.level = parseLevel(e.field(Field::Level));
+
+    std::string_view dur = trim(e.field(Field::Duration));
+    if (!dur.empty()) {
+        std::string tmp(dur);
+        std::replace(tmp.begin(), tmp.end(), ',', '.');
+        double v = 0;
+        auto [p, ec] = std::from_chars(tmp.data(), tmp.data() + tmp.size(), v);
+        if (ec == std::errc{}) { e.duration = v; e.hasDuration = true; }
+    }
+
+    // Suchtext wie colOrder im HTML-Viewer: Zeile, Zeit, Level, Prozess, Thread,
+    // Dauer, Funktion, Meldung, Details, Quelle, Datei-Tag (kein Callstack).
+    std::string& s = e.search;
+    s.reserve(total - e.field(Field::Callstack).size() + 32);
+    s += std::to_string(line);
+    for (Field f : {Field::Time, Field::Level, Field::Process, Field::Thread, Field::Duration,
+                    Field::Function, Field::Message, Field::Detail, Field::LogSource}) {
+        s += '\t';
+        appendLowerUtf8(e.field(f), s);
+    }
+    s += '\t';
+    appendLowerUtf8(tag_, s);
+
+    out.entries.push_back(std::move(e));
+}
+
+// ---------------------------------------------------------------- LogModel --
+
+std::uint16_t LogModel::addFile(const std::filesystem::path& path, std::optional<Encoding> forced) {
+    auto idx = static_cast<std::uint16_t>(sources_.size());
+    std::string tag = makeFileTag(path);
+    // Tags muessen eindeutig sein (Quellfilter + Farbe haengen daran).
+    std::string unique = tag;
+    for (int n = 2; pools_[static_cast<std::size_t>(FilterColumn::Source)].find(unique); ++n)
+        unique = tag + " (" + std::to_string(n) + ")";
+    pools_[static_cast<std::size_t>(FilterColumn::Source)].intern(unique);
+
+    sources_.push_back({path, unique, static_cast<int>(idx % 5), forced, {}});
+    readers_.push_back(std::make_unique<SourceReader>(path, unique, idx, forced));
+    return idx;
+}
+
+LogModel::ApplyResult LogModel::poll() {
+    ApplyResult total;
+    total.firstNew = entries_.size();
+    for (std::uint16_t i = 0; i < readers_.size(); ++i) {
+        auto r = apply(i, readers_[i]->readNew());
+        if (r.invalidated) total.invalidated = true;
+    }
+    if (total.invalidated) total.firstNew = 0;
+    total.added = entries_.size() - total.firstNew;
+    return total;
+}
+
+LogModel::ApplyResult LogModel::apply(std::uint16_t src, SourceReader::Batch&& batch) {
+    ApplyResult r;
+    sources_[src].error = std::move(batch.error);
+    if (batch.encoding) sources_[src].encoding = batch.encoding;
+    if (batch.reset) {
+        std::erase_if(entries_, [src](const LogEntry& e) { return e.source == src; });
+        recomputeStats();
+        r.invalidated = true;
+    }
+    r.firstNew = entries_.size();
+    entries_.reserve(entries_.size() + batch.entries.size());
+    for (auto& e : batch.entries) {
+        index(e);
+        entries_.push_back(std::move(e));
+    }
+    r.added = batch.entries.size();
+    return r;
+}
+
+void LogModel::index(LogEntry& e) {
+    auto& ids = e.ids;
+    auto pool = [&](FilterColumn c) -> StringPool& { return pools_[static_cast<std::size_t>(c)]; };
+    auto id = [](FilterColumn c) { return static_cast<std::size_t>(c); };
+
+    // Level-Filterwert normalisiert (Grossschreibung), unbekannte Level bleiben roh.
+    std::string lv(trim(e.field(Field::Level)));
+    for (auto& ch : lv) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    ids[id(FilterColumn::Level)] = pool(FilterColumn::Level).intern(lv);
+    ids[id(FilterColumn::Process)] = pool(FilterColumn::Process).intern(e.field(Field::Process));
+    ids[id(FilterColumn::Thread)] = pool(FilterColumn::Thread).intern(e.field(Field::Thread));
+    ids[id(FilterColumn::Function)] = pool(FilterColumn::Function).intern(e.field(Field::Function));
+    ids[id(FilterColumn::Source)] = e.source;
+
+    ++counts_.n[static_cast<std::size_t>(e.level)];
+    if (e.timeKey >= 0) {
+        if (firstTime_ < 0 || e.timeKey < firstTime_) {
+            firstTime_ = e.timeKey;
+            firstTimeText_ = e.field(Field::Time);
+        }
+        if (e.timeKey > lastTime_) {
+            lastTime_ = e.timeKey;
+            lastTimeText_ = e.field(Field::Time);
+        }
+    }
+}
+
+void LogModel::recomputeStats() {
+    counts_ = {};
+    firstTime_ = lastTime_ = -1;
+    firstTimeText_.clear();
+    lastTimeText_.clear();
+    std::vector<LogEntry> tmp;
+    tmp.swap(entries_);
+    entries_.reserve(tmp.size());
+    for (auto& e : tmp) {
+        index(e);
+        entries_.push_back(std::move(e));
+    }
+}
+
+} // namespace lv

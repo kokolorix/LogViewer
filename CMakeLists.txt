@@ -1,0 +1,59 @@
+cmake_minimum_required(VERSION 3.20)
+project(LogViewer LANGUAGES CXX)
+if(WIN32)
+    enable_language(RC)
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(WIN32)
+    add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+endif()
+if(MSVC)
+    add_compile_options(/W4 /permissive- /utf-8)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+    if(WIN32)
+        add_compile_options(-Wno-missing-field-initializers) # Win32-Structs {sizeof(x)}
+    endif()
+endif()
+
+# Plattformunabhaengiger Kern (kein UI, keine Win32-Abhaengigkeit)
+add_library(lvcore STATIC
+    src/core/Encoding.cpp
+    src/core/TsvParser.cpp
+    src/core/LogModel.cpp
+    src/core/LogView.cpp
+    src/core/Callstack.cpp
+)
+target_include_directories(lvcore PUBLIC src)
+
+add_executable(lvdump tools/lvdump.cpp)
+target_link_libraries(lvdump PRIVATE lvcore)
+
+enable_testing()
+add_executable(core_tests tests/core_tests.cpp)
+target_link_libraries(core_tests PRIVATE lvcore)
+target_compile_definitions(core_tests PRIVATE LV_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+add_test(NAME core_tests COMMAND core_tests)
+
+# Win32-UI
+if(WIN32)
+    add_executable(LogViewer WIN32
+        src/win32/main.cpp
+        src/win32/MainWindow.cpp
+        src/win32/DetailPane.cpp
+        src/win32/FilterPopup.cpp
+        src/win32/Watcher.cpp
+        res/LogViewer.rc
+    )
+    target_link_libraries(LogViewer PRIVATE lvcore comctl32 comdlg32 shell32 uxtheme advapi32)
+    if(MSVC)
+        # Manifest kommt aus der .rc-Datei
+        target_link_options(LogViewer PRIVATE /MANIFEST:NO)
+    else()
+        # MinGW: eine EXE ohne libstdc++/winpthread-DLLs
+        target_link_options(LogViewer PRIVATE -municode -static)
+    endif()
+endif()

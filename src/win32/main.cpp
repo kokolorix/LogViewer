@@ -1,0 +1,44 @@
+// LogViewer – Win32-Einstiegspunkt
+//
+//   LogViewer.exe [-e <encoding>] [datei1.log datei2.log ...]
+//
+// Mehrere Dateien werden nach Zeit zusammengefuehrt; neue Eintraege laufen live ein.
+
+#include "MainWindow.h"
+
+#include <shellapi.h>
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
+    // Fallback, falls das Manifest fehlt (PerMonitorV2 steht auch im Manifest)
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
+    InitCommonControlsEx(&icc);
+
+    std::vector<std::filesystem::path> files;
+    std::optional<lv::Encoding> forced;
+    int argc = 0;
+    if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        for (int i = 1; i < argc; ++i) {
+            std::wstring a = argv[i];
+            if ((a == L"-e" || a == L"--encoding") && i + 1 < argc) {
+                lv::Encoding e;
+                if (lv::parseEncodingName(lvw::narrow(argv[++i]), e)) forced = e;
+                continue;
+            }
+            files.emplace_back(a);
+        }
+        LocalFree(argv);
+    }
+
+    lvw::MainWindow win;
+    if (!win.create(std::move(files), forced, nCmdShow)) return 1;
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (win.preTranslate(msg)) continue;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return static_cast<int>(msg.wParam);
+}
