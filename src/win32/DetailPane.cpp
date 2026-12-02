@@ -131,8 +131,8 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
         it.mask = LVIF_TEXT;
         it.iItem = static_cast<int>(i);
         it.pszText = cols[0].data();
-        int row = ListView_InsertItem(stack_, &it);
-        for (int c = 1; c < 4; ++c) ListView_SetItemText(stack_, row, c, cols[c].data());
+        int item = ListView_InsertItem(stack_, &it);
+        for (int c = 1; c < 4; ++c) ListView_SetItemText(stack_, item, c, cols[c].data());
     }
     SendMessageW(stack_, WM_SETREDRAW, TRUE, 0);
     layout();
@@ -171,7 +171,7 @@ void DetailPane::paint(HDC dc) {
         RECT lab = stackLabelRect();
         theme::fillRect(dc, lab, theme::kAccentL);
         SetTextColor(dc, theme::kAccent);
-        SelectObject(dc, fonts_->smallBold);
+        SelectObject(dc, fonts_->uiSmallBold);
         lab.left += sc(hwnd_, 12);
         std::wstring s = L"CALLSTACK  (" + std::to_wstring(frames_.size()) + L" Frames, Doppelklick öffnet Datei)";
         DrawTextW(dc, s.c_str(), -1, &lab, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
@@ -186,11 +186,11 @@ LRESULT DetailPane::handle(UINT m, WPARAM w, LPARAM l) {
         text_ = CreateWindowExW(0, WC_EDITW, L"",
                                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL |
                                     ES_NOHIDESEL,
-                                0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdText), inst, nullptr);
+                                0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdText)), inst, nullptr);
         SendMessageW(text_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(sc(hwnd_, 10), sc(hwnd_, 6)));
         stack_ = CreateWindowExW(0, WC_LISTVIEWW, L"",
                                  WS_CHILD | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, 0, 0,
-                                 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdStack), inst, nullptr);
+                                 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdStack)), inst, nullptr);
         ListView_SetExtendedListViewStyle(stack_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
         const wchar_t* names[] = {L"#", L"Modul", L"Funktion", L"Ort"};
         for (int i = 0; i < 4; ++i) {

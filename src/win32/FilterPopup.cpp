@@ -59,13 +59,13 @@ void FilterPopup::onFinalDestroy() {
 void FilterPopup::createChildren() {
     auto inst = GetModuleHandleW(nullptr);
     search_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 0,
-                              0, 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdSearch), inst, nullptr);
+                              0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdSearch)), inst, nullptr);
     SendMessageW(search_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Suchen..."));
 
     list_ = CreateWindowExW(0, WC_LISTVIEWW, L"",
                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_NOCOLUMNHEADER |
                                 LVS_SINGLESEL | LVS_SHOWSELALWAYS,
-                            0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdList), inst, nullptr);
+                            0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdList)), inst, nullptr);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     LVCOLUMNW col{};
     col.mask = LVCF_WIDTH | LVCF_FMT;
@@ -76,9 +76,9 @@ void FilterPopup::createChildren() {
     ListView_InsertColumn(list_, 1, &col);
 
     cancel_ = CreateWindowExW(0, WC_BUTTONW, L"Abbrechen", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0,
-                              0, 0, hwnd_, reinterpret_cast<HMENU>(IDCANCEL), inst, nullptr);
+                              0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), inst, nullptr);
     ok_ = CreateWindowExW(0, WC_BUTTONW, L"OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 0, 0, 0,
-                          hwnd_, reinterpret_cast<HMENU>(IDOK), inst, nullptr);
+                          hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), inst, nullptr);
     for (HWND h : {search_, list_, cancel_, ok_}) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     repopulate();
 }

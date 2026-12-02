@@ -268,7 +268,7 @@ void MainWindow::createList() {
     list_ = CreateWindowExW(0, WC_LISTVIEWW, L"",
                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_OWNERDRAWFIXED |
                                 LVS_SINGLESEL | LVS_SHOWSELALWAYS,
-                            0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdList), GetModuleHandleW(nullptr), nullptr);
+                            0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdList)), GetModuleHandleW(nullptr), nullptr);
     SetWindowTheme(list_, L"Explorer", nullptr);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
     SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
@@ -424,7 +424,7 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
     UINT fmt = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
 
     auto badge = [&](const std::wstring& text, theme::Pair colors, int minW) {
-        SelectObject(dc, fonts_.smallBold);
+        SelectObject(dc, fonts_.uiSmallBold);
         SIZE sz{};
         GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &sz);
         int w = std::min<int>(std::max<int>(sz.cx + s(12), s(minW)), tr.right - tr.left);
@@ -459,7 +459,7 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
         fmt |= DT_RIGHT;
         break;
     case Column::LogSource:
-        SelectObject(dc, fonts_.small);
+        SelectObject(dc, fonts_.uiSmall);
         SetTextColor(dc, theme::kText2);
         fmt = (fmt & ~DT_END_ELLIPSIS) | DT_PATH_ELLIPSIS;
         break;
@@ -701,12 +701,12 @@ void MainWindow::layoutChips(HDC dc) {
             std::size_t n = model_->levelCounts()[*it];
             if (!n) continue;
             std::wstring t = widen(lv::levelName(*it)) + L": " + std::to_wstring(n);
-            int w = textW(fonts_.smallBold, t) + s(18);
+            int w = textW(fonts_.uiSmallBold, t) + s(18);
             chips_.push_back({{x - w, by, x, by + bh}, ChipKind::Level, static_cast<int>(*it)});
             x -= w + s(6);
         }
         std::wstring tot = std::to_wstring(model_->size()) + L" Eintr.";
-        int w = textW(fonts_.small, tot);
+        int w = textW(fonts_.uiSmall, tot);
         totalRc_ = {x - w, headerRc_.top, x, headerRc_.bottom};
     } else {
         totalRc_ = {};
@@ -726,13 +726,13 @@ void MainWindow::layoutChips(HDC dc) {
 
     std::wstring cnt = view_ ? std::to_wstring(view_->size()) + L" / " + std::to_wstring(model_->size()) : L"";
     if (!regexError_.empty()) cnt = widen(regexError_);
-    int cw = std::min<int>(textW(fonts_.small, cnt) + s(8), s(320));
+    int cw = std::min<int>(textW(fonts_.uiSmall, cnt) + s(8), s(320));
     countRc_ = {x - cw, toolbarRc_.top, x, toolbarRc_.bottom};
     x -= cw + s(8);
 
     if (model_ && model_->multiFile()) {
         for (int i = static_cast<int>(model_->sourceCount()) - 1; i >= 0; --i)
-            add(ChipKind::Source, i, widen(model_->source(static_cast<std::uint16_t>(i)).tag), fonts_.smallBold);
+            add(ChipKind::Source, i, widen(model_->source(static_cast<std::uint16_t>(i)).tag), fonts_.uiSmallBold);
     }
     add(ChipKind::Regex, 0, L".*", fonts_.mono);
 }
@@ -788,7 +788,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     SelectObject(dc, fonts_.title);
     DrawTextW(dc, title.c_str(), -1, &t1, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     RECT t2{left, t1.bottom, limit, headerRc_.bottom - s(4)};
-    SelectObject(dc, fonts_.small);
+    SelectObject(dc, fonts_.uiSmall);
     SetTextColor(dc, hex(0xc9d3e0));
     DrawTextW(dc, sub.c_str(), -1, &t2, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (model_) {
@@ -815,7 +815,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
                                ? std::to_wstring(view_->size()) + L" / " + std::to_wstring(model_->size())
                                : widen(regexError_);
         SetTextColor(dc, regexError_.empty() ? theme::kText2 : theme::kErrorBad);
-        SelectObject(dc, fonts_.small);
+        SelectObject(dc, fonts_.uiSmall);
         DrawTextW(dc, cnt.c_str(), -1, &countRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
     }
 
@@ -830,7 +830,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             auto l = static_cast<Level>(c.index);
             text = widen(lv::levelName(l)) + L": " + std::to_wstring(model_->levelCounts()[l]);
             auto col = theme::levelColors(l);
-            font = fonts_.smallBold;
+            font = fonts_.uiSmallBold;
             if (levelExcluded(l)) { fg = hex(0x9fb0c4); bg = theme::kHeader; br = hex(0x5a7494); }
             else { fg = hex(0xffffff); bg = col.fg; br = col.fg; }
             break;
@@ -845,7 +845,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
         case ChipKind::Source: {
             auto& src = model_->source(static_cast<std::uint16_t>(c.index));
             text = widen(src.tag);
-            font = fonts_.smallBold;
+            font = fonts_.uiSmallBold;
             bool off = view_->filter().excluded[fc(FilterColumn::Source)].count(src.tag) > 0;
             auto col = theme::sourceColors(src.colorIndex);
             if (!off) { fg = col.fg; bg = col.bg; br = col.fg; }
@@ -1073,7 +1073,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         fonts_.create(dpi_);
         loadSettings();
         search_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
-                                  0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(kIdSearch), GetModuleHandleW(nullptr),
+                                  0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdSearch)), GetModuleHandleW(nullptr),
                                   nullptr);
         SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
         SendMessageW(search_, EM_SETCUEBANNER, TRUE,
