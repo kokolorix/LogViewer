@@ -156,6 +156,8 @@ private:
     int s(int v) const { return MulDiv(v, static_cast<int>(dpi_), 96); }
     void layout();
     void layoutChips(HDC dc);
+    std::wstring chipSignature() const;   // Texte, deren Breite die Chip-Anordnung bestimmt
+    void refreshChips();                  // neu anordnen, falls sich die Signatur geaendert hat
     void paintTop(HDC dc, const RECT& client);
     void onDpiChanged(UINT dpi, const RECT* suggested);
     int chipAt(POINT p) const;
@@ -213,6 +215,7 @@ private:
         return lv::isEfConnector(listFormat_) ? efColWidth96_ : colWidth96_;
     }
     std::vector<Chip> chips_;
+    std::wstring chipsSig_;               // chipSignature() beim letzten layoutChips()
     RECT headerRc_{}, toolbarRc_{}, splitRc_{}, countRc_{}, totalRc_{}, sideCapRc_{}, sideSplitRc_{};
     int hotChip_ = -1;
     Drag drag_ = Drag::None;
