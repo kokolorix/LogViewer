@@ -131,6 +131,64 @@ static void testSampleParse() {
     CHECK_EQ(oneLine[1].module, std::string("B.dll"));
 }
 
+// infraDATA schreibt "Message<TAB>Duration(ms)" in den Header, die Daten aber als
+// Duration, Message. Die Spalten muessen am Inhalt erkannt und getauscht werden.
+static void testSwappedDurationMessage() {
+    LogModel m;
+    m.addFile(g_data / "infraDATA.exe-Debug.log");
+    m.poll();
+    CHECK_EQ(m.size(), std::size_t(34));
+    CHECK(*m.reader(0).encoding() == Encoding::Cp1252);
+    CHECK_EQ(m.source(0).tag, std::string("infraDATA"));
+
+    const auto& e = m.entry(0);
+    CHECK_EQ(e.field(Field::Time), std::string_view("21:23:55.455"));
+    CHECK(e.level == Level::Debug);
+    CHECK_EQ(e.field(Field::Duration), std::string_view(""));
+    CHECK_EQ(e.field(Field::Message), std::string_view("Default-Constructor"));
+    CHECK_EQ(e.field(Field::Function), std::string_view("TManager"));
+    CHECK_EQ(e.field(Field::LogSource), std::string_view("D:\\Dev\\EnvSprint\\Prod12\\Basis\\BrKomp\\BrThread.cpp(1018)"));
+    CHECK(!e.hasDuration);
+
+    // einziger Eintrag mit Dauer
+    std::size_t withDuration = 0;
+    for (std::size_t i = 0; i < m.size(); ++i) {
+        const auto& x = m.entry(i);
+        if (!x.hasDuration) continue;
+        ++withDuration;
+        CHECK_EQ(x.duration, 2.0);
+        CHECK_EQ(x.field(Field::Message), std::string_view("Lade TabellenAenderungszaehler vom Server "));
+        CHECK_EQ(x.field(Field::Function), std::string_view("LadeAlleServerTabellenAenderungszaehler"));
+    }
+    CHECK_EQ(withDuration, std::size_t(1));
+    CHECK_EQ(m.entry(33).field(Field::Message), std::string_view("TBrFormularObjekt: 096A2B10, ID: -2518"));
+    CHECK(m.entry(33).field(Field::Detail).substr(0, 18) == "TBrFormularObjekt:");
+
+    // Korrekter Header (ClipWatch) wird nicht angetastet, auch wenn die ersten
+    // Zeilen noch nichts entscheiden (Dauer und Meldung leer).
+    std::string ok = "Zeit\tProzess\tThread\tLogLevel\tDuration(ms)\tMessage\n"
+                     "10:00:00.000\t1\t2\tINFO\t\t\n"
+                     "10:00:00.001\t1\t2\tINFO\t5\thallo\n"
+                     "10:00:00.002\t1\t2\tINFO\t7\t3\n";
+    auto a = feedAll(ok, 7);
+    CHECK_EQ(a.size(), std::size_t(3));
+    CHECK_EQ(a[1].field(Field::Message), std::string_view("hallo"));
+    CHECK_EQ(a[2].field(Field::Message), std::string_view("3"));
+    CHECK_EQ(a[2].duration, 7.0);
+
+    // Vertauschter Header, Entscheidung erst in der zweiten Zeile, gilt danach fest
+    std::string bad = "Zeit\tProzess\tThread\tLogLevel\tMessage\tDuration(ms)\n"
+                      "10:00:00.000\t1\t2\tINFO\t\t\n"
+                      "10:00:00.001\t1\t2\tINFO\t\thallo\n"
+                      "10:00:00.002\t1\t2\tINFO\t1,5\t42\n";
+    auto b = feedAll(bad, 5);
+    CHECK_EQ(b.size(), std::size_t(3));
+    CHECK_EQ(b[1].field(Field::Message), std::string_view("hallo"));
+    CHECK_EQ(b[2].field(Field::Message), std::string_view("42"));
+    CHECK(b[2].hasDuration);
+    CHECK_EQ(b[2].duration, 1.5);
+}
+
 static void testChunkedFeedIsIdentical() {
     std::string raw = readAll(g_data / "ClipWatch.exe-Debug.log");
     auto whole = feedAll(raw, raw.size());
@@ -1247,6 +1305,7 @@ int main(int argc, char** argv) {
     else g_data = fs::absolute(fs::path(argv[0])).parent_path() / "data";
 #endif
     testSampleParse();
+    testSwappedDurationMessage();
     testChunkedFeedIsIdentical();
     testEncodings();
     testView();

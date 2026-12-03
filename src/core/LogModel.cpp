@@ -155,6 +155,17 @@ constexpr HeaderName kHeaderNames[] = {
     {"callstack", Field::Callstack}, {"stack", Field::Callstack},    {"stacktrace", Field::Callstack},
 };
 
+// Leer oder Zahl (auch mit Dezimalkomma): passt in die Duration-Spalte.
+bool durationLike(std::string_view s) {
+    s = trim(s);
+    if (s.empty()) return true;
+    std::string tmp(s);
+    std::replace(tmp.begin(), tmp.end(), ',', '.');
+    double v = 0;
+    auto [p, ec] = std::from_chars(tmp.data(), tmp.data() + tmp.size(), v);
+    return ec == std::errc{} && p == tmp.data() + tmp.size();
+}
+
 std::optional<Field> headerField(std::string_view s) {
     s = trim(s);
     for (auto& h : kHeaderNames)
@@ -187,6 +198,7 @@ void SourceReader::restart() {
     efParser_ = EfParser{};
     efCalls_ = EfAssembler{};
     headerDone_ = false;
+    orderChecked_ = false;
     for (std::size_t i = 0; i < kFieldCount; ++i) fieldCol_[i] = i < kTsvFieldCount ? static_cast<int>(i) : -1;
     nextLine_ = 1;
 }
@@ -291,6 +303,30 @@ void SourceReader::mapHeader(const std::vector<std::string>& fields) {
             fieldCol_[static_cast<std::size_t>(*f)] = static_cast<int>(c);
 }
 
+// Manche Logger schreiben "Message<TAB>Duration(ms)" in den Header, die Daten aber
+// in der Reihenfolge Duration, Message (z.B. infraDATA). Entschieden wird am ersten
+// eindeutigen Datensatz: Text in der Duration-Spalte und leere/numerische Message
+// -> Spalten tauschen; Zahl in Duration und Text in Message -> Header stimmt.
+// Danach bleibt die Zuordnung fuer die ganze Datei fest (bis zur Rotation).
+void SourceReader::checkColumnOrder(const std::vector<std::string>& fields) {
+    if (orderChecked_) return;
+    int& cd = fieldCol_[static_cast<std::size_t>(Field::Duration)];
+    int& cm = fieldCol_[static_cast<std::size_t>(Field::Message)];
+    if (cd < 0 || cm < 0) { orderChecked_ = true; return; }
+    auto at = [&](int c) {
+        return static_cast<std::size_t>(c) < fields.size() ? std::string_view(fields[c]) : std::string_view{};
+    };
+    const std::string_view d = at(cd), m = at(cm);
+    const bool dNum = durationLike(d), mNum = durationLike(m);
+    if (!dNum && mNum) {
+        std::swap(cd, cm);
+        orderChecked_ = true;
+    } else if (dNum && !mNum) {
+        orderChecked_ = true;
+    }
+    // beide leer/numerisch oder beide Text: noch offen, naechster Datensatz entscheidet
+}
+
 void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out) {
     const std::uint32_t line = nextLine_++;
     if (!headerDone_) {
@@ -301,6 +337,7 @@ void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out
         // kein Header: Standardreihenfolge (fieldCol_ aus restart())
     }
 
+    checkColumnOrder(fields);
     std::array<std::string_view, kFieldCount> v{};
     for (std::size_t i = 0; i < kFieldCount; ++i) {
         int c = fieldCol_[i];

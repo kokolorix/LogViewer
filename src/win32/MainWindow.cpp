@@ -470,6 +470,7 @@ void MainWindow::onBatch(BatchMsg* raw) {
         sidebar_.updateDoc(*d, active);
     }
     if (active) {
+        refreshChips();
         InvalidateRect(hwnd_, &headerRc_, FALSE);
         InvalidateRect(hwnd_, &toolbarRc_, FALSE);
         updateTaskbarProgress();
@@ -535,6 +536,7 @@ void MainWindow::setPaused(bool p) {
     if (!p && d->hasPending()) flushView(snapshot());
     sidebar_.updateDoc(*d, true);
     syncToolbar();
+    refreshChips();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -681,6 +683,7 @@ void MainWindow::restore(const Snapshot& sn, Keep keep) {
         else if (n) ListView_EnsureVisible(list_, 0, FALSE);
     }
     InvalidateRect(list_, nullptr, FALSE);
+    refreshChips();
     InvalidateRect(hwnd_, &toolbarRc_, FALSE);
     InvalidateRect(hwnd_, &statusRc_, FALSE);
 }
@@ -1891,8 +1894,35 @@ void MainWindow::paintSidebarCaption(HDC dc) {
     theme::fillRect(dc, sideSplitRc_, theme::kBorder);
 }
 
+// Zaehler im Kopfband und in der Suchleiste aendern sich beim Laden und im Live-Betrieb.
+// Ihre Rechtecke stammen aus layoutChips(); ohne Neuanordnung wird der Text auf die alte
+// Breite geclippt ("9 entries" statt "5809 entries", "580..." statt "5809 / 5809").
+// Ziffern zaehlen als '0' (Segoe UI hat gleich breite Ziffern), damit nur bei einer
+// neuen Stellenzahl neu angeordnet wird und nicht bei jeder neuen Zeile.
+std::wstring MainWindow::chipSignature() const {
+    std::wstring sig;
+    if (model_) {
+        for (Level l : kBadgeOrder) sig += std::to_wstring(model_->levelCounts()[l]) + L',';
+        sig += std::to_wstring(model_->size()) + L'|';
+        if (view_) sig += std::to_wstring(view_->size()) + L'|';
+        if (model_->multiFile())
+            for (std::uint16_t i = 0; i < model_->sourceCount(); ++i) sig += widen(model_->source(i).tag) + L'|';
+    }
+    sig += widen(regexError()) + L'|';
+    sig += paused() ? L'P' : L'L';
+    sig += updater::updateAvailable() ? L'U' : L'-';
+    for (auto& c : sig)
+        if (c >= L'1' && c <= L'9') c = L'0';
+    return sig;
+}
+
+void MainWindow::refreshChips() {
+    if (list_ && chipSignature() != chipsSig_) layout();
+}
+
 void MainWindow::layoutChips(HDC dc) {
     chips_.clear();
+    chipsSig_ = chipSignature();
     RECT rc;
     GetClientRect(hwnd_, &rc);
     auto textW = [&](HFONT f, const std::wstring& t) {

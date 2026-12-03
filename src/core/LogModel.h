@@ -87,6 +87,7 @@ private:
     LogEntry makeEntry(const std::array<std::string_view, kFieldCount>& fields, std::uint32_t line) const;
     LogEntry makeEntry(const EfCall& call);
     void mapHeader(const std::vector<std::string>& fields);
+    void checkColumnOrder(const std::vector<std::string>& fields);
 
     std::filesystem::path path_;
     std::string tag_;
@@ -106,6 +107,7 @@ private:
     EfAssembler efCalls_;
     bool headerDone_ = false;
     std::array<int, kFieldCount> fieldCol_{}; // Field -> Dateispalte (oder -1)
+    bool orderChecked_ = false;           // Duration/Message-Reihenfolge am Inhalt geprueft
     std::uint32_t nextLine_ = 1;
 };
 
