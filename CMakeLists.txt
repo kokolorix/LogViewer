@@ -30,6 +30,7 @@ add_library(lvcore STATIC
     src/core/Filter.cpp
     src/core/Document.cpp
     src/core/RecentFiles.cpp
+    src/core/Json.cpp
 )
 target_include_directories(lvcore PUBLIC src)
 
@@ -61,11 +62,16 @@ if(WIN32)
         src/win32/FilterPopup.cpp
         src/win32/Watcher.cpp
         src/win32/Sidebar.cpp
+        src/win32/Shortcuts.cpp
+        src/win32/AboutDialog.cpp
+        src/win32/Updater.cpp
+        src/win32/Credentials.cpp
         res/LogViewer.rc
     )
     add_dependencies(LogViewer lv_version)
     target_include_directories(LogViewer PRIVATE "${LV_GENERATED_DIR}")
-    target_link_libraries(LogViewer PRIVATE lvcore comctl32 comdlg32 shell32 uxtheme advapi32 ole32 uuid)
+    target_link_libraries(LogViewer PRIVATE lvcore comctl32 comdlg32 shell32 uxtheme advapi32 ole32 uuid
+        bcrypt winhttp version) # Updater: SHA-256, HTTPS, Versionsressource
     if(MSVC)
         # Manifest kommt aus der .rc-Datei
         target_link_options(LogViewer PRIVATE /MANIFEST:NO)

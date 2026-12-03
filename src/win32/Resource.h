@@ -1,0 +1,28 @@
+#pragma once
+// IDs der Dialog-Ressourcen in res/LogViewer.rc (wird auch vom Ressourcen-Compiler gelesen:
+// nur #define, keine C++-Konstrukte).
+
+#define IDI_LOGVIEWER          1
+
+#define IDD_ABOUT              101
+#define IDD_UPDATE             102
+
+// About
+#define IDC_ABOUT_VERSION      1000
+#define IDC_ABOUT_COMMIT       1001
+#define IDC_ABOUT_COPY         1002
+#define IDC_ABOUT_DIRTY        1003
+#define IDC_ABOUT_BUILT        1004
+#define IDC_ABOUT_UPDATES      1005
+#define IDC_ABOUT_SHORTCUTS    1007
+
+// Updates
+#define IDC_UPDATE_SOURCE      1018
+#define IDC_UPDATE_RUNNING     1019
+#define IDC_UPDATE_STATUS      1020
+#define IDC_UPDATE_CHECK       1021
+#define IDC_UPDATE_INSTALL     1022
+
+#ifndef IDC_STATIC
+#define IDC_STATIC             (-1)
+#endif

@@ -29,13 +29,13 @@ public:
     MainWindow();
     ~MainWindow() override;
 
-    // merge: alle Dateien als ein zusammengefuehrtes Log oeffnen, sonst je Datei ein Log
-    bool create(std::vector<std::filesystem::path> files, std::optional<lv::Encoding> forced, bool merge, int nCmdShow);
+    // Je Eintrag ein Log; ein Eintrag mit mehreren Dateien wird zusammengefuehrt
+    bool create(std::vector<std::vector<std::filesystem::path>> logs, std::optional<lv::Encoding> forced, int nCmdShow);
     bool preTranslate(MSG& m);   // Accelerators, Tastaturnavigation im Filter-Popup
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
 
 private:
-    enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar };
+    enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update };
     struct Chip {
         RECT rc;
         ChipKind kind;
@@ -132,7 +132,9 @@ private:
     int chipAt(POINT p) const;
     void onChip(const Chip& c);
     void updateTitle();
-    void showAbout();       // Version, Branch, Commit und Link-Zeit (Systemmenue, F1)
+    void showAbout();       // About-Dialog (Systemmenue, F1), von dort ggf. der Update-Dialog
+    void onUpdaterChanged();                          // Update-Chip, Systemmenue
+    std::vector<std::wstring> restartArguments() const; // offene Logs fuer den Neustart nach einem Update
 
     // Aktionen
     void copySelection();

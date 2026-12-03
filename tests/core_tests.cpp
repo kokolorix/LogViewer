@@ -3,6 +3,7 @@
 #include "../src/core/Document.h"
 #include "../src/core/EfConnector.h"
 #include "../src/core/Filter.h"
+#include "../src/core/Json.h"
 #include "../src/core/RecentFiles.h"
 #include "../src/core/LogView.h"
 
@@ -1084,6 +1085,51 @@ static void testEfTailing() {
     fs::remove_all(dir);
 }
 
+static void testJson() {
+    // Versionsmarke, wie tools/WriteBuildInfo.ps1 sie schreibt (PowerShell 5.1: mit BOM)
+    std::string err;
+    auto marker = json::parse("\xEF\xBB\xBF{\r\n    \"version\":  \"1.0.0.57\",\r\n    \"branch\":  \"master\",\r\n"
+                              "    \"dirty\":  false,\r\n    \"linkTime\":  1796318400,\r\n"
+                              "    \"size\":  3567616,\r\n    \"sha256\":  \"ab12\"\r\n}", &err);
+    CHECK(marker.has_value());
+    if (marker) {
+        CHECK(marker->isObject());
+        CHECK_EQ(marker->getString("version"), std::string("1.0.0.57"));
+        CHECK_EQ(marker->getNumber("linkTime"), 1796318400.0);
+        CHECK_EQ(marker->getBool("dirty", true), false);
+        CHECK_EQ(marker->getString("missing", "x"), std::string("x"));
+        CHECK_EQ(marker->getNumber("version", -1), -1.0); // falscher Typ -> Vorgabe
+    }
+
+    // pCloud-Antwort: Pfade durch Objekte und Arrays, Escapes
+    auto pc = json::parse(R"({"result":0,"hosts":["c1.pcloud.com","c2"],"path":"\/x\/LogViewer.exe",)"
+                          R"("metadata":{"isfolder":true,"contents":[{"name":"x64","isfolder":true},)"
+                          R"({"name":"Grüße 😀","fileid":12345678901}]}})");
+    CHECK(pc.has_value());
+    if (pc) {
+        CHECK_EQ(pc->getNumber("result", -1), 0.0);
+        CHECK_EQ(pc->getString("hosts.0"), std::string("c1.pcloud.com"));
+        CHECK_EQ(pc->getString("hosts.2", "none"), std::string("none"));
+        CHECK_EQ(pc->getString("path"), std::string("/x/LogViewer.exe"));
+        CHECK_EQ(pc->getBool("metadata.contents.0.isfolder"), true);
+        CHECK_EQ(pc->getString("metadata.contents.1.name"), std::string("Gr\xC3\xBC\xC3\x9F" "e \xF0\x9F\x98\x80"));
+        CHECK_EQ(pc->getNumber("metadata.contents.1.fileid"), 12345678901.0);
+        const json::Value* contents = pc->path("metadata.contents");
+        CHECK(contents && contents->isArray() && contents->size() == 2);
+    }
+
+    // Ungueltiges
+    CHECK(!json::parse("{\"a\":1,}", &err));
+    CHECK(err.find("at byte") != std::string::npos);
+    CHECK(!json::parse("[1 2]"));
+    CHECK(!json::parse("\"open"));
+    CHECK(!json::parse("{} x"));
+    CHECK(!json::parse(""));
+    CHECK(!json::parse(std::string(100, '[') + std::string(100, ']'))); // zu tief verschachtelt
+    auto num = json::parse("-1.5e3");
+    CHECK(num && num->getNumber("") == -1500.0);
+}
+
 int main(int argc, char** argv) {
     // Testdaten: Argument, sonst LV_TEST_DATA (CMake), sonst "data" neben der EXE (VS-Projekt kopiert sie dorthin)
     if (argc > 1) g_data = argv[1];
@@ -1111,6 +1157,7 @@ int main(int argc, char** argv) {
     testEfRest();
     testEfChunked();
     testEfTailing();
+    testJson();
     std::cout << g_ok << " ok, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

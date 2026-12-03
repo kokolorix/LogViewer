@@ -57,7 +57,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>comctl32.lib;comdlg32.lib;shell32.lib;uxtheme.lib;advapi32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>comctl32.lib;comdlg32.lib;shell32.lib;uxtheme.lib;advapi32.lib;ole32.lib;bcrypt.lib;winhttp.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <ResourceCompile>
       <AdditionalIncludeDirectories>$(SolutionDir)obj\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -87,7 +87,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>comctl32.lib;comdlg32.lib;shell32.lib;uxtheme.lib;advapi32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>comctl32.lib;comdlg32.lib;shell32.lib;uxtheme.lib;advapi32.lib;ole32.lib;bcrypt.lib;winhttp.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <ResourceCompile>
       <AdditionalIncludeDirectories>$(SolutionDir)obj\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -113,6 +113,10 @@ if errorlevel 1 exit /b 1
     <ClCompile Include="..\src\win32\FilterPopup.cpp" />
     <ClCompile Include="..\src\win32\Watcher.cpp" />
     <ClCompile Include="..\src\win32\Sidebar.cpp" />
+    <ClCompile Include="..\src\win32\Shortcuts.cpp" />
+    <ClCompile Include="..\src\win32\AboutDialog.cpp" />
+    <ClCompile Include="..\src\win32\Updater.cpp" />
+    <ClCompile Include="..\src\win32\Credentials.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\win32\MainWindow.h" />
@@ -120,6 +124,11 @@ if errorlevel 1 exit /b 1
     <ClInclude Include="..\src\win32\FilterPopup.h" />
     <ClInclude Include="..\src\win32\Watcher.h" />
     <ClInclude Include="..\src\win32\Sidebar.h" />
+    <ClInclude Include="..\src\win32\Shortcuts.h" />
+    <ClInclude Include="..\src\win32\AboutDialog.h" />
+    <ClInclude Include="..\src\win32\Updater.h" />
+    <ClInclude Include="..\src\win32\Credentials.h" />
+    <ClInclude Include="..\src\win32\Resource.h" />
     <ClInclude Include="..\src\win32\Theme.h" />
     <ClInclude Include="..\src\win32\Util.h" />
     <ClInclude Include="..\obj\generated\Version.h" />
