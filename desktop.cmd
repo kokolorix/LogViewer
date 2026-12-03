@@ -11,7 +11,7 @@ echo +r
 if exist desktop.ini goto:r++
 echo [.ShellClassInfo] > desktop.ini
 echo ConfirmFileOp=0 >> desktop.ini
-echo IconFile=ClipWatchFolder.ico >> desktop.ini
+echo IconFile=folder.ico >> desktop.ini
 echo IconIndex=0 >> desktop.ini
 echo InfoTip="%fn%" >> desktop.ini
 :r++
