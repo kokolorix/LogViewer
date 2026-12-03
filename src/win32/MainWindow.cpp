@@ -11,6 +11,7 @@
 #include <uxtheme.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <ctime>
 #include <thread>
@@ -40,6 +41,8 @@ bool isFilterNode(const SidebarRef& r) {
 }
 bool isLogNode(const SidebarRef& r) { return r.kind == SidebarRef::Kind::Doc || isFilterNode(r); }
 constexpr UINT_PTR kTimerSearch = 1;
+constexpr UINT_PTR kTimerDragScroll = 0x5E1;   // am ListView: Auto-Scroll beim Ziehen einer Selektion
+constexpr UINT_PTR kListSubclass = 1;
 
 // Eintraege im Systemmenue: < 0xF000 und die unteren 4 Bit frei (WM_SYSCOMMAND maskiert sie)
 constexpr UINT kSysAbout = 0x0010;
@@ -63,6 +66,46 @@ bool setClipboard(HWND owner, const std::wstring& text) {
     }
     CloseClipboard();
     return mem != nullptr;
+}
+
+// 12345678 -> "12,345,678"
+std::wstring grouped(std::size_t n) {
+    std::wstring t = std::to_wstring(n);
+    for (int i = static_cast<int>(t.size()) - 3; i > 0; i -= 3) t.insert(static_cast<std::size_t>(i), L",");
+    return t;
+}
+
+std::wstring plural(std::size_t n, const wchar_t* one, const wchar_t* many) {
+    return grouped(n) + L" " + (n == 1 ? one : many);
+}
+
+// Zahl mit hoechstens 3 Nachkommastellen, ohne Nullen am Ende
+std::wstring number(double v) {
+    wchar_t buf[64];
+    swprintf(buf, 64, L"%.3f", v);
+    std::wstring t = buf;
+    while (!t.empty() && t.back() == L'0') t.pop_back();
+    if (!t.empty() && t.back() == L'.') t.pop_back();
+    return t;
+}
+
+// Zeitspanne in ms: "850 ms", "12.5 s", "1:02:03.456"
+std::wstring timeSpan(std::int64_t ms) {
+    if (ms < 1000) return std::to_wstring(ms) + L" ms";
+    if (ms < 60000) return number(static_cast<double>(ms) / 1000.0) + L" s";
+    wchar_t buf[64];
+    const auto h = ms / 3600000, m = ms / 60000 % 60, sec = ms / 1000 % 60, f = ms % 1000;
+    if (h) swprintf(buf, 64, L"%lld:%02lld:%02lld.%03lld", static_cast<long long>(h), static_cast<long long>(m),
+                    static_cast<long long>(sec), static_cast<long long>(f));
+    else swprintf(buf, 64, L"%lld:%02lld.%03lld", static_cast<long long>(m), static_cast<long long>(sec),
+                  static_cast<long long>(f));
+    return buf;
+}
+
+bool isEdit(HWND h) {
+    wchar_t cls[32] = {};
+    if (h) GetClassNameW(h, cls, 32);
+    return _wcsicmp(cls, WC_EDITW) == 0;
 }
 
 } // namespace
@@ -302,6 +345,7 @@ void MainWindow::reloadDoc(Doc& d) {
     d.watcher.reset();
     if (active) closeDetail();
     d.reset();
+    d.selection.clear();
     startWatcher(d);
     if (active) {
         bindActive();
@@ -402,6 +446,7 @@ void MainWindow::onBatch(BatchMsg* raw) {
         // Eintraege wurden entfernt -> die gemerkten Eintragsindizes zeigen ins Leere
         snap.selected.reset();
         snap.top.reset();
+        d->selection.clear();
         if (active) {
             if (detailOpen_) detail_.clear();
             restore(snap, Keep::Anchor);
@@ -464,6 +509,7 @@ void MainWindow::applyFilter(lv::FilterState f, std::optional<SidebarRef> select
     if (!d) return;
     Snapshot snap = snapshot();
     d->setFilter(std::move(f));
+    d->selection.retainVisible(d->view());   // Ausgefiltertes ist nicht mehr selektiert
     restore(snap, Keep::Selection);
     updateHeaderMarkers();
     syncSearchBox();
@@ -475,6 +521,7 @@ void MainWindow::applySort(lv::SortState st) {
     if (!view_) return;
     Snapshot snap = snapshot();
     view_->setSort(st);
+    doc()->selection.commit();   // Zeilen des laufenden Bereichs gelten nicht mehr
     restore(snap, Keep::Selection);
     updateHeaderMarkers();
 }
@@ -526,6 +573,8 @@ void MainWindow::createList() {
     SetWindowTheme(list_, L"Explorer", nullptr);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
     SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
+    // Maus und Tastatur fuer die Mehrfachselektion selbst behandeln (Ziehen, Umschalt, Strg, Zellen)
+    SetWindowSubclass(list_, &MainWindow::listProc, kListSubclass, reinterpret_cast<DWORD_PTR>(this));
     setupColumns();
 }
 
@@ -630,12 +679,7 @@ void MainWindow::restore(const Snapshot& sn, Keep keep) {
     }
     InvalidateRect(list_, nullptr, FALSE);
     InvalidateRect(hwnd_, &toolbarRc_, FALSE);
-}
-
-void MainWindow::selectRow(int row) {
-    ListView_SetItemState(list_, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
-    ListView_SetItemState(list_, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-    ListView_EnsureVisible(list_, row, FALSE);
+    InvalidateRect(hwnd_, &statusRc_, FALSE);
 }
 
 void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
@@ -644,7 +688,11 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
     const lv::LogEntry& e = (*view_)[row];
     HDC dc = d.hDC;
     RECT rc = d.rcItem;
-    const bool sel = (d.itemState & ODS_SELECTED) != 0;
+    // Selektion aus doc()->selection, nicht ODS_SELECTED (das ist nur die Schreibmarke)
+    const lv::ColumnMask selMask = doc() ? doc()->selection.mask(view_->entryAt(row)) : 0;
+    const bool sel = !cellMode_ && selMask != 0;
+    const bool caret = (d.itemState & ODS_FOCUS) && GetFocus() == list_;
+    RECT caretCell{};
 
     theme::fillRect(dc, rc, sel ? theme::kRowSel : (row % 2 == 0 ? theme::kRowEven : theme::kRowOdd));
     RECT line{rc.left, rc.bottom - 1, rc.right, rc.bottom};
@@ -660,7 +708,10 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
         RECT cell{x, rc.top, x + w, rc.bottom - 1};
         x += w;
         if (cell.right < d.rcItem.left || w <= 0) continue;
-        drawCell(dc, cell, listColumns_[static_cast<std::size_t>(idx)], e);
+        const Column c = listColumns_[static_cast<std::size_t>(idx)];
+        if (cellMode_ && (selMask & lv::columnBit(c))) theme::fillRect(dc, cell, theme::kRowSel);
+        if (cellMode_ && caret && c == caretCol_) caretCell = cell;
+        drawCell(dc, cell, c, e);
     }
 
     // ERROR/WARNING: farbiger linker Rand (wie .vr.le / .vr.lw)
@@ -668,7 +719,9 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
         RECT bar{rc.left, rc.top, rc.left + s(3), rc.bottom};
         theme::fillRect(dc, bar, theme::levelColors(e.level).fg);
     }
-    if ((d.itemState & ODS_FOCUS) && GetFocus() == list_ && !sel) DrawFocusRect(dc, &rc);
+    // Schreibmarke: Zeile bzw. Zelle
+    if (caret && !cellMode_) DrawFocusRect(dc, &rc);
+    else if (caret && caretCell.right > caretCell.left) DrawFocusRect(dc, &caretCell);
 }
 
 void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) const {
@@ -741,7 +794,7 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
     DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &tr, fmt);
 }
 
-void MainWindow::onListNotify(NMHDR* hdr, LRESULT& result) {
+void MainWindow::onListNotify(NMHDR* hdr, LRESULT& /*result*/) {
     switch (hdr->code) {
     case LVN_GETDISPINFOW: { // fuer Tooltips/Barrierefreiheit; gezeichnet wird in drawRow
         auto* di = reinterpret_cast<NMLVDISPINFOW*>(hdr);
@@ -769,37 +822,468 @@ void MainWindow::onListNotify(NMHDR* hdr, LRESULT& result) {
         auto* nm = reinterpret_cast<NMLISTVIEW*>(hdr);
         if (suppressSel_ || !(nm->uChanged & LVIF_STATE)) break;
         if (((nm->uOldState ^ nm->uNewState) & LVIS_SELECTED) == 0) break;
+        // Vom ListView selbst geaendert (z.B. Tippen eines Anfangsbuchstabens): nur diese Zeile
+        if (!ownCaret_ && (nm->uNewState & LVIS_SELECTED) && nm->iItem >= 0 && view_ &&
+            static_cast<std::size_t>(nm->iItem) < view_->size()) {
+            if (auto* sel = selection()) {
+                sel->beginRange(*view_, static_cast<std::size_t>(nm->iItem), caretCol_, false);
+                sel->setRange(*view_, static_cast<std::size_t>(nm->iItem), rangeMask(caretCol_, caretCol_));
+            }
+            selectionChanged();
+        }
         auto e = selectedEntry();
         if (e != clickToggle_) clickToggle_.reset(); // andere Zeile (Maus oder Tastatur)
         if (detailOpen_ && e) detail_.show(*model_, *e);
+        InvalidateRect(hwnd_, &statusRc_, FALSE);
         break;
     }
-    case NM_CLICK: {
-        // Erster Klick oeffnet die Details, ein weiterer Klick auf dieselbe Zeile schliesst sie.
-        if (reinterpret_cast<NMITEMACTIVATE*>(hdr)->iItem < 0) break;
-        auto e = selectedEntry();
-        if (detailOpen_ && e && e == clickToggle_) {
-            closeDetail();
-        } else {
-            openDetail();
-            clickToggle_ = e;
-        }
-        break;
-    }
-    case NM_DBLCLK:
-        if (auto e = selectedEntry()) openSourceOf(*e);
-        break;
+    // Klick, Doppelklick und Rechtsklick kommen nicht mehr als NM_*: siehe onListMessage
     case NM_RETURN:
         detailOpen_ ? closeDetail() : openDetail();
         break;
-    case NM_RCLICK: {
-        POINT p;
-        GetCursorPos(&p);
+    }
+}
+
+// ========================================================== Selektion ==
+
+LRESULT CALLBACK MainWindow::listProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref) {
+    if (m == WM_NCDESTROY) RemoveWindowSubclass(h, &MainWindow::listProc, id);
+    bool handled = false;
+    LRESULT r = reinterpret_cast<MainWindow*>(ref)->onListMessage(m, w, l, handled);
+    return handled ? r : DefSubclassProc(h, m, w, l);
+}
+
+LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
+    switch (m) {
+    case WM_LBUTTONDOWN: {
+        handled = true;
+        SetFocus(list_);
+        auto hit = cellAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, false);
+        const bool shift = (w & MK_SHIFT) != 0, ctrl = (w & MK_CONTROL) != 0;
+        if (!hit) {
+            // Klick unter die letzte Zeile: Selektion aufheben
+            auto* sel = selection();
+            if (sel && !shift && !ctrl && !sel->empty()) {
+                sel->clear();
+                selectionChanged();
+            }
+            return 0;
+        }
+        selectAt(hit->row, hit->column, shift, ctrl);
+        selDragging_ = true;
+        dragMoved_ = false;
+        dragPlain_ = !shift && !ctrl;
+        dragLast_ = *hit;
+        SetCapture(list_);
+        SetTimer(list_, kTimerDragScroll, 50, nullptr);
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (!selDragging_) break;
+        handled = true;
+        if (auto hit = cellAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, true);
+            hit && (hit->row != dragLast_.row || hit->column != dragLast_.column)) {
+            dragMoved_ = true;
+            dragLast_ = *hit;
+            dragTo(hit->row, hit->column);
+        }
+        return 0;
+    case WM_TIMER:
+        if (w != kTimerDragScroll) break;
+        handled = true;
+        dragScroll();
+        return 0;
+    case WM_LBUTTONUP:
+        if (!selDragging_) break;
+        handled = true;
+        {
+            const bool click = !dragMoved_ && dragPlain_;
+            ReleaseCapture(); // -> WM_CAPTURECHANGED beendet das Ziehen
+            if (click) {
+                // Erster Klick oeffnet die Details, ein weiterer Klick auf dieselbe Zeile (Zelle) schliesst sie.
+                auto e = selectedEntry();
+                if (detailOpen_ && e && e == clickToggle_ && (!cellMode_ || clickToggleCol_ == caretCol_)) {
+                    closeDetail();
+                } else {
+                    openDetail();
+                    clickToggle_ = e;
+                    clickToggleCol_ = caretCol_;
+                }
+            }
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        if (selDragging_) {
+            selDragging_ = false;
+            KillTimer(list_, kTimerDragScroll);
+        }
+        break;
+    case WM_LBUTTONDBLCLK: {
+        handled = true;
+        auto hit = cellAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, false);
+        if (hit && view_) openSourceOf(view_->entryAt(static_cast<std::size_t>(hit->row)));
+        return 0;
+    }
+    case WM_RBUTTONDOWN: {
+        handled = true;
+        SetFocus(list_);
+        auto hit = cellAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, false);
+        auto* sel = selection();
+        if (!hit || !sel) return 0;
+        // Rechtsklick in die Selektion behaelt sie, sonst nur die angeklickte Zeile (Zelle)
+        const auto e = view_->entryAt(static_cast<std::size_t>(hit->row));
+        if (cellMode_ ? sel->contains(e, hit->column) : sel->contains(e)) {
+            caretCol_ = hit->column;
+            setCaret(hit->row);
+            selectionChanged();
+        } else {
+            selectAt(hit->row, hit->column, false, false);
+        }
+        return 0;
+    }
+    case WM_RBUTTONUP: {
+        handled = true;
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (!cellAt(p, false)) return 0;
+        ClientToScreen(list_, &p);
         contextMenu(p);
-        result = 1;
+        return 0;
+    }
+    case WM_CONTEXTMENU: {
+        if (reinterpret_cast<HWND>(w) != list_) break;   // z.B. vom Spaltenkopf
+        handled = true;
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (l == -1) {
+            // Umschalt+F10 / Menuetaste: an der Schreibmarke
+            const int row = caretRow();
+            if (row < 0) return 0;
+            RECT r{};
+            ListView_GetItemRect(list_, row, &r, LVIR_BOUNDS);
+            p = {std::max<LONG>(r.left, 0) + s(40), (r.top + r.bottom) / 2};
+            ClientToScreen(list_, &p);
+        }
+        contextMenu(p);
+        return 0;
+    }
+    case WM_KEYDOWN:
+        onListKey(w, handled);
+        return 0;
+    case WM_CHAR:
+        // Strg+Leertaste nicht an die Tippsuche des ListViews weitergeben
+        if (w == L' ' && GetKeyState(VK_CONTROL) < 0) handled = true;
+        return 0;
+    }
+    return 0;
+}
+
+std::vector<Column> MainWindow::displayColumns() const {
+    const int n = static_cast<int>(listColumns_.size());
+    std::vector<int> order(static_cast<std::size_t>(n));
+    if (n) ListView_GetColumnOrderArray(list_, n, order.data());
+    std::vector<Column> cols;
+    for (int idx : order)
+        if (idx >= 0 && idx < n) cols.push_back(listColumns_[static_cast<std::size_t>(idx)]);
+    return cols;
+}
+
+std::optional<MainWindow::CellHit> MainWindow::cellAt(POINT p, bool clamp) const {
+    if (!view_ || view_->size() == 0 || listColumns_.empty()) return std::nullopt;
+    const int n = static_cast<int>(view_->size());
+    const int top = std::max(0, ListView_GetTopIndex(list_));
+    RECT r{};
+    if (!ListView_GetItemRect(list_, top, &r, LVIR_BOUNDS)) return std::nullopt;
+    const int rowH = std::max<int>(1, r.bottom - r.top);
+    const int dy = p.y - r.top;
+    const int rel = dy >= 0 ? dy / rowH : -((-dy + rowH - 1) / rowH);
+    int row = top + rel;
+    if (!clamp && (dy < 0 || row >= n)) return std::nullopt;
+    row = std::clamp(row, 0, n - 1);
+
+    // Spalte in Anzeigereihenfolge; links/rechts ausserhalb: erste/letzte
+    const auto cols = displayColumns();
+    if (cols.empty()) return std::nullopt;
+    Column col = cols.back();
+    int x = r.left;
+    if (p.x < x) {
+        col = cols.front();
+    } else {
+        const int nc = static_cast<int>(listColumns_.size());
+        std::vector<int> order(static_cast<std::size_t>(nc));
+        ListView_GetColumnOrderArray(list_, nc, order.data());
+        for (int idx : order) {
+            x += ListView_GetColumnWidth(list_, idx);
+            if (p.x < x) {
+                col = listColumns_[static_cast<std::size_t>(idx)];
+                break;
+            }
+        }
+    }
+    return CellHit{row, col};
+}
+
+lv::ColumnMask MainWindow::rangeMask(Column a, Column b) const {
+    if (!cellMode_) return lv::kAllColumns;
+    const auto cols = displayColumns();
+    auto pa = std::find(cols.begin(), cols.end(), a), pb = std::find(cols.begin(), cols.end(), b);
+    if (pa == cols.end()) pa = pb;
+    if (pb == cols.end()) pb = pa;
+    if (pa == cols.end()) return 0;
+    if (pa > pb) std::swap(pa, pb);
+    return lv::columnMask(std::span<const Column>(&*pa, static_cast<std::size_t>(pb - pa) + 1));
+}
+
+int MainWindow::caretRow() const { return list_ ? ListView_GetNextItem(list_, -1, LVNI_FOCUSED) : -1; }
+
+void MainWindow::selectAt(int row, Column col, bool shift, bool ctrl) {
+    auto* sel = selection();
+    if (!sel || !view_ || row < 0 || static_cast<std::size_t>(row) >= view_->size()) return;
+    const auto r = static_cast<std::size_t>(row);
+    std::optional<std::size_t> anchorRow = sel->anchor() ? view_->rowOf(*sel->anchor()) : std::nullopt;
+    if (shift && anchorRow) {
+        // Umschalt: Bereich vom Anker; mit Strg bleibt die uebrige Selektion erhalten
+        if (!ctrl) sel->beginRange(*view_, *anchorRow, sel->anchorColumn(), false);
+        sel->setRange(*view_, r, rangeMask(sel->anchorColumn(), col));
+    } else {
+        // Klick setzt den Anker; Strg+Klick schaltet die Zeile (Zelle) um und behaelt den Rest
+        const auto e = view_->entryAt(r);
+        const bool remove = ctrl && (cellMode_ ? sel->contains(e, col) : sel->contains(e));
+        sel->beginRange(*view_, r, col, ctrl, remove);
+        sel->setRange(*view_, r, rangeMask(col, col));
+    }
+    caretCol_ = col;
+    setCaret(row);
+    selectionChanged();
+}
+
+void MainWindow::dragTo(int row, Column col) {
+    auto* sel = selection();
+    if (!sel || !sel->anchor()) return;
+    sel->setRange(*view_, static_cast<std::size_t>(row), rangeMask(sel->anchorColumn(), col));
+    caretCol_ = col;
+    setCaret(row);
+    selectionChanged();
+}
+
+void MainWindow::setCaret(int row) {
+    ownCaret_ = true;
+    ListView_SetItemState(list_, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    ListView_SetItemState(list_, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    ListView_SetSelectionMark(list_, row);
+    ownCaret_ = false;
+    ListView_EnsureVisible(list_, row, FALSE);
+    if (cellMode_) ensureColumnVisible(row, caretCol_);
+}
+
+void MainWindow::ensureColumnVisible(int row, Column col) {
+    RECT r{}, client{};
+    if (!ListView_GetItemRect(list_, row, &r, LVIR_BOUNDS)) return;
+    GetClientRect(list_, &client);
+    const int n = static_cast<int>(listColumns_.size());
+    std::vector<int> order(static_cast<std::size_t>(n));
+    if (n) ListView_GetColumnOrderArray(list_, n, order.data());
+    int x = r.left;
+    for (int idx : order) {
+        const int w = ListView_GetColumnWidth(list_, idx);
+        if (listColumns_[static_cast<std::size_t>(idx)] == col) {
+            if (x < 0) ListView_Scroll(list_, x, 0);
+            else if (x + w > client.right) ListView_Scroll(list_, std::min(x, x + w - static_cast<int>(client.right)), 0);
+            return;
+        }
+        x += w;
+    }
+}
+
+void MainWindow::dragScroll() {
+    // Maus ueber/unter (links/rechts von) der Tabelle: in diese Richtung rollen und die Selektion nachziehen
+    if (!selDragging_ || !view_) return;
+    POINT p;
+    GetCursorPos(&p);
+    ScreenToClient(list_, &p);
+    RECT client{}, hr{};
+    GetClientRect(list_, &client);
+    GetWindowRect(ListView_GetHeader(list_), &hr);
+    const int top = hr.bottom - hr.top;
+    RECT ir{};
+    ListView_GetItemRect(list_, std::max(0, ListView_GetTopIndex(list_)), &ir, LVIR_BOUNDS);
+    const int rowH = std::max<int>(1, ir.bottom - ir.top);
+    int dy = 0, dx = 0;
+    if (p.y < top) dy = -((top - p.y) / rowH + 1);
+    else if (p.y > client.bottom) dy = (p.y - client.bottom) / rowH + 1;
+    if (cellMode_) {
+        if (p.x < 0) dx = -s(20);
+        else if (p.x > client.right) dx = s(20);
+    }
+    if (!dy && !dx) return;
+    ListView_Scroll(list_, dx, dy * rowH);
+    if (auto hit = cellAt(p, true)) {
+        dragMoved_ = true;
+        dragLast_ = *hit;
+        dragTo(hit->row, hit->column);
+    }
+}
+
+void MainWindow::onListKey(WPARAM key, bool& handled) {
+    if (!view_ || view_->size() == 0) return;
+    const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+    const int n = static_cast<int>(view_->size());
+    const int cur = std::max(0, caretRow());
+    const int page = std::max(1, ListView_GetCountPerPage(list_));
+    int row = cur;
+    Column col = caretCol_;
+    switch (key) {
+    case VK_UP: row = cur - 1; break;
+    case VK_DOWN: row = cur + 1; break;
+    case VK_PRIOR: row = cur - page; break;
+    case VK_NEXT: row = cur + page; break;
+    case VK_HOME: row = 0; break;
+    case VK_END: row = n - 1; break;
+    case VK_LEFT:
+    case VK_RIGHT: {
+        if (!cellMode_) return;   // Zeilen: horizontal rollen wie bisher
+        const auto cols = displayColumns();
+        auto it = std::find(cols.begin(), cols.end(), caretCol_);
+        if (it == cols.end()) it = cols.begin();
+        else if (key == VK_LEFT && it != cols.begin()) --it;
+        else if (key == VK_RIGHT && it + 1 != cols.end()) ++it;
+        if (it == cols.end()) return;
+        col = *it;
         break;
     }
+    case VK_SPACE:
+        if (!ctrl) return;
+        handled = true;
+        selectAt(cur, caretCol_, false, true);   // Strg+Leertaste: Zeile (Zelle) umschalten
+        return;
+    default:
+        return;
     }
+    handled = true;
+    row = std::clamp(row, 0, n - 1);
+    if (ctrl && !shift) {
+        // Strg+Pfeil: nur die Schreibmarke bewegen
+        caretCol_ = col;
+        setCaret(row);
+        selectionChanged();
+        return;
+    }
+    selectAt(row, col, shift, ctrl && shift);
+}
+
+void MainWindow::selectAll() {
+    auto* sel = selection();
+    if (!sel || !view_ || view_->size() == 0) return;
+    const auto cols = displayColumns();
+    if (cols.empty()) return;
+    sel->beginRange(*view_, 0, cols.front(), false);
+    sel->setRange(*view_, view_->size() - 1, cellMode_ ? lv::columnMask(cols) : lv::kAllColumns);
+    if (caretRow() < 0) setCaret(0);
+    selectionChanged();
+}
+
+void MainWindow::setCellMode(bool on) {
+    // Die Selektion bleibt: ganze Zeilen werden zu allen ihren Zellen und umgekehrt
+    cellMode_ = on;
+    if (on) {
+        const auto cols = displayColumns();
+        if (!cols.empty() && std::find(cols.begin(), cols.end(), caretCol_) == cols.end()) caretCol_ = cols.front();
+    }
+    selectionChanged();
+}
+
+void MainWindow::setCopyHeader(bool on) {
+    copyHeader_ = on;
+    InvalidateRect(hwnd_, &statusRc_, FALSE);
+}
+
+void MainWindow::selectionChanged() {
+    InvalidateRect(list_, nullptr, FALSE);
+    InvalidateRect(hwnd_, &statusRc_, FALSE);
+}
+
+std::wstring MainWindow::statusText() const {
+    if (!view_ || !doc()) return L"No log open";
+    const std::size_t n = view_->size();
+    std::wstring t;
+    const int caret = caretRow();
+    if (caret >= 0 && static_cast<std::size_t>(caret) < n) t = L"Row " + grouped(static_cast<std::size_t>(caret) + 1) + L" of " + grouped(n);
+    else t = plural(n, L"row", L"rows");
+
+    const auto cols = displayColumns();
+    const auto st = doc()->selection.stats(*view_, cols, cellMode_);
+    const std::wstring sep = L"     ";
+    if (st.rows == 0) return t + sep + L"No selection";
+    t += sep;
+    if (cellMode_)
+        t += plural(st.cells, L"cell", L"cells") + L" selected (" + plural(st.rows, L"row", L"rows") + L" × " +
+             plural(static_cast<std::size_t>(std::popcount(st.columns)), L"column", L"columns") + L")";
+    else
+        t += plural(st.rows, L"row", L"rows") + L" selected";
+    if (st.blocks > 1) t += L" in " + grouped(st.blocks) + L" blocks";
+    else if (st.rows > 1) t += L", rows " + grouped(st.firstRow + 1) + L"–" + grouped(st.lastRow + 1);
+
+    if (st.rows > 1 && st.earliest && st.latest) {
+        const auto& a = model_->entry(*st.earliest);
+        const auto& b = model_->entry(*st.latest);
+        t += sep + widenCell(a.field(Field::Time)) + L" – " + widenCell(b.field(Field::Time)) + L"  (" +
+             timeSpan(st.span) + L")";
+    }
+    if (st.durations) {
+        const wchar_t* unit = lv::isEfConnector(model_->format()) ? L" s" : L" ms";
+        t += sep + L"Duration: ";
+        if (st.durations == 1) t += number(st.durationSum) + unit;
+        else t += L"Σ " + number(st.durationSum) + unit + L", max " + number(st.durationMax) + unit;
+    }
+    if (st.errors || st.warnings) {
+        t += sep;
+        if (st.errors) t += plural(st.errors, L"error", L"errors");
+        if (st.errors && st.warnings) t += L", ";
+        if (st.warnings) t += plural(st.warnings, L"warning", L"warnings");
+    }
+    return t;
+}
+
+void MainWindow::paintStatus(HDC target) {
+    if (statusRc_.bottom <= statusRc_.top) return;
+    const int w = statusRc_.right - statusRc_.left, h = statusRc_.bottom - statusRc_.top;
+    HDC dc = CreateCompatibleDC(target);
+    HBITMAP bmp = CreateCompatibleBitmap(target, std::max(1, w), std::max(1, h));
+    auto ob = SelectObject(dc, bmp);
+    SetViewportOrgEx(dc, -statusRc_.left, -statusRc_.top, nullptr);
+
+    theme::fillRect(dc, statusRc_, theme::kBg);
+    RECT line{statusRc_.left, statusRc_.top, statusRc_.right, statusRc_.top + 1};
+    theme::fillRect(dc, line, theme::kBorder);
+    SetBkMode(dc, TRANSPARENT);
+
+    int textRight = statusRc_.right - s(8);
+    for (std::size_t i = 0; i < chips_.size(); ++i) {
+        const Chip& c = chips_[i];
+        if (c.kind != ChipKind::CellMode && c.kind != ChipKind::CopyHeader) continue;
+        textRight = std::min<int>(textRight, c.rc.left - s(8));
+        const bool on = c.kind == ChipKind::CellMode ? cellMode_ : copyHeader_;
+        const bool hot = static_cast<int>(i) == hotChip_;
+        COLORREF fg = theme::kText2, bg = hot ? hex(0xf0f4f8) : theme::kCard, br = theme::kBorder;
+        if (on) { fg = theme::kAccent; bg = theme::kAccentL; br = theme::kAccent; }
+        theme::fillRound(dc, c.rc, bg, br, s(5));
+        SelectObject(dc, fonts_.uiSmallBold);
+        SetTextColor(dc, fg);
+        RECT r = c.rc;
+        const wchar_t* text = c.kind == ChipKind::CellMode ? (on ? L"✓ Cell selection" : L"Cell selection")
+                                                           : (on ? L"✓ Copy with header" : L"Copy with header");
+        DrawTextW(dc, text, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+    }
+
+    SelectObject(dc, fonts_.uiSmall);
+    SetTextColor(dc, theme::kText2);
+    RECT tr{statusRc_.left + s(12), statusRc_.top + 1, textRight, statusRc_.bottom};
+    const std::wstring text = statusText();
+    DrawTextW(dc, text.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+    SetViewportOrgEx(dc, 0, 0, nullptr);
+    BitBlt(target, statusRc_.left, statusRc_.top, w, h, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, ob);
+    DeleteObject(bmp);
+    DeleteDC(dc);
 }
 
 void MainWindow::contextMenu(POINT pt) {
@@ -808,8 +1292,14 @@ void MainWindow::contextMenu(POINT pt) {
     hit.pt = pt;
     ScreenToClient(list_, &hit.pt);
     ListView_SubItemHitTest(list_, &hit);
-    if (hit.iItem < 0 || static_cast<std::size_t>(hit.iItem) >= view_->size()) return;
-    selectRow(hit.iItem);
+    if (hit.iItem < 0 || static_cast<std::size_t>(hit.iItem) >= view_->size()) {
+        // per Tastatur unterhalb der Zeilen: Schreibmarke
+        hit.iItem = caretRow();
+        hit.iSubItem = 0;
+        for (std::size_t i = 0; i < listColumns_.size(); ++i)
+            if (listColumns_[i] == caretCol_) hit.iSubItem = static_cast<int>(i);
+        if (hit.iItem < 0 || static_cast<std::size_t>(hit.iItem) >= view_->size()) return;
+    }
     const std::uint32_t entry = view_->entryAt(static_cast<std::size_t>(hit.iItem));
     const lv::LogEntry& e = model_->entry(entry);
     Column col = listColumns_.at(static_cast<std::size_t>(std::max(0, hit.iSubItem)));
@@ -818,10 +1308,15 @@ void MainWindow::contextMenu(POINT pt) {
     std::wstring shown = value.empty() ? L"(empty)" : widenCell(value);
     if (shown.size() > 40) shown = shown.substr(0, 39) + L"\u2026";
 
-    enum { CopyRow = 1, CopyCell, OnlyThis, HideThis, ResetFilters, OpenSource };
+    enum { CopyRow = 1, CopyAlt, CopyCell, OnlyThis, HideThis, ResetFilters, SelectAll, OptHeader, OptCells, OpenSource };
+    const auto st = doc()->selection.stats(*view_, displayColumns(), cellMode_);
+    std::wstring copyText = cellMode_ ? (st.cells == 1 ? std::wstring(L"Copy cell") : L"Copy " + plural(st.cells, L"cell", L"cells"))
+                                      : (st.rows == 1 ? std::wstring(L"Copy row") : L"Copy " + plural(st.rows, L"row", L"rows"));
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, CopyRow, L"Copy row\tCtrl+C");
-    AppendMenuW(m, MF_STRING, CopyCell, L"Copy cell");
+    AppendMenuW(m, MF_STRING | (st.rows ? 0 : MF_GRAYED), CopyRow, (copyText + L"\tCtrl+C").c_str());
+    AppendMenuW(m, MF_STRING | (st.rows ? 0 : MF_GRAYED), CopyAlt,
+                copyHeader_ ? L"Copy without header\tCtrl+Shift+C" : L"Copy with header\tCtrl+Shift+C");
+    if (cellMode_ ? st.cells != 1 : true) AppendMenuW(m, MF_STRING, CopyCell, L"Copy this cell only");
     if (fcol) {
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, OnlyThis, (L"Show only \u201C" + shown + L"\u201D").c_str());
@@ -830,13 +1325,21 @@ void MainWindow::contextMenu(POINT pt) {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, ResetFilters, L"Reset all filters");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING, SelectAll, L"Select all\tCtrl+A");
+    AppendMenuW(m, MF_STRING | (copyHeader_ ? MF_CHECKED : 0), OptHeader, L"Include column headers when copying");
+    AppendMenuW(m, MF_STRING | (cellMode_ ? MF_CHECKED : 0), OptCells, L"Select cells instead of rows");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, OpenSource, L"Open source in editor\tDouble-click");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
 
     switch (cmd) {
     case CopyRow: copySelection(); break;
+    case CopyAlt: copySelection(true); break;
     case CopyCell: setClipboard(hwnd_, widen(view_->cellText(static_cast<std::size_t>(hit.iItem), col))); break;
+    case SelectAll: selectAll(); break;
+    case OptHeader: setCopyHeader(!copyHeader_); break;
+    case OptCells: setCellMode(!cellMode_); break;
     case OnlyThis: {
         auto f = view_->filter();
         auto& ex = f.excluded[fc(*fcol)];
@@ -1283,9 +1786,27 @@ void MainWindow::layout() {
     headerRc_ = {0, 0, rc.right, s(54)};
     toolbarRc_ = {0, headerRc_.bottom, rc.right, headerRc_.bottom + s(44)};
     const int top = toolbarRc_.bottom + 1;
+    // Statuszeile unten ueber die ganze Breite
+    statusRc_ = {0, std::max<LONG>(top, rc.bottom - s(26)), rc.right, rc.bottom};
+    rc.bottom = statusRc_.top;
 
     HDC dc = GetDC(hwnd_);
     layoutChips(dc);
+    // Einstellungen als Schalter rechts in der Statuszeile
+    {
+        auto of = SelectObject(dc, fonts_.uiSmallBold);
+        int x = statusRc_.right - s(8);
+        const int ch = s(18), cy = statusRc_.top + 1 + (statusRc_.bottom - statusRc_.top - 1 - ch) / 2;
+        for (auto [kind, text] : {std::pair{ChipKind::CopyHeader, L"\u2713 Copy with header"},
+                                  std::pair{ChipKind::CellMode, L"\u2713 Cell selection"}}) {
+            SIZE sz{};
+            GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &sz);
+            const int w = sz.cx + s(16);
+            chips_.push_back({{x - w, cy, x, cy + ch}, kind, 0});
+            x -= w + s(6);
+        }
+        SelectObject(dc, of);
+    }
     ReleaseDC(hwnd_, dc);
 
     // Suchfeld fuellt den Platz zwischen Seitenleisten-Knopf und den Chips
@@ -1294,7 +1815,8 @@ void MainWindow::layout() {
     for (auto& c : chips_) {
         if (c.kind == ChipKind::Sidebar && c.rc.top >= toolbarRc_.top && c.rc.bottom <= toolbarRc_.bottom)
             searchLeft = c.rc.right + s(8);
-        else if (c.kind != ChipKind::Level && c.kind != ChipKind::Sidebar)
+        else if (c.kind != ChipKind::Level && c.kind != ChipKind::Sidebar && c.kind != ChipKind::CellMode &&
+                 c.kind != ChipKind::CopyHeader)
             chipsLeft = std::min<int>(chipsLeft, c.rc.left);
     }
     chipsLeft = std::min<int>(chipsLeft, countRc_.left);
@@ -1514,6 +2036,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     for (std::size_t i = 0; i < chips_.size(); ++i) {
         const Chip& c = chips_[i];
         if (c.kind == ChipKind::Sidebar && c.index == 1) continue; // in paintSidebarCaption
+        if (c.kind == ChipKind::CellMode || c.kind == ChipKind::CopyHeader) continue; // in paintStatus
         const bool hot = static_cast<int>(i) == hotChip_;
         std::wstring text;
         COLORREF fg = theme::kText2, bg = theme::kCard, br = theme::kBorder;
@@ -1566,6 +2089,9 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             bg = hex(0xe6f4ea);
             br = theme::kGreen;
             break;
+        case ChipKind::CellMode:
+        case ChipKind::CopyHeader:
+            break;
         }
         if (hot && c.kind != ChipKind::Level && bg == theme::kCard) bg = hex(0xf0f4f8);
         theme::fillRound(dc, c.rc, bg, br, s(c.kind == ChipKind::Level ? 18 : 6));
@@ -1586,7 +2112,9 @@ int MainWindow::chipAt(POINT p) const {
 }
 
 void MainWindow::onChip(const Chip& c) {
-    if (!view_ && c.kind != ChipKind::Open && c.kind != ChipKind::Sidebar && c.kind != ChipKind::Update) return;
+    if (!view_ && c.kind != ChipKind::Open && c.kind != ChipKind::Sidebar && c.kind != ChipKind::Update &&
+        c.kind != ChipKind::CellMode && c.kind != ChipKind::CopyHeader)
+        return;
     switch (c.kind) {
     case ChipKind::Level: toggleLevel(static_cast<Level>(c.index)); break;
     case ChipKind::Regex: {
@@ -1612,6 +2140,8 @@ void MainWindow::onChip(const Chip& c) {
     }
     case ChipKind::Sidebar: setSidebarVisible(!sidebarVisible_); break;
     case ChipKind::Update: updater::showDialog(hwnd_); break;
+    case ChipKind::CellMode: setCellMode(!cellMode_); break;
+    case ChipKind::CopyHeader: setCopyHeader(!copyHeader_); break;
     }
 }
 
@@ -1695,11 +2225,9 @@ void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
 
 // ============================================================ Aktionen ==
 
-void MainWindow::copySelection() {
+void MainWindow::copySelection(bool invertHeader) {
     HWND focus = GetFocus();
-    wchar_t cls[32] = {};
-    if (focus) GetClassNameW(focus, cls, 32);
-    if (_wcsicmp(cls, WC_EDITW) == 0) {
+    if (isEdit(focus)) {
         SendMessageW(focus, WM_COPY, 0, 0);
         return;
     }
@@ -1707,24 +2235,15 @@ void MainWindow::copySelection() {
         if (auto r = sidebar_.selected()) copyFilter(*r);
         return;
     }
-    auto e = selectedEntry();
-    if (!e) return;
-    const auto& en = model_->entry(*e);
-    std::string line;
-    if (lv::isEfConnector(model_->format())) {
-        // sichtbare Spalten, wie in der Tabelle
-        for (Column c : listColumns_) {
-            if (!line.empty()) line += '\t';
-            line += view_->cellText(en, c);
-        }
-    } else {
-        for (Field f : {Field::Time, Field::Process, Field::Thread, Field::Level, Field::Duration, Field::Message,
-                        Field::Function, Field::LogSource, Field::Detail}) {
-            if (!line.empty()) line += '\t';
-            line += en.field(f);
-        }
+    auto* sel = selection();
+    if (!sel || !view_) return;
+    // Tab-getrennt in Anzeigereihenfolge der Spalten, z.B. fuer Excel oder eine Datenbank
+    std::string text = sel->toTsv(*view_, displayColumns(), cellMode_, copyHeader_ != invertHeader, model_->format());
+    if (text.empty()) {
+        MessageBeep(MB_OK);
+        return;
     }
-    setClipboard(hwnd_, widenCell(line));
+    setClipboard(hwnd_, widen(text));
 }
 
 void MainWindow::openFileDialog(Open mode) {
@@ -1814,6 +2333,12 @@ void MainWindow::loadSettings() {
     sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"SidebarVisible", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         sidebarVisible_ = dw != 0;
+    sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"CopyHeader", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
+        copyHeader_ = dw != 0;
+    sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"CellSelection", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
+        cellMode_ = dw != 0;
 }
 
 void MainWindow::saveSettings() {
@@ -1833,6 +2358,10 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"SidebarWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = sidebarVisible_ ? 1 : 0;
     RegSetValueExW(key, L"SidebarVisible", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = copyHeader_ ? 1 : 0;
+    RegSetValueExW(key, L"CopyHeader", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = cellMode_ ? 1 : 0;
+    RegSetValueExW(key, L"CellSelection", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     WINDOWPLACEMENT wp{sizeof(wp)};
     if (GetWindowPlacement(hwnd_, &wp))
         RegSetValueExW(key, L"Placement", 0, REG_BINARY, reinterpret_cast<const BYTE*>(&wp), sizeof(wp));
@@ -1912,6 +2441,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             theme::fillRect(dc, rest, theme::kCard);
         }
         paintSidebarCaption(dc);
+        paintStatus(dc);
         EndPaint(hwnd_, &ps);
         return 0;
     }
@@ -1980,6 +2510,14 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             if (doc()) reloadDoc(*doc());
             return 0;
         case IDM_COPY: copySelection(); return 0;
+        case IDM_COPY_ALT: copySelection(true); return 0;
+        case IDM_SELECT_ALL: {
+            HWND focus = GetFocus();
+            if (isEdit(focus)) SendMessageW(focus, EM_SETSEL, 0, -1);
+            else if (focus == list_) selectAll();
+            return 0;
+        }
+        case IDM_CELLS: setCellMode(!cellMode_); return 0;
         case IDM_REGEX:
             if (view_) {
                 auto f = view_->filter();
@@ -1992,9 +2530,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         case IDM_ABOUT: showAbout(); return 0;
         case IDM_PASTE: {
             HWND focus = GetFocus();
-            wchar_t cls[32] = {};
-            if (focus) GetClassNameW(focus, cls, 32);
-            if (_wcsicmp(cls, WC_EDITW) == 0) SendMessageW(focus, WM_PASTE, 0, 0);
+            if (isEdit(focus)) SendMessageW(focus, WM_PASTE, 0, 0);
             else pasteFilter(focus == sidebar_.hwnd() ? sidebar_.selected() : std::nullopt, std::nullopt);
             return 0;
         }
@@ -2086,6 +2622,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             hotChip_ = hot;
             InvalidateRect(hwnd_, &toolbarRc_, FALSE);
             InvalidateRect(hwnd_, &sideCapRc_, FALSE);
+            InvalidateRect(hwnd_, &statusRc_, FALSE);
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
             TrackMouseEvent(&tme);
         }
@@ -2096,6 +2633,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             hotChip_ = -1;
             InvalidateRect(hwnd_, &toolbarRc_, FALSE);
             InvalidateRect(hwnd_, &sideCapRc_, FALSE);
+            InvalidateRect(hwnd_, &statusRc_, FALSE);
         }
         return 0;
     case WM_LBUTTONDOWN: {

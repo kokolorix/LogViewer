@@ -6,6 +6,7 @@
 #include "../src/core/Json.h"
 #include "../src/core/RecentFiles.h"
 #include "../src/core/LogView.h"
+#include "../src/core/Selection.h"
 
 #include <filesystem>
 #include <fstream>
@@ -1130,6 +1131,113 @@ static void testJson() {
     CHECK(num && num->getNumber("") == -1500.0);
 }
 
+static void testSelection() {
+    // TSV-Felder: nur mit Tab/Zeilenumbruch/Anfuehrungszeichen quotieren
+    CHECK_EQ(tsvField("plain text"), std::string("plain text"));
+    CHECK_EQ(tsvField("a\tb"), std::string("\"a\tb\""));
+    CHECK_EQ(tsvField("say \"hi\""), std::string("\"say \"\"hi\"\"\""));
+    CHECK_EQ(tsvField("l1\r\nl2"), std::string("\"l1\r\nl2\""));
+
+    LogModel m;
+    m.addFile(g_data / "ClipWatch.exe-Debug.log");
+    m.poll();
+    LogView v(m);
+    v.setFilter(FilterState::defaults());
+    v.setSort({Column::Time, false});
+    CHECK_EQ(v.size(), std::size_t(14));
+    const std::vector<Column> cols = {Column::Line, Column::Time, Column::Level};
+
+    Selection s;
+    CHECK(s.empty());
+    // Klick auf Zeile 2, ziehen bis 5, zurueck bis 3: Bereich schrumpft wieder
+    s.beginRange(v, 2, Column::Line, false);
+    s.setRange(v, 2, kAllColumns);
+    CHECK_EQ(s.entryCount(), std::size_t(1));
+    s.setRange(v, 5, kAllColumns);
+    CHECK_EQ(s.entryCount(), std::size_t(4));
+    s.setRange(v, 3, kAllColumns);
+    CHECK_EQ(s.entryCount(), std::size_t(2));
+    CHECK(s.contains(v.entryAt(2)) && s.contains(v.entryAt(3)) && !s.contains(v.entryAt(4)));
+    // Ziehen nach oben ueber den Anker hinaus
+    s.setRange(v, 0, kAllColumns);
+    CHECK_EQ(s.entryCount(), std::size_t(3));
+    CHECK(!s.contains(v.entryAt(3)));
+
+    // Strg+Klick auf Zeile 8 und Strg+Umschalt bis 9: zweiter Block
+    s.beginRange(v, 8, Column::Line, true);
+    s.setRange(v, 8, kAllColumns);
+    s.setRange(v, 9, kAllColumns);
+    CHECK_EQ(s.entryCount(), std::size_t(5));
+    auto st = s.stats(v, cols, false);
+    CHECK_EQ(st.rows, std::size_t(5));
+    CHECK_EQ(st.blocks, std::size_t(2));
+    CHECK_EQ(st.firstRow, std::size_t(0));
+    CHECK_EQ(st.lastRow, std::size_t(9));
+    CHECK_EQ(st.cells, std::size_t(15));
+    CHECK(st.earliest && st.latest && st.span >= 0);
+
+    // Strg+Klick auf Selektiertes waehlt ab
+    s.beginRange(v, 1, Column::Line, true, true);
+    s.setRange(v, 1, kAllColumns);
+    CHECK_EQ(s.entryCount(), std::size_t(4));
+    CHECK_EQ(s.stats(v, cols, false).blocks, std::size_t(3));
+
+    // Selektion haengt an Eintraegen: uebersteht Neusortieren
+    const auto e8 = v.entryAt(8);
+    s.commit();
+    v.setSort({Column::Time, true});
+    CHECK(s.contains(e8));
+    CHECK_EQ(s.stats(v, cols, false).rows, std::size_t(4));
+
+    // Filtern entfernt Unsichtbares
+    auto f = FilterState::defaults();
+    f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
+    v.setFilter(f);
+    s.retainVisible(v);
+    CHECK_EQ(s.entryCount(), s.stats(v, cols, false).rows);
+    v.setFilter(FilterState::defaults());
+    v.setSort({Column::Time, false});
+
+    // Kopieren: Zeilen mit allen Spalten, optional mit Kopf
+    s.clear();
+    s.beginRange(v, 0, Column::Line, false);
+    s.setRange(v, 1, kAllColumns);
+    std::string tsv = s.toTsv(v, cols, false, false, LogFormat::Tsv);
+    CHECK_EQ(tsv, v.cellText(0, Column::Line) + "\t" + v.cellText(0, Column::Time) + "\t" + v.cellText(0, Column::Level) +
+                      "\r\n" + v.cellText(1, Column::Line) + "\t" + v.cellText(1, Column::Time) + "\t" +
+                      v.cellText(1, Column::Level));
+    tsv = s.toTsv(v, cols, false, true, LogFormat::Tsv);
+    CHECK_EQ(tsv.substr(0, tsv.find("\r\n")), std::string("Line\tTime\tLevel"));
+
+    // Zellen: Rechteck Zeile 0..1 x Time..Level, dazu eine einzelne Zelle (Zeile 3, Line)
+    s.clear();
+    const ColumnMask tl = static_cast<ColumnMask>(columnBit(Column::Time) | columnBit(Column::Level));
+    s.beginRange(v, 0, Column::Time, false);
+    s.setRange(v, 1, tl);
+    s.beginRange(v, 3, Column::Line, true);
+    s.setRange(v, 3, columnBit(Column::Line));
+    CHECK(s.contains(v.entryAt(0), Column::Time) && !s.contains(v.entryAt(0), Column::Line));
+    st = s.stats(v, cols, true);
+    CHECK_EQ(st.rows, std::size_t(3));
+    CHECK_EQ(st.cells, std::size_t(5));
+    CHECK_EQ(st.columns, columnMask(cols));
+    tsv = s.toTsv(v, cols, true, true, LogFormat::Tsv);
+    CHECK_EQ(tsv, "Line\tTime\tLevel\r\n\t" + v.cellText(0, Column::Time) + "\t" + v.cellText(0, Column::Level) +
+                      "\r\n\t" + v.cellText(1, Column::Time) + "\t" + v.cellText(1, Column::Level) + "\r\n" +
+                      v.cellText(3, Column::Line) + "\t\t");
+    // nur eine Spalte selektiert -> nur diese kopieren
+    s.clear();
+    s.beginRange(v, 0, Column::Time, false);
+    s.setRange(v, 2, columnBit(Column::Time));
+    tsv = s.toTsv(v, cols, true, false, LogFormat::Tsv);
+    CHECK_EQ(tsv, v.cellText(0, Column::Time) + "\r\n" + v.cellText(1, Column::Time) + "\r\n" + v.cellText(2, Column::Time));
+    // Zellen abwaehlen per Strg+Klick
+    s.beginRange(v, 1, Column::Time, true, true);
+    s.setRange(v, 1, columnBit(Column::Time));
+    CHECK_EQ(s.entryCount(), std::size_t(2));
+    CHECK(!s.contains(v.entryAt(1)));
+}
+
 int main(int argc, char** argv) {
     // Testdaten: Argument, sonst LV_TEST_DATA (CMake), sonst "data" neben der EXE (VS-Projekt kopiert sie dorthin)
     if (argc > 1) g_data = argv[1];
@@ -1158,6 +1266,7 @@ int main(int argc, char** argv) {
     testEfChunked();
     testEfTailing();
     testJson();
+    testSelection();
     std::cout << g_ok << " ok, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

@@ -82,9 +82,12 @@ Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dat
 | Klick auf Zeile, Enter, Strg+D | Detailbereich (Esc oder ✕ schließt) |
 | F1 / Systemmenü „About LogViewer" | Version, Build-Zeit, Commit (Copy-Knopf, Tooltip mit vollem Hash und Branch), alle Tastenkürzel nach Gruppen, „Updates…" |
 | ↑ / ↓ | navigieren, Detail folgt |
+| Ziehen, Umschalt+Klick, Strg+Klick | mehrere Zeilen selektieren: Bereich ziehen, Block ab dem Anker, einzelne Zeilen dazu/weg (Strg+Umschalt+Klick: Block dazu); Umschalt+↑/↓/Bild/Pos1/Ende erweitert, Strg+Leertaste schaltet um, Strg+A alles |
+| Strg+C / Strg+Umschalt+C | Selektion tab-getrennt kopieren (Spalten in Anzeigereihenfolge, Felder mit Tab/Zeilenumbruch/`"` in Anführungszeichen), mit bzw. ohne Kopfzeile je nach Einstellung / umgekehrt |
+| Statuszeile | Zeile der Schreibmarke, Anzahl selektierter Zeilen/Zellen und Blöcke, Zeitspanne, Summe/Maximum der Dauer, Fehler/Warnungen; rechts die Schalter „Cell selection“ (Strg+Umschalt+X) und „Copy with header“ (auch im Kontextmenü, gespeichert in `HKCU\Software\LogViewer`) |
 | Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen (`LOGVIEWER_EDITOR`, Standard `code -g "{file}:{line}"`) |
 | Spaltenkopf / ▼ im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
-| Rechtsklick | Zeile/Zelle kopieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
+| Rechtsklick | Selektion/Zelle kopieren, Einstellungen fürs Kopieren und Selektieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
 | Level-Badges im Kopf, Quell-Chips | Level bzw. Datei ein-/ausblenden |
 | Live/Pause (Strg+P) | Tabelle einfrieren, neue Einträge sammeln |
 | F5, Strg+O, Drag & Drop | aktives Log neu laden, öffnen (jede Datei als eigenes Log) |

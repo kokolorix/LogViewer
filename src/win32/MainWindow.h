@@ -13,6 +13,7 @@
 #include "Util.h"
 #include "Watcher.h"
 #include "core/Document.h"
+#include "core/Selection.h"
 
 #include <shobjidl.h>
 
@@ -35,7 +36,7 @@ public:
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
 
 private:
-    enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update };
+    enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update, CellMode, CopyHeader };
     struct Chip {
         RECT rc;
         ChipKind kind;
@@ -55,6 +56,11 @@ private:
         std::vector<char> sourceSeen;
         std::size_t sourcesSeen = 0;
         ULONGLONG lastFlush = 0, loadStart = 0;
+        lv::Selection selection;   // Mehrfachselektion; die Schreibmarke ist die ListView-Selektion
+    };
+    struct CellHit {
+        int row;
+        lv::Column column;
     };
 
     // Daten
@@ -88,13 +94,33 @@ private:
     void updateHeaderMarkers();
     Snapshot snapshot() const;
     void restore(const Snapshot& s, Keep keep);
-    std::optional<std::uint32_t> selectedEntry() const;
-    void selectRow(int row);
+    std::optional<std::uint32_t> selectedEntry() const;   // Zeile mit der Schreibmarke
     void drawRow(const DRAWITEMSTRUCT& d);
     void drawCell(HDC dc, RECT cell, lv::Column col, const lv::LogEntry& e) const;
     void onListNotify(NMHDR* hdr, LRESULT& result);
     void contextMenu(POINT screenPt);
     void openFilterPopup(int listColumn);
+
+    // Selektion (Maus und Tastatur selbst behandelt, siehe listProc)
+    static LRESULT CALLBACK listProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref);
+    LRESULT onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled);
+    lv::Selection* selection() { return doc() ? &doc()->selection : nullptr; }
+    std::vector<lv::Column> displayColumns() const;           // sichtbare Spalten in Anzeigereihenfolge
+    std::optional<CellHit> cellAt(POINT client, bool clamp) const;
+    lv::ColumnMask rangeMask(lv::Column a, lv::Column b) const; // Spalten zwischen a und b (Zeilen: alle)
+    int caretRow() const;
+    void selectAt(int row, lv::Column col, bool shift, bool ctrl);  // Klick bzw. Pfeiltaste
+    void dragTo(int row, lv::Column col);
+    void setCaret(int row);
+    void ensureColumnVisible(int row, lv::Column col);
+    void onListKey(WPARAM key, bool& handled);
+    void dragScroll();
+    void selectAll();
+    void setCellMode(bool on);
+    void setCopyHeader(bool on);
+    void selectionChanged();
+    std::wstring statusText() const;
+    void paintStatus(HDC dc);
 
     // Seitenleiste
     void setSidebarVisible(bool v);
@@ -137,7 +163,7 @@ private:
     std::vector<std::wstring> restartArguments() const; // offene Logs fuer den Neustart nach einem Update
 
     // Aktionen
-    void copySelection();
+    void copySelection(bool invertHeader = false);   // Ctrl+C bzw. Ctrl+Shift+C
     void openFileDialog(Open mode = Open::Separate);
     void openLocation(const std::string& file, int line);
     void openSourceOf(std::uint32_t entry);
@@ -189,6 +215,16 @@ private:
     Drag drag_ = Drag::None;
     int dragOffset_ = 0;
     bool suppressSel_ = false;
+    bool ownCaret_ = false;              // Schreibmarke wird gerade von uns gesetzt
+    bool selDragging_ = false;           // Maustaste gedrueckt in der Tabelle
+    bool dragMoved_ = false;
+    bool dragPlain_ = false;             // ohne Umschalt/Strg begonnen (Klick oeffnet Details)
+    CellHit dragLast_{-1, lv::Column::Line};
+    lv::Column caretCol_ = lv::Column::Line;
+    lv::Column clickToggleCol_ = lv::Column::Line;
+    bool cellMode_ = false;              // Einstellung: Zellen statt Zeilen selektieren
+    bool copyHeader_ = false;            // Einstellung: Spaltenkoepfe mitkopieren
+    RECT statusRc_{};
 };
 
 } // namespace lvw

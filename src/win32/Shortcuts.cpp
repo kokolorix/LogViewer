@@ -19,7 +19,10 @@ constexpr Command kCommands[] = {
     {IDM_REGEX, ShortcutGroup::Search, L"Regular expression on / off"},
     {IDM_PASTE, ShortcutGroup::Search, L"Paste filter from clipboard"},
     {IDM_ESCAPE, ShortcutGroup::Search, L"Close details, clear search, back to table"},
-    {IDM_COPY, ShortcutGroup::Table, L"Copy selected rows"},
+    {IDM_COPY, ShortcutGroup::Table, L"Copy selection (tab-separated, header as set)"},
+    {IDM_COPY_ALT, ShortcutGroup::Table, L"Copy selection with / without header (the other way round)"},
+    {IDM_SELECT_ALL, ShortcutGroup::Table, L"Select all rows (cells)"},
+    {IDM_CELLS, ShortcutGroup::Table, L"Cell selection on / off"},
     {IDM_DETAIL, ShortcutGroup::Detail, L"Show / hide details"},
 };
 
@@ -32,13 +35,22 @@ constexpr KeyBinding kBindings[] = {
     {FVIRTKEY | FCONTROL, 'V', IDM_PASTE},    {FVIRTKEY | FCONTROL, 'B', IDM_SIDEBAR},
     {FVIRTKEY | FCONTROL, 'W', IDM_CLOSE},    {FVIRTKEY | FCONTROL, VK_F4, IDM_CLOSE},
     {FVIRTKEY | FCONTROL, VK_TAB, IDM_NEXT},  {FVIRTKEY | FCONTROL | FSHIFT, VK_TAB, IDM_PREV},
+    {FVIRTKEY | FCONTROL | FSHIFT, 'C', IDM_COPY_ALT}, {FVIRTKEY | FCONTROL, 'A', IDM_SELECT_ALL},
+    {FVIRTKEY | FCONTROL | FSHIFT, 'X', IDM_CELLS},
 };
 
 constexpr OtherKey kOther[] = {
-    {ShortcutGroup::Table, L"Click", L"Show details; again on the same row: hide"},
+    {ShortcutGroup::Table, L"Click", L"Select row (cell), show details; again on the same row: hide"},
+    {ShortcutGroup::Table, L"Click and drag", L"Select a range of rows (cells)"},
+    {ShortcutGroup::Table, L"Shift+Click", L"Select from the anchor to here"},
+    {ShortcutGroup::Table, L"Ctrl+Click", L"Add / remove a row (cell), also with dragging"},
+    {ShortcutGroup::Table, L"Ctrl+Shift+Click", L"Add the range from the anchor to here"},
+    {ShortcutGroup::Table, L"Arrow keys, PgUp/PgDn, Home/End", L"Move; with Shift: extend the selection"},
+    {ShortcutGroup::Table, L"Ctrl+Arrow keys", L"Move without changing the selection"},
+    {ShortcutGroup::Table, L"Ctrl+Space", L"Add / remove the current row (cell)"},
     {ShortcutGroup::Table, L"Enter", L"Show / hide details"},
     {ShortcutGroup::Table, L"Double-click", L"Open the source location"},
-    {ShortcutGroup::Table, L"Right-click", L"Copy, show only / hide this value"},
+    {ShortcutGroup::Table, L"Right-click", L"Copy, copy settings, show only / hide this value"},
     {ShortcutGroup::Table, L"Click on header", L"Sort; again: reverse"},
     {ShortcutGroup::Table, L"Filter button in header", L"Filter by the values of the column"},
     {ShortcutGroup::Sidebar, L"Del", L"Close log / remove filter"},

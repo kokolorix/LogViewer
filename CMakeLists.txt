@@ -31,6 +31,7 @@ add_library(lvcore STATIC
     src/core/Document.cpp
     src/core/RecentFiles.cpp
     src/core/Json.cpp
+    src/core/Selection.cpp
 )
 target_include_directories(lvcore PUBLIC src)
 
