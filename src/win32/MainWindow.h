@@ -162,7 +162,12 @@ private:
     int detailWidth96_ = 620;
     HACCEL accel_ = nullptr;
     std::vector<lv::Column> listColumns_;                  // ListView-Spalte -> Column
-    std::array<int, lv::kColumnCount> colWidth96_{};       // Breiten bei 96 DPI
+    lv::LogFormat listFormat_ = lv::LogFormat::Tsv;        // Format, fuer das die Spalten angelegt sind
+    std::array<int, lv::kColumnCount> colWidth96_{};       // Breiten bei 96 DPI (TSV-Logs)
+    std::array<int, lv::kColumnCount> efColWidth96_{};     // dito fuer EfConnector-Logs (eigene Spalten)
+    std::array<int, lv::kColumnCount>& widths96() {
+        return lv::isEfConnector(listFormat_) ? efColWidth96_ : colWidth96_;
+    }
     std::vector<Chip> chips_;
     RECT headerRc_{}, toolbarRc_{}, splitRc_{}, countRc_{}, totalRc_{}, sideCapRc_{}, sideSplitRc_{};
     int hotChip_ = -1;

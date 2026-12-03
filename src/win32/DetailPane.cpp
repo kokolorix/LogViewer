@@ -1,5 +1,7 @@
 #include "DetailPane.h"
 
+#include "core/EfConnector.h"
+
 #include <algorithm>
 #include <cstring>
 #include <cwctype>
@@ -12,6 +14,16 @@ constexpr wchar_t kBodyClass[] = L"LvDetailBody";
 
 // Anzeigetexte: CR, LF, CRLF -> CRLF (DrawText bricht dann korrekt um)
 std::wstring multiline(std::string_view s) { return widenMultiline(s); }
+
+// Sehr grosse Antworten nicht komplett zeichnen (DrawText misst bei jedem Layout alles)
+constexpr std::size_t kMaxSectionBytes = 512 * 1024;
+std::wstring multilineClipped(const std::string& s) {
+    if (s.size() <= kMaxSectionBytes) return multiline(s);
+    std::size_t n = kMaxSectionBytes;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    return multiline(std::string_view(s).substr(0, n)) + L"\r\n\r\n\u2026 (" + std::to_wstring(s.size() - n) +
+           L" more bytes not shown)";
+}
 } // namespace
 
 // ================================================================ Body ==
@@ -72,6 +84,9 @@ void DetailPane::clear() {
     overview_.clear();
     message_.clear();
     detail_.clear();
+    arguments_.clear();
+    efDetails_.clear();
+    results_.clear();
     frames_.clear();
     scrollY_ = 0;
     hotItem_ = -1;
@@ -85,14 +100,52 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
     const lv::LogEntry& e = model.entry(idx);
     using lv::Field;
 
+    const lv::LogFormat fmt = model.source(e.source).format.value_or(lv::LogFormat::Tsv);
+    const bool ef = lv::isEfConnector(fmt) || !e.field(Field::Status).empty();  // Format evtl. noch unbekannt
     title_ = L"Line " + std::to_wstring(e.line) + L" — " + widen(e.field(Field::Time)) + L" — " +
-             widen(e.field(Field::Level));
+             widen(e.field(ef ? Field::Status : Field::Level));
     if (model.multiFile()) title_ += L" — " + widen(model.source(e.source).tag);
 
     overview_.clear();
     auto add = [&](const wchar_t* label, std::string_view v) {
         if (!v.empty()) overview_.push_back({label, widenCell(v)});
     };
+    message_.clear();
+    detail_.clear();
+    frames_.clear();
+    arguments_.clear();
+    efDetails_.clear();
+    results_.clear();
+    if (ef) {
+        add(L"TIME", e.field(Field::Time));
+        add(L"PROCESS", e.field(Field::Process));
+        add(L"THREAD", e.field(Field::Thread));
+        if (!e.field(Field::Status).empty()) {
+            theme::Pair c = e.level == lv::Level::Error || e.level == lv::Level::Warning
+                                ? theme::levelColors(e.level)
+                                : theme::Pair{theme::kGreen, hex(0xe8f5e9)};
+            overview_.push_back({L"STATUS", widenCell(e.field(Field::Status)), true, c});
+        }
+        add(L"METHOD", e.field(Field::Method));
+        add(L"DURATION (S)", e.field(Field::Duration));
+        const bool rest = fmt == lv::LogFormat::EfRest || !e.field(Field::Method).empty();
+        add(rest ? L"RESOURCE" : L"OPERATION", e.field(Field::Function));
+        add(L"URL", e.field(Field::Url));
+        if (model.multiFile()) {
+            const auto& src = model.source(e.source);
+            overview_.push_back({L"FILE", widen(src.tag), true, theme::sourceColors(src.colorIndex)});
+            overview_.push_back({L"PATH", src.path.wstring()});
+        }
+        arguments_ = multilineClipped(lv::efArgumentsText(e));
+        efDetails_ = multiline(e.field(Field::Detail));
+        results_ = multilineClipped(lv::efResultsText(e));
+        scrollY_ = 0;
+        hotItem_ = -1;
+        relayout();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        InvalidateRect(body(), nullptr, FALSE);
+        return;
+    }
     add(L"TIME", e.field(Field::Time));
     add(L"PROCESS", e.field(Field::Process));
     add(L"THREAD", e.field(Field::Thread));
@@ -116,12 +169,24 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
     InvalidateRect(body(), nullptr, FALSE);
 }
 
+void DetailPane::refresh(const lv::LogModel& model) {
+    if (!entry_) return;
+    const std::uint32_t idx = *entry_;
+    const int y = scrollY_;
+    entry_.reset();
+    show(model, idx);
+    scrollTo(y);
+}
+
 bool DetailPane::hasSection(int sec) const {
     switch (sec) {
     case Overview: return !overview_.empty();
-    case Message: return entry_.has_value();
+    case Message: return entry_.has_value() && arguments_.empty() && results_.empty() && efDetails_.empty();
     case Detail: return !detail_.empty();
     case Callstack: return !frames_.empty();
+    case Arguments: return !arguments_.empty();
+    case EfDetails: return !efDetails_.empty();
+    case Results: return !results_.empty();
     default: return false;
     }
 }
@@ -132,7 +197,21 @@ std::wstring DetailPane::sectionTitle(int sec) const {
     case Message: return L"MESSAGE";
     case Detail: return L"DETAIL";
     case Callstack: return L"CALLSTACK  (" + std::to_wstring(frames_.size()) + L" frames, double-click opens file)";
+    case Arguments: return L"ARGUMENTS";
+    case EfDetails: return L"DETAILS";
+    case Results: return L"RESULTS";
     default: return {};
+    }
+}
+
+const std::wstring* DetailPane::textOf(int sec) const {
+    switch (sec) {
+    case Message: return &message_;
+    case Detail: return &detail_;
+    case Arguments: return &arguments_;
+    case EfDetails: return &efDetails_;
+    case Results: return &results_;
+    default: return nullptr;
     }
 }
 
@@ -146,8 +225,11 @@ std::wstring DetailPane::sectionText(int sec) const {
             t += label + L" " + f.value + L"\r\n";
         }
         break;
-    case Message: t = message_ + L"\r\n"; break;
-    case Detail: t = detail_ + L"\r\n"; break;
+    case Message:
+    case Detail:
+    case Arguments:
+    case EfDetails:
+    case Results: t = *textOf(sec) + L"\r\n"; break;
     case Callstack:
         for (auto& f : frames_) {
             t += f.number.empty() ? widen(f.raw)
@@ -206,10 +288,11 @@ void DetailPane::relayout() {
             }
             break;
         case Message:
-            y += measure(fonts_->mono, message_, width - pad * 2);
-            break;
         case Detail:
-            y += measure(fonts_->mono, detail_, width - pad * 2);
+        case Arguments:
+        case EfDetails:
+        case Results:
+            y += measure(fonts_->mono, *textOf(sec), width - pad * 2);
             break;
         case Callstack:
             for (std::size_t i = 0; i < frames_.size(); ++i) {
@@ -337,10 +420,10 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
                         y += std::max<int>(rowH, calc.bottom - calc.top + s(3));
                     }
                 }
-            } else if (it.index == Message || it.index == Detail) {
+            } else if (const std::wstring* text = textOf(it.index)) {
                 SelectObject(dc, fonts_->mono);
                 SetTextColor(dc, theme::kText1);
-                const std::wstring& t = it.index == Message ? message_ : detail_;
+                const std::wstring& t = *text;
                 DrawTextW(dc, t.c_str(), -1, &tr, DT_WORDBREAK | DT_EDITCONTROL | DT_EXPANDTABS | DT_NOPREFIX);
             }
             break;

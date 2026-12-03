@@ -6,6 +6,7 @@
 // LogModel::apply() haengt das Ergebnis an und gehoert auf den UI-Thread
 // (bzw. unter denselben Lock wie die LogView).
 
+#include "EfConnector.h"
 #include "Encoding.h"
 #include "LogEntry.h"
 #include "TsvParser.h"
@@ -45,12 +46,19 @@ class SourceReader {
 public:
     struct Batch {
         std::vector<LogEntry> entries;
+        // Ersetzen bereits gelieferte Eintraege derselben Quelle mit gleicher Zeile
+        // (EfConnector: vorlaeufig angezeigter Aufruf, dessen Antwort jetzt da ist).
+        std::vector<LogEntry> updates;
         bool reset = false;   // Datei abgeschnitten/rotiert: alle bisherigen Eintraege dieser Quelle verwerfen
         std::string error;
         std::optional<Encoding> encoding; // erkanntes Encoding (sobald bekannt)
+        std::optional<LogFormat> format;  // erkanntes Dateiformat (sobald bekannt)
         std::uint64_t bytesDone = 0;      // gelesene Bytes nach diesem Batch
         std::uint64_t bytesTotal = 0;     // Dateigroesse beim Lesen
         bool more() const { return bytesDone < bytesTotal; }
+        // Etwas fuer Modell/Sicht dabei? Auch reine Updates zaehlen (Antwort zu einem
+        // vorlaeufig angezeigten Aufruf, ohne neuen Eintrag).
+        bool hasChanges() const { return !entries.empty() || !updates.empty() || reset; }
     };
 
     SourceReader(std::filesystem::path path, std::string tag, std::uint16_t index,
@@ -71,10 +79,13 @@ public:
     const std::filesystem::path& path() const { return path_; }
     const std::string& tag() const { return tag_; }
     std::optional<Encoding> encoding() const;
+    std::optional<LogFormat> format() const { return format_; }
 
 private:
     void restart();
     void emitRecord(const std::vector<std::string>& fields, Batch& out);
+    LogEntry makeEntry(const std::array<std::string_view, kFieldCount>& fields, std::uint32_t line) const;
+    LogEntry makeEntry(const EfCall& call);
     void mapHeader(const std::vector<std::string>& fields);
 
     std::filesystem::path path_;
@@ -89,6 +100,10 @@ private:
     std::optional<Decoder> decoder_;
     std::string text_;                   // dekodierter, noch nicht geparster Rest (UTF-8)
     TsvParser parser_;
+    std::optional<bool> xml_;            // EfConnector-XML statt TSV (entschieden am ersten Zeichen)
+    std::optional<LogFormat> format_;
+    EfParser efParser_;
+    EfAssembler efCalls_;
     bool headerDone_ = false;
     std::array<int, kFieldCount> fieldCol_{}; // Field -> Dateispalte (oder -1)
     std::uint32_t nextLine_ = 1;
@@ -106,6 +121,7 @@ public:
         std::string tag;
         int colorIndex = 0;
         std::optional<Encoding> encoding; // via apply() aus dem Reader-Thread uebernommen
+        std::optional<LogFormat> format;  // dito; leer, solange noch nichts gelesen wurde
         std::string error;                // letzter Lesefehler, leer = ok
         std::uint64_t bytesDone = 0;      // Fortschritt laut letztem Batch
         std::uint64_t bytesTotal = 0;
@@ -126,6 +142,7 @@ public:
         std::size_t firstNew = 0;     // Index des ersten neuen Eintrags
         std::size_t added = 0;
         bool invalidated = false;     // Eintraege wurden entfernt -> Views komplett neu aufbauen
+        bool updated = false;         // Eintraege wurden in place ersetzt -> Views neu filtern/sortieren
     };
 
     // Synchron: alle Quellen pollen (bis jeweils alles gelesen ist) und Ergebnisse anwenden.
@@ -138,6 +155,8 @@ public:
     std::size_t sourceCount() const { return sources_.size(); }
     const SourceInfo& source(std::uint16_t i) const { return sources_[i]; }
     bool multiFile() const { return sources_.size() > 1; }
+    // Format fuer Spalten/Details: das der ersten Quelle, deren Format bekannt ist (sonst TSV).
+    LogFormat format() const;
 
     const std::vector<LogEntry>& entries() const { return entries_; }
     const LogEntry& entry(std::uint32_t i) const { return entries_[i]; }
@@ -156,6 +175,7 @@ public:
 
 private:
     void index(LogEntry& e);
+    void unindex(const LogEntry& e);
     void recomputeStats();
 
     std::vector<SourceInfo> sources_;

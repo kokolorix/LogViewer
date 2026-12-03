@@ -40,6 +40,8 @@ std::string_view filterColumnKey(FilterColumn c) {
     case FilterColumn::Thread:   return "thread";
     case FilterColumn::Function: return "function";
     case FilterColumn::Source:   return "file";
+    case FilterColumn::Status:   return "status";
+    case FilterColumn::Method:   return "method";
     default:                     return "";
     }
 }
@@ -59,6 +61,8 @@ std::string_view columnLabel(FilterColumn c) {
     case FilterColumn::Thread:   return "Thread";
     case FilterColumn::Function: return "Function";
     case FilterColumn::Source:   return "File";
+    case FilterColumn::Status:   return "Status";
+    case FilterColumn::Method:   return "Method";
     default:                     return "?";
     }
 }

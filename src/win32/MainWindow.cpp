@@ -40,7 +40,7 @@ enum Cmd : WORD {
 // Eintrag im Systemmenue: < 0xF000 und die unteren 4 Bit frei (WM_SYSCOMMAND maskiert sie)
 constexpr UINT kSysAbout = 0x0010;
 
-constexpr int kDefaultWidth[lv::kColumnCount] = {55, 105, 72, 155, 155, 68, 190, 380, 300, 260, 110};
+constexpr int kDefaultWidth[lv::kColumnCount] = {55, 105, 72, 155, 155, 68, 190, 380, 300, 260, 110, 110, 64};
 
 constexpr Level kBadgeOrder[] = {Level::Fatal, Level::Error, Level::Warning, Level::Info, Level::Debug, Level::Trace};
 
@@ -63,7 +63,11 @@ bool setClipboard(HWND owner, const std::wstring& text) {
 } // namespace
 
 MainWindow::MainWindow() {
-    for (std::size_t i = 0; i < lv::kColumnCount; ++i) colWidth96_[i] = kDefaultWidth[i];
+    for (std::size_t i = 0; i < lv::kColumnCount; ++i) colWidth96_[i] = efColWidth96_[i] = kDefaultWidth[i];
+    // EfConnector: Zeit mit Datum, Operation/Ressource und Argumente/Query breiter
+    efColWidth96_[static_cast<std::size_t>(Column::Time)] = 165;
+    efColWidth96_[static_cast<std::size_t>(Column::Function)] = 260;
+    efColWidth96_[static_cast<std::size_t>(Column::Message)] = 520;
 }
 
 const std::string MainWindow::kNoError;
@@ -273,6 +277,10 @@ void MainWindow::onBatch(BatchMsg* raw) {
     }
     Snapshot snap = active ? snapshot() : d->anchor;
     auto r = d->apply(msg->source, std::move(msg->batch));
+    // Format erst nach den ersten Bytes bekannt (TSV vs. EfConnector SOAP/REST): Spalten anpassen
+    if (active && model_->format() != listFormat_) setupColumns();
+    // Vorlaeufiger EfConnector-Eintrag hat seine Antwort bekommen: offene Details auffrischen
+    if (active && r.updated && detailOpen_) detail_.refresh(*model_);
 
     if (r.invalidated) {
         // Eintraege wurden entfernt -> die gemerkten Eintragsindizes zeigen ins Leere
@@ -409,22 +417,22 @@ void MainWindow::setupColumns() {
     if (!list_) return;
     // Breiten der aktuellen Spalten sichern
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
-        colWidth96_[static_cast<std::size_t>(listColumns_[i])] =
+        widths96()[static_cast<std::size_t>(listColumns_[i])] =
             MulDiv(ListView_GetColumnWidth(list_, static_cast<int>(i)), 96, static_cast<int>(dpi_));
 
     SendMessageW(list_, WM_SETREDRAW, FALSE, 0);
     while (ListView_DeleteColumn(list_, 0)) {}
     listColumns_.clear();
     bool multi = model_ && model_->multiFile();
-    for (std::size_t i = 0; i < lv::kColumnCount; ++i) {
-        auto c = static_cast<Column>(i);
-        if (c == Column::File && !multi) continue;
-        std::wstring title = widen(lv::columnTitle(c));
+    listFormat_ = model_ ? model_->format() : lv::LogFormat::Tsv;
+    for (Column c : lv::columnsFor(listFormat_, multi)) {
+        const auto i = static_cast<std::size_t>(c);
+        std::wstring title = widen(lv::columnTitle(c, listFormat_));
         LVCOLUMNW col{};
         col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
         col.fmt = (c == Column::Duration ? LVCFMT_RIGHT : LVCFMT_LEFT) |
                   (lv::filterColumnOf(c) ? LVCFMT_SPLITBUTTON : 0);
-        col.cx = s(colWidth96_[i]);
+        col.cx = s(widths96()[i]);
         col.pszText = title.data();
         ListView_InsertColumn(list_, static_cast<int>(listColumns_.size()), &col);
         listColumns_.push_back(c);
@@ -444,7 +452,7 @@ void MainWindow::updateHeaderMarkers() {
         hd.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
         if (view_->sort().column == c) hd.fmt |= view_->sort().descending ? HDF_SORTDOWN : HDF_SORTUP;
         // Aktiver Spaltenfilter: Markierung im Titel (wie .cf-btn.active)
-        std::wstring title = widen(lv::columnTitle(c));
+        std::wstring title = widen(lv::columnTitle(c, listFormat_));
         if (auto f = lv::filterColumnOf(c); f && !view_->filter().excluded[fc(*f)].empty()) title += L" \u25CF";
         hd.mask = HDI_FORMAT | HDI_TEXT;
         hd.pszText = title.data();
@@ -575,6 +583,20 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
     case Column::File:
         badge(widen(model_->source(e.source).tag), theme::sourceColors(model_->source(e.source).colorIndex), 0);
         return;
+    case Column::Status: {   // HTTP-Status gruen, Fehler rot, fehlende Antwort orange
+        auto txt = widenCell(e.field(Field::Status));
+        if (txt.empty()) return;
+        theme::Pair colors = e.level == Level::Error   ? theme::levelColors(Level::Error)
+                             : e.level == Level::Warning ? theme::levelColors(Level::Warning)
+                                                         : theme::Pair{theme::kGreen, hex(0xe8f5e9)};
+        badge(txt, colors, 48);
+        return;
+    }
+    case Column::Method: {
+        auto txt = widenCell(e.field(Field::Method));
+        if (!txt.empty()) badge(txt, theme::levelColors(Level::Debug), 40);
+        return;
+    }
     case Column::Line:
         SelectObject(dc, fonts_.mono);
         SetTextColor(dc, theme::kText2);
@@ -599,19 +621,7 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
         break;
     }
 
-    std::wstring text;
-    switch (col) {
-    case Column::Line:      text = std::to_wstring(e.line); break;
-    case Column::Time:      text = widenCell(e.field(Field::Time)); break;
-    case Column::Process:   text = widenCell(e.field(Field::Process)); break;
-    case Column::Thread:    text = widenCell(e.field(Field::Thread)); break;
-    case Column::Duration:  text = widenCell(e.field(Field::Duration)); break;
-    case Column::Function:  text = widenCell(e.field(Field::Function)); break;
-    case Column::Message:   text = widenCell(e.field(Field::Message)); break;
-    case Column::Detail:    text = widenCell(e.field(Field::Detail)); break;
-    case Column::LogSource: text = widenCell(e.field(Field::LogSource)); break;
-    default: break;
-    }
+    std::wstring text = widenCell(view_->cellText(e, col));
     DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &tr, fmt);
 }
 
@@ -751,7 +761,7 @@ void MainWindow::openFilterPopup(int listColumn) {
 
     FilterColumn f = *fcol;
     popup_ = FilterPopup::show(
-        hwnd_, r, widen(lv::columnTitle(col)), view_->distinctValues(f), fonts_.ui,
+        hwnd_, r, widen(lv::columnTitle(col, listFormat_)), view_->distinctValues(f), fonts_.ui,
         [this, f](std::set<std::string> excluded) {
             auto st = view_->filter();
             st.excluded[fc(f)] = std::move(excluded);
@@ -1488,7 +1498,7 @@ void MainWindow::updateTitle() {
 void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
     // Spaltenbreiten in 96-DPI-Einheiten sichern, bevor dpi_ wechselt
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
-        colWidth96_[static_cast<std::size_t>(listColumns_[i])] =
+        widths96()[static_cast<std::size_t>(listColumns_[i])] =
             MulDiv(ListView_GetColumnWidth(list_, static_cast<int>(i)), 96, static_cast<int>(dpi_));
     dpi_ = dpi;
     fonts_.create(dpi_);
@@ -1497,7 +1507,7 @@ void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
     detail_.applyFonts();
     sidebar_.setFont(fonts_.ui);
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
-        ListView_SetColumnWidth(list_, static_cast<int>(i), s(colWidth96_[static_cast<std::size_t>(listColumns_[i])]));
+        ListView_SetColumnWidth(list_, static_cast<int>(i), s(widths96()[static_cast<std::size_t>(listColumns_[i])]));
     if (suggested)
         SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
                      suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1526,10 +1536,18 @@ void MainWindow::copySelection() {
     if (!e) return;
     const auto& en = model_->entry(*e);
     std::string line;
-    for (Field f : {Field::Time, Field::Process, Field::Thread, Field::Level, Field::Duration, Field::Message,
-                    Field::Function, Field::LogSource, Field::Detail}) {
-        if (!line.empty()) line += '\t';
-        line += en.field(f);
+    if (lv::isEfConnector(model_->format())) {
+        // sichtbare Spalten, wie in der Tabelle
+        for (Column c : listColumns_) {
+            if (!line.empty()) line += '\t';
+            line += view_->cellText(en, c);
+        }
+    } else {
+        for (Field f : {Field::Time, Field::Process, Field::Thread, Field::Level, Field::Duration, Field::Message,
+                        Field::Function, Field::LogSource, Field::Detail}) {
+            if (!line.empty()) line += '\t';
+            line += en.field(f);
+        }
     }
     setClipboard(hwnd_, widenCell(line));
 }
@@ -1596,13 +1614,19 @@ void MainWindow::openSourceOf(std::uint32_t entry) {
 }
 
 void MainWindow::loadSettings() {
-    DWORD sz = sizeof(colWidth96_);
-    std::array<int, lv::kColumnCount> w{};
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"ColumnWidths", RRF_RT_REG_BINARY, nullptr, w.data(), &sz) ==
-            ERROR_SUCCESS &&
-        sz == sizeof(w))
-        for (std::size_t i = 0; i < w.size(); ++i)
-            if (w[i] > 10 && w[i] < 4000) colWidth96_[i] = w[i];
+    // Aeltere Versionen hatten weniger Spalten: gespeicherten Anfang uebernehmen
+    auto loadWidths = [](const wchar_t* name, std::array<int, lv::kColumnCount>& out) {
+        std::array<int, lv::kColumnCount> w{};
+        DWORD sz = sizeof(w);
+        if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, name, RRF_RT_REG_BINARY, nullptr, w.data(), &sz) != ERROR_SUCCESS ||
+            sz % sizeof(int) != 0)
+            return;
+        for (std::size_t i = 0; i < sz / sizeof(int) && i < w.size(); ++i)
+            if (w[i] > 10 && w[i] < 4000) out[i] = w[i];
+    };
+    loadWidths(L"ColumnWidths", colWidth96_);
+    loadWidths(L"EfColumnWidths", efColWidth96_);
+    DWORD sz = 0;
     DWORD dw = 0;
     sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"DetailWidth", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
@@ -1619,13 +1643,15 @@ void MainWindow::loadSettings() {
 
 void MainWindow::saveSettings() {
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
-        colWidth96_[static_cast<std::size_t>(listColumns_[i])] =
+        widths96()[static_cast<std::size_t>(listColumns_[i])] =
             MulDiv(ListView_GetColumnWidth(list_, static_cast<int>(i)), 96, static_cast<int>(dpi_));
     HKEY key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegKey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
     RegSetValueExW(key, L"ColumnWidths", 0, REG_BINARY, reinterpret_cast<const BYTE*>(colWidth96_.data()),
                    sizeof(colWidth96_));
+    RegSetValueExW(key, L"EfColumnWidths", 0, REG_BINARY, reinterpret_cast<const BYTE*>(efColWidth96_.data()),
+                   sizeof(efColWidth96_));
     DWORD dw = static_cast<DWORD>(detailWidth96_);
     RegSetValueExW(key, L"DetailWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(sidebarWidth96_);

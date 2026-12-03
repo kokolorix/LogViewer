@@ -2,14 +2,15 @@
 //
 //   lvdump [optionen] datei1.log [datei2.log ...]
 //     -s <text>      Volltextsuche          -r            Suchtext ist Regex
-//     -x <Spalte=Wert>  Wert ausschliessen (Spalte: level|process|thread|function|file)
+//     -x <Spalte=Wert>  Wert ausschliessen (Spalte: level|process|thread|function|file|status|method)
 //     --all-levels   TRACE nicht ausblenden --asc         aelteste zuerst
-//     --sort <spalte> line|time|level|process|thread|duration|function|message|detail|source|file
+//     --sort <spalte> line|time|level|process|thread|duration|function|message|detail|source|file|status|method
 //     -n <anzahl>    max. Zeilen            --detail <zeile>   Detail + Callstack einer Zeile
 //     -f             Follow (Tailing), Ctrl+C beendet
 //     -e <enc>       Encoding erzwingen (utf-8, 1252, utf-16le, ...)
 
 #include "../src/core/Callstack.h"
+#include "../src/core/EfConnector.h"
 #include "../src/core/LogView.h"
 
 #include <chrono>
@@ -43,6 +44,7 @@ void printHeader(const LogModel& m, const LogView& v) {
         std::cout << "  [" << src.tag << "] " << src.path.filename().string() << " ("
                   << (enc ? encodingName(*enc) : "?") << ")";
     }
+    std::cout << "  " << formatName(m.format());
     std::cout << "\n" << m.size() << " entries | " << m.firstTimeText() << " - " << m.lastTimeText()
               << " | " << m.pool(FilterColumn::Thread).size() << " threads |";
     for (Level l : {Level::Fatal, Level::Error, Level::Warning, Level::Info, Level::Debug, Level::Trace})
@@ -51,6 +53,34 @@ void printHeader(const LogModel& m, const LogView& v) {
 }
 
 void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_t to) {
+    if (isEfConnector(m.format())) {
+        // Spalten wie in der Oberflaeche (columnsFor), Breiten fest
+        auto cols = columnsFor(m.format(), m.multiFile());
+        auto width = [](Column c) -> int {
+            switch (c) {
+            case Column::Line: return 5;
+            case Column::Time: return 23;
+            case Column::Thread: return 8;
+            case Column::Duration: return 6;
+            case Column::Status: return 12;
+            case Column::Method: return 6;
+            case Column::Function: return 34;
+            default: return 40;
+            }
+        };
+        auto upper = [](std::string_view t) {
+            std::string u(t);
+            for (auto& ch : u) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            return u;
+        };
+        for (Column c : cols) std::printf("%-*s  ", width(c), clip(upper(columnTitle(c, m.format())), width(c)).c_str());
+        std::printf("\n");
+        for (std::size_t r = from; r < to && r < v.size(); ++r) {
+            for (Column c : cols) std::printf("%-*s  ", width(c), clip(v.cellText(r, c), width(c)).c_str());
+            std::printf("\n");
+        }
+        return;
+    }
     std::printf("%5s  %-12s  %-7s  %-20s  %6s  %-28s  %-30s  %s\n", "LINE", "TIME", "LEVEL",
                 "THREAD", "DUR", "FUNCTION", "MESSAGE", m.multiFile() ? "FILE" : "DETAILS");
     for (std::size_t r = from; r < to && r < v.size(); ++r) {
@@ -67,6 +97,18 @@ void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_
 void printDetail(const LogModel& m, std::uint32_t line) {
     for (const auto& e : m.entries()) {
         if (e.line != line) continue;
+        if (isEfConnector(m.format())) {
+            std::cout << "Line " << e.line << " - " << e.field(Field::Time) << " - " << e.field(Field::Level)
+                      << " - " << e.field(Field::Status) << " - " << e.field(Field::Duration) << " s - ["
+                      << m.source(e.source).tag << "]\n"
+                      << "  Process : " << e.field(Field::Process) << "\n"
+                      << "  Thread  : " << e.field(Field::Thread) << "\n"
+                      << "  " << columnTitle(Column::Function, m.format()) << ": " << e.field(Field::Function) << "\n"
+                      << "\n[Arguments]\n" << efArgumentsText(e) << "\n"
+                      << "\n[Details]\n" << e.field(Field::Detail) << "\n"
+                      << "\n[Results]\n" << efResultsText(e) << "\n\n";
+            continue;
+        }
         std::cout << "Line " << e.line << " - " << e.field(Field::Time) << " - " << e.field(Field::Level)
                   << " - [" << m.source(e.source).tag << "]\n"
                   << "  Process : " << e.field(Field::Process) << "\n"
@@ -86,18 +128,11 @@ void printDetail(const LogModel& m, std::uint32_t line) {
     }
 }
 
-std::optional<FilterColumn> filterColByName(std::string_view n) {
-    if (n == "level") return FilterColumn::Level;
-    if (n == "process") return FilterColumn::Process;
-    if (n == "thread") return FilterColumn::Thread;
-    if (n == "function") return FilterColumn::Function;
-    if (n == "file") return FilterColumn::Source;
-    return std::nullopt;
-}
+std::optional<FilterColumn> filterColByName(std::string_view n) { return parseFilterColumnKey(n); }
 
 std::optional<Column> columnByName(std::string_view n) {
     const char* names[] = {"line", "time", "level", "process", "thread", "duration",
-                           "function", "message", "detail", "source", "file"};
+                           "function", "message", "detail", "source", "file", "status", "method"};
     for (std::size_t i = 0; i < std::size(names); ++i)
         if (n == names[i]) return static_cast<Column>(i);
     return std::nullopt;

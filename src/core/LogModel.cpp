@@ -182,8 +182,12 @@ void SourceReader::restart() {
     decoder_.reset();
     text_.clear();
     parser_ = TsvParser{};
+    xml_.reset();
+    format_.reset();
+    efParser_ = EfParser{};
+    efCalls_ = EfAssembler{};
     headerDone_ = false;
-    for (std::size_t i = 0; i < kFieldCount; ++i) fieldCol_[i] = static_cast<int>(i);
+    for (std::size_t i = 0; i < kFieldCount; ++i) fieldCol_[i] = i < kTsvFieldCount ? static_cast<int>(i) : -1;
     nextLine_ = 1;
 }
 
@@ -256,10 +260,27 @@ SourceReader::Batch SourceReader::feed(std::string_view bytes, bool final) {
     }
 
     decoder_->decode(bytes, text_);
-    std::size_t used = parser_.parse(
-        text_, [&](const std::vector<std::string>& f) { emitRecord(f, out); }, final);
+    if (!xml_) {
+        // Format am ersten Nicht-Leerzeichen entscheiden: '<' = EfConnector-XML, sonst TSV
+        auto p = text_.find_first_not_of(" \t\r\n");
+        if (p != std::string::npos) xml_ = text_[p] == '<';
+        else if (final) xml_ = false;
+        if (xml_ && !*xml_) format_ = LogFormat::Tsv;
+    }
+    std::size_t used = 0;
+    if (xml_ && *xml_) {
+        auto emit = [&](EfCall&& c) { out.entries.push_back(makeEntry(c)); };
+        auto update = [&](EfCall&& c) { out.updates.push_back(makeEntry(c)); };
+        used = efParser_.parse(text_, [&](EfRecord&& r) { efCalls_.add(std::move(r), emit, update); });
+        // Abfragen ohne Antwort sofort zeigen (laufender Aufruf, abgebrochenes Programm)
+        efCalls_.provisional(emit);
+    } else if (xml_) {
+        used = parser_.parse(
+            text_, [&](const std::vector<std::string>& f) { emitRecord(f, out); }, final);
+    }
     text_.erase(0, used);
     out.encoding = encoding();
+    out.format = format_;
     return out;
 }
 
@@ -280,15 +301,31 @@ void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out
         // kein Header: Standardreihenfolge (fieldCol_ aus restart())
     }
 
+    std::array<std::string_view, kFieldCount> v{};
+    for (std::size_t i = 0; i < kFieldCount; ++i) {
+        int c = fieldCol_[i];
+        if (c >= 0 && static_cast<std::size_t>(c) < fields.size()) v[i] = fields[c];
+    }
+    out.entries.push_back(makeEntry(v, line));
+}
+
+LogEntry SourceReader::makeEntry(const EfCall& call) {
+    if (!format_) format_ = efFormatOf(call);
+    auto f = efFields(call);
+    std::array<std::string_view, kFieldCount> v{};
+    for (std::size_t i = 0; i < kFieldCount; ++i) v[i] = f[i];
+    return makeEntry(v, call.line());
+}
+
+LogEntry SourceReader::makeEntry(const std::array<std::string_view, kFieldCount>& fields,
+                                 std::uint32_t line) const {
     LogEntry e;
     std::size_t total = 0;
-    for (int c : fieldCol_)
-        if (c >= 0 && static_cast<std::size_t>(c) < fields.size()) total += fields[c].size();
+    for (auto f : fields) total += f.size();
     e.text.reserve(total);
     for (std::size_t i = 0; i < kFieldCount; ++i) {
         e.off[i] = static_cast<std::uint32_t>(e.text.size());
-        int c = fieldCol_[i];
-        if (c >= 0 && static_cast<std::size_t>(c) < fields.size()) e.text += fields[c];
+        e.text += fields[i];
     }
     e.off[kFieldCount] = static_cast<std::uint32_t>(e.text.size());
 
@@ -307,7 +344,8 @@ void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out
     }
 
     // Suchtext wie colOrder im HTML-Viewer: Zeile, Zeit, Level, Prozess, Thread,
-    // Dauer, Funktion, Meldung, Details, Quelle, Datei-Tag (kein Callstack).
+    // Dauer, Funktion, Meldung, Details, Quelle, Datei-Tag (kein Callstack);
+    // bei EfConnector-Logs zusaetzlich Status, Methode, URL und beide Nutzlasten.
     std::string& s = e.search;
     s.reserve(total - e.field(Field::Callstack).size() + 32);
     s += std::to_string(line);
@@ -318,8 +356,12 @@ void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out
     }
     s += '\t';
     appendLowerUtf8(tag_, s);
-
-    out.entries.push_back(std::move(e));
+    for (Field f : {Field::Status, Field::Method, Field::Url, Field::Request, Field::Response}) {
+        if (e.field(f).empty()) continue;
+        s += '\t';
+        appendLowerUtf8(e.field(f), s);
+    }
+    return e;
 }
 
 // ---------------------------------------------------------------- LogModel --
@@ -333,7 +375,7 @@ std::uint16_t LogModel::addFile(const std::filesystem::path& path, std::optional
         unique = tag + " (" + std::to_string(n) + ")";
     pools_[static_cast<std::size_t>(FilterColumn::Source)].intern(unique);
 
-    sources_.push_back({path, unique, static_cast<int>(idx % 5), forced, {}});
+    sources_.push_back({path, unique, static_cast<int>(idx % 5), forced, {}, {}});
     readers_.push_back(std::make_unique<SourceReader>(path, unique, idx, forced));
     return idx;
 }
@@ -347,6 +389,7 @@ LogModel::ApplyResult LogModel::poll() {
             const bool more = batch.more();
             auto r = apply(i, std::move(batch));
             if (r.invalidated) total.invalidated = true;
+            if (r.updated) total.updated = true;
             if (!more) break;
         }
     }
@@ -361,6 +404,7 @@ LogModel::ApplyResult LogModel::apply(std::uint16_t src, SourceReader::Batch&& b
     sources_[src].bytesDone = batch.bytesDone;
     sources_[src].bytesTotal = batch.bytesTotal;
     if (batch.encoding) sources_[src].encoding = batch.encoding;
+    if (batch.format) sources_[src].format = batch.format;
     if (batch.reset) {
         std::erase_if(entries_, [src](const LogEntry& e) { return e.source == src; });
         recomputeStats();
@@ -373,7 +417,27 @@ LogModel::ApplyResult LogModel::apply(std::uint16_t src, SourceReader::Batch&& b
         entries_.push_back(std::move(e));
     }
     r.added = batch.entries.size();
+    for (auto& u : batch.updates) {
+        // vorlaeufige Eintraege liegen am Ende -> von hinten suchen
+        auto it = std::find_if(entries_.rbegin(), entries_.rend(),
+                               [&](const LogEntry& e) { return e.source == src && e.line == u.line; });
+        index(u);
+        if (it == entries_.rend()) {
+            entries_.push_back(std::move(u));
+            ++r.added;
+        } else {
+            unindex(*it);
+            *it = std::move(u);
+            r.updated = true;
+        }
+    }
     return r;
+}
+
+LogFormat LogModel::format() const {
+    for (const auto& s : sources_)
+        if (s.format) return *s.format;
+    return LogFormat::Tsv;
 }
 
 LogModel::Progress LogModel::progress() const {
@@ -398,6 +462,8 @@ void LogModel::index(LogEntry& e) {
     ids[id(FilterColumn::Thread)] = pool(FilterColumn::Thread).intern(e.field(Field::Thread));
     ids[id(FilterColumn::Function)] = pool(FilterColumn::Function).intern(e.field(Field::Function));
     ids[id(FilterColumn::Source)] = e.source;
+    ids[id(FilterColumn::Status)] = pool(FilterColumn::Status).intern(e.field(Field::Status));
+    ids[id(FilterColumn::Method)] = pool(FilterColumn::Method).intern(e.field(Field::Method));
 
     ++counts_.n[static_cast<std::size_t>(e.level)];
     if (e.timeKey >= 0) {
@@ -410,6 +476,11 @@ void LogModel::index(LogEntry& e) {
             lastTimeText_ = e.field(Field::Time);
         }
     }
+}
+
+void LogModel::unindex(const LogEntry& e) {
+    // Zeitspanne bleibt (Ersatz hat dieselbe Zeit), Pool-Eintraege bleiben stehen
+    --counts_.n[static_cast<std::size_t>(e.level)];
 }
 
 void LogModel::recomputeStats() {

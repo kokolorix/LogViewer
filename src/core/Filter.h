@@ -54,7 +54,7 @@ struct FilterNode {
 using FilterPath = std::vector<std::size_t>;
 
 std::string_view combineName(Combine op);           // "AND" / "OR"
-std::string_view filterColumnKey(FilterColumn c);   // "level", "process", "thread", "function", "file"
+std::string_view filterColumnKey(FilterColumn c);   // "level", "process", "thread", "function", "file", "status", "method"
 std::optional<FilterColumn> parseFilterColumnKey(std::string_view s);
 
 // Anzeigetext fuer den Baum, z.B. "Level ∉ {TRACE}", "Text contains “hotkey”", "OR".

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="EfConnectorLog-html.xslt"?>
+<EfConnectorLog>
+<Log Zeit="2026-12-03T14:31:16.565+01:00" Prozess="40612" Thread="23592" Typ="Abfrage">
+  <Aufruf>FindSubjekt</Aufruf>    <URL>http://localhost:8092/BasisService</URL>  <SOAP>  	<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:web="http://example.org/webservices/">  		<soapenv:Header/>  		<soapenv:Body>  			<web:FindSubjekt>  				<web:req>  					<web:AI>1</web:AI>  					<web:ID_Subjektgruppe>13</web:ID_Subjektgruppe>  					<web:Nummer>K-100001</web:Nummer>  				</web:req>  			</web:FindSubjekt>  		</soapenv:Body>  	</soapenv:Envelope>  </SOAP>  
+</Log>
+<Log Zeit="2026-12-03T14:31:16.580+01:00" Prozess="40612" Thread="23592" Typ="Antwort">
+  <Dauer>0.01</Dauer>  <SOAP><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><FindSubjektResponse xmlns="http://example.org/webservices/"><FindSubjektResult><SubjektListenEintrag><ID_Subjekt>70001</ID_Subjekt><Name>Muster Elektro AG</Name><Adresse>Musterweg 1, 9999 Musterhausen</Adresse><Provisorisch xsi:nil="true"/></SubjektListenEintrag></FindSubjektResult></FindSubjektResponse></s:Body></s:Envelope>  </SOAP>  
+</Log>
+<Log Zeit="2026-12-03T14:31:16.582+01:00" Prozess="40612" Thread="23592" Typ="Abfrage">
+  <Aufruf>FindGruppenzuord</Aufruf>    <URL>http://localhost:8092/BasisService</URL>  <SOAP>  	<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:web="http://example.org/webservices/">  		<soapenv:Header/>  		<soapenv:Body>  			<web:FindGruppenzuord>  				<web:req>  					<web:ID_Subjekt>70001</web:ID_Subjekt>  				</web:req>  			</web:FindGruppenzuord>  		</soapenv:Body>  	</soapenv:Envelope>  </SOAP>  
+</Log>
+<Log Zeit="2026-12-03T14:31:16.615+01:00" Prozess="40612" Thread="23592" Typ="Antwort">
+  <Dauer>0.03</Dauer>  <SOAP><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><FindGruppenzuordResponse xmlns="http://example.org/webservices/"><FindGruppenzuordResult><GruppenzuordListenEintrag><ID_Gruppenzuord>4446</ID_Gruppenzuord><SubjektgruppeBezeichnung>Kontrolleur (Elektrizität)</SubjektgruppeBezeichnung><Funktion xsi:nil="true"/></GruppenzuordListenEintrag></FindGruppenzuordResult></FindGruppenzuordResponse></s:Body></s:Envelope>  </SOAP>  
+</Log>
+<Log Zeit="2026-12-03T14:31:16.617+01:00" Prozess="40612" Thread="23592" Typ="Abfrage">
+  <Aufruf>FindSubjekt</Aufruf>    <URL>http://localhost:8092/BasisService</URL>  <SOAP>  	<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:web="http://example.org/webservices/">  		<soapenv:Header/>  		<soapenv:Body>  			<web:FindSubjekt>  				<web:req>  					<web:AI>1</web:AI>  					<web:HausNr>12</web:HausNr>  					<web:Name>Muster &amp; Co</web:Name>  					<web:Strasse>Bahnhofstrasse*</web:Strasse>  				</web:req>  			</web:FindSubjekt>  		</soapenv:Body>  	</soapenv:Envelope>  </SOAP>  
+</Log>
+<Log Zeit="2026-12-03T14:31:16.650+01:00" Prozess="40612" Thread="23592" Typ="Antwort">
+  <Dauer>0,03</Dauer>  <SOAP><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><s:Fault><faultcode>s:Client</faultcode><faultstring xml:lang="de-CH">Subjekt nicht gefunden</faultstring></s:Fault></s:Body></s:Envelope>  </SOAP>  
+</Log>
+<Log Zeit="2026-12-03T14:31:16.700+01:00" Prozess="40612" Thread="23592" Typ="Abfrage">
+  <Aufruf>GetObjektzuord</Aufruf>    <URL>http://localhost:8092/ObjektService</URL>  <SOAP>  	<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:web="http://example.org/webservices/">  		<soapenv:Header/>  		<soapenv:Body>  			<web:GetObjektzuord>  				<web:req>  					<web:ID_Subjekt>70001</web:ID_Subjekt>  					<web:Typ>2</web:Typ>  				</web:req>  			</web:GetObjektzuord>  		</soapenv:Body>  	</soapenv:Envelope>  </SOAP>  
+</Log>
+<Log Zeit="2026-12-03T14:31:16.710+01:00" Prozess="40612" Thread="23592" Typ="Abfrage">
+  <Aufruf>FindProjekt</Aufruf>    <URL>http://localhost:8092/ProjektService</URL>  <SOAP>  	<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:web="http://example.org/webservices/">  		<soapenv:Header/>  		<soapenv:Body>  			<web:FindProjekt>  				<web:req>  					<web:ID_Objekt>4751</web:ID_Objekt>  				</web:req>  			</web:FindProjekt>  		</soapenv:Body>  	</soapenv:Envelope>  </SOAP>  
+</Log>
+<Log Zeit="2026-12-03T14:31:16.740+01:00" Prozess="40612" Thread="23592" Typ="Antwort">
+  <Dauer>0.03</Dauer>  <SOAP><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><FindProjektResponse xmlns="http://example.org/webservices/"><FindProjektResult/></FindProjektResponse></s:Body></s:Envelope>  </SOAP>  
+</Log>
+<Log Zeit="2026-12-03T14:31:16.800+01:00" Prozess="40612" Thread="23592" Typ="Abfrage">
+  <Aufruf>FindProjektRolle</Aufruf>    <URL>http://localhost:8092/ProjektService</URL>  <SOAP>  	<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:web="http://example.org/webservices/">  		<soapenv:Header/>  		<soapenv:Body>  			<web:FindProjektRolle>  				<web:req>  					<web:ID_Projekt>52547</web:ID_Projekt>  				</web:req>  			</web:FindProjektRolle>  		</soapenv:Body>  	</soapenv:Envelope>  </SOAP>  
+</Log>

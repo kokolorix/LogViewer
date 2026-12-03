@@ -1,6 +1,7 @@
 // Minimal-Tests ohne Framework (laesst sich spaeter 1:1 nach GoogleTest/Catch2 portieren).
 #include "../src/core/Callstack.h"
 #include "../src/core/Document.h"
+#include "../src/core/EfConnector.h"
 #include "../src/core/Filter.h"
 #include "../src/core/LogView.h"
 
@@ -79,6 +80,7 @@ static void testSampleParse() {
     CHECK_EQ(m.size(), std::size_t(14));
     CHECK(*m.reader(0).encoding() == Encoding::Ascii);
     CHECK_EQ(m.source(0).tag, std::string("ClipWatch"));
+    CHECK(m.format() == LogFormat::Tsv && m.source(0).format == LogFormat::Tsv);
 
     const auto& e = m.entry(0);
     CHECK_EQ(e.line, 2u);
@@ -710,6 +712,323 @@ static void testDocuments() {
     fs::remove_all(dir);
 }
 
+// ------------------------------------------------------------- EfConnector --
+
+static const LogEntry* byLine(const LogModel& m, std::uint32_t line) {
+    for (const auto& e : m.entries())
+        if (e.line == line) return &e;
+    return nullptr;
+}
+
+static std::string fieldOf(const LogModel& m, std::uint32_t line, Field f) {
+    auto* e = byLine(m, line);
+    return e ? std::string(e->field(f)) : std::string("<missing line ") + std::to_string(line) + ">";
+}
+
+static void testPrettyPrinters() {
+    CHECK_EQ(xmlUnescape("&lt;a&gt; &amp;amp; &quot;&apos; &#65;&#x42;&#xE4; &unknown; & x"),
+             std::string("<a> &amp; \"' AB\xC3\xA4 &unknown; & x"));
+    CHECK_EQ(prettyJson(R"({"a":[1, 2,{}],  "b" : "x,\"y\": [", "c":[ ], "d":{"e":null}})"),
+             std::string("{\n"
+                         "    \"a\": [\n"
+                         "        1,\n"
+                         "        2,\n"
+                         "        {}\n"
+                         "    ],\n"
+                         "    \"b\": \"x,\\\"y\\\": [\",\n"
+                         "    \"c\": [],\n"
+                         "    \"d\": {\n"
+                         "        \"e\": null\n"
+                         "    }\n"
+                         "}"));
+    CHECK_EQ(prettyXml("<?xml version=\"1.0\"?>  <a x=\"1>2\">  <b>1</b>\t<c/><d>t &amp; u</d><e></e><f><g>x</g></f></a>"),
+             std::string("<?xml version=\"1.0\"?>\n"
+                         "<a x=\"1>2\">\n"
+                         "  <b>1</b>\n"
+                         "  <c/>\n"
+                         "  <d>t &amp; u</d>\n"
+                         "  <e></e>\n"
+                         "  <f>\n"
+                         "    <g>x</g>\n"
+                         "  </f>\n"
+                         "</a>"));
+    CHECK_EQ(prettyXml("<a><b>unclosed"), std::string("<a>\n  <b>\n    unclosed"));   // tolerant
+    CHECK_EQ(prettyPayload("  plain text "), std::string("plain text"));
+    CHECK_EQ(prettyPayload(" [1,2]"), std::string("[\n    1,\n    2\n]"));
+    CHECK_EQ(xmlLeafValues("<e><h><x>no</x></h><s:Body><op><a>1</a><b> 2 </b><c/><d></d><n><m>&lt;3</m></n>"
+                           "<z><![CDATA[a<b]]></z></op></s:Body></e>", "Body"),
+             std::string("1 2 <3 a<b"));
+    CHECK_EQ(xmlLeafValues("<a><b>1</b></a>", "Body"), std::string("1")); // ohne Body: alles
+    CHECK_EQ(stripHttpVersion("HTTP/1.1 404 Not Found"), std::string_view("404 Not Found"));
+    CHECK_EQ(stripHttpVersion("200"), std::string_view("200"));
+    CHECK(looksLikeXml("\xEF\xBB\xBF  \r\n<?xml"));
+    CHECK(!looksLikeXml("Zeit\tProzess"));
+}
+
+static void testEfSoap() {
+    LogModel m;
+    m.addFile(g_data / "EfConnector-soap.log");
+    m.poll();
+    CHECK(m.format() == LogFormat::EfSoap);
+    CHECK_EQ(m.size(), std::size_t(6));
+    CHECK_EQ(makeFileTag("EfConnector1.log"), std::string("EfConnector1"));
+
+    // Zeile = Zeile des <Log>-Elements der Abfrage
+    CHECK_EQ(fieldOf(m, 4, Field::Function), std::string("FindSubjekt"));
+    CHECK_EQ(fieldOf(m, 4, Field::Message), std::string("1 13 K-100001"));
+    CHECK_EQ(fieldOf(m, 4, Field::Time), std::string("2026-12-03 14:31:16.565"));
+    CHECK_EQ(fieldOf(m, 4, Field::Process), std::string("40612"));
+    CHECK_EQ(fieldOf(m, 4, Field::Thread), std::string("23592"));
+    CHECK_EQ(fieldOf(m, 4, Field::Duration), std::string("0.01"));
+    CHECK_EQ(fieldOf(m, 4, Field::Status), std::string("OK"));
+    CHECK_EQ(fieldOf(m, 4, Field::Url), std::string("http://localhost:8092/BasisService"));
+    CHECK(byLine(m, 4)->level == Level::Info);
+    CHECK(byLine(m, 4)->hasDuration && byLine(m, 4)->duration == 0.01);
+    CHECK(byLine(m, 4)->timeKey > 0);
+
+    // Entities in Argumenten, "0,03" -> 0.03, SOAP-Fault -> ERROR
+    CHECK_EQ(fieldOf(m, 16, Field::Message), std::string("1 12 Muster & Co Bahnhofstrasse*"));
+    CHECK_EQ(fieldOf(m, 16, Field::Duration), std::string("0.03"));
+    CHECK_EQ(fieldOf(m, 16, Field::Status), std::string("Fault"));
+    CHECK(byLine(m, 16)->level == Level::Error);
+
+    // Abfrage ohne Antwort (naechste Abfrage folgt) und laufende Abfrage am Dateiende
+    CHECK_EQ(fieldOf(m, 22, Field::Function), std::string("GetObjektzuord"));
+    CHECK_EQ(fieldOf(m, 22, Field::Status), std::string("No response"));
+    CHECK(byLine(m, 22)->level == Level::Warning);
+    CHECK(!byLine(m, 22)->hasDuration);
+    CHECK_EQ(fieldOf(m, 25, Field::Function), std::string("FindProjekt"));
+    CHECK_EQ(fieldOf(m, 25, Field::Status), std::string("OK"));
+    CHECK_EQ(fieldOf(m, 31, Field::Status), std::string("No response"));
+    CHECK_EQ(m.levelCounts()[Level::Warning], std::size_t(2));
+    CHECK_EQ(m.levelCounts()[Level::Error], std::size_t(1));
+
+    // Detailtexte
+    auto args = efArgumentsText(*byLine(m, 4));
+    CHECK_EQ(args.substr(0, args.find('\n')),
+             std::string("<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+                         "xmlns:web=\"http://example.org/webservices/\">"));
+    CHECK(args.find("\n      <web:req>\n        <web:AI>1</web:AI>\n") != std::string::npos);
+    auto res = efResultsText(*byLine(m, 4));
+    CHECK(res.find("\n          <Name>Muster Elektro AG</Name>\n") != std::string::npos);
+    CHECK(res.find("<Provisorisch xsi:nil=\"true\"/>") != std::string::npos);
+    CHECK(efResultsText(*byLine(m, 10)).find("Kontrolleur (Elektrizität)") != std::string::npos);
+    auto det = std::string(byLine(m, 4)->field(Field::Detail));
+    CHECK(det.find("URL: http://localhost:8092/BasisService") != std::string::npos);
+    CHECK(det.find("(line 7)") != std::string::npos);
+
+    // Sicht: Spalten, Suche auch in den Antworten, Operation-Filter
+    LogView v(m);
+    v.rebuild();
+    CHECK_EQ(v.size(), std::size_t(6));
+    CHECK(columnsFor(LogFormat::EfSoap, false) ==
+          (std::vector<Column>{Column::Line, Column::Time, Column::Thread, Column::Duration, Column::Function,
+                               Column::Message}));
+    CHECK_EQ(columnTitle(Column::Function, LogFormat::EfSoap), std::string_view("Operation"));
+    CHECK_EQ(columnTitle(Column::Message, LogFormat::EfSoap), std::string_view("Arguments"));
+    CHECK_EQ(columnTitle(Column::Duration, LogFormat::EfSoap), std::string_view("Duration (s)"));
+    CHECK_EQ(columnTitle(Column::Function), std::string_view("Function"));
+    FilterState f = FilterState::defaults();
+    f.search = "musterhausen";             // nur in der Antwort von Zeile 4
+    v.setFilter(f);
+    CHECK_EQ(v.size(), std::size_t(1));
+    CHECK_EQ(v.cellText(0, Column::Line), std::string("4"));
+    f.search.clear();
+    f.excluded[static_cast<std::size_t>(FilterColumn::Function)] = {"FindSubjekt"};
+    v.setFilter(f);
+    CHECK_EQ(v.size(), std::size_t(4));
+    f = FilterState::defaults();
+    v.setFilter(f);
+    v.setSort({Column::Duration, true});
+    CHECK_EQ(v.cellText(0, Column::Duration), std::string("0.03"));
+    CHECK_EQ(v.cellText(v.size() - 1, Column::Duration), std::string(""));
+}
+
+static void testEfRest() {
+    LogModel m;
+    m.addFile(g_data / "EfConnector-rest.log");
+    m.poll();
+    CHECK(m.format() == LogFormat::EfRest);
+    CHECK_EQ(m.size(), std::size_t(4));
+
+    // Antwort ohne Abfrage (Log-Anfang fehlt)
+    CHECK_EQ(fieldOf(m, 4, Field::Function), std::string(""));
+    CHECK_EQ(fieldOf(m, 4, Field::Status), std::string("200 OK"));
+    CHECK_EQ(fieldOf(m, 4, Field::Duration), std::string("0.14"));
+    CHECK(byLine(m, 4)->level == Level::Info);
+
+    CHECK_EQ(fieldOf(m, 7, Field::Method), std::string("GET"));
+    CHECK_EQ(fieldOf(m, 7, Field::Function), std::string("helper/range/objekt.objekttyp"));
+    CHECK_EQ(fieldOf(m, 7, Field::Message), std::string(""));
+    CHECK_EQ(fieldOf(m, 13, Field::Function), std::string("techanl/zaehlerobjektprojekt"));
+    CHECK_EQ(fieldOf(m, 13, Field::Message), std::string("Objekthierarchie=2&ID_Objekt=70&ID_Standort=4"));
+    CHECK_EQ(fieldOf(m, 19, Field::Status), std::string("404 Not Found"));
+    CHECK(byLine(m, 19)->level == Level::Error);
+
+    CHECK_EQ(efArgumentsText(*byLine(m, 13)),
+             std::string("GET techanl/zaehlerobjektprojekt?Objekthierarchie=2&ID_Objekt=70&ID_Standort=4"));
+    CHECK_EQ(efResultsText(*byLine(m, 7)),
+             std::string("[\n"
+                         "    {\n"
+                         "        \"Code\": 60,\n"
+                         "        \"Bezeichnung\": \"Anschluss\",\n"
+                         "        \"Kurzbezeichnung\": null,\n"
+                         "        \"Param2Bezeichnung\": \"Schl\xC3\xBCssel/Hinweis suchen\",\n"
+                         "        \"IstGueltig\": true\n"
+                         "    },\n"
+                         "    {\n"
+                         "        \"Code\": 18,\n"
+                         "        \"Bezeichnung\": \"Bergwerk\",\n"
+                         "        \"Tags\": [],\n"
+                         "        \"Leer\": {}\n"
+                         "    }\n"
+                         "]"));
+    // JSON im XML ist escaped (&lt;), Strings mit \" bleiben intakt
+    CHECK(efResultsText(*byLine(m, 13)).find("\"Name\": \"Muster \\\"Haus\\\" <A>\",") != std::string::npos);
+    CHECK(efResultsText(*byLine(m, 13)).find("\"Werte\": [\n            1,\n            2.5,\n            -3e2\n") !=
+          std::string::npos);
+    auto det = std::string(byLine(m, 7)->field(Field::Detail));
+    CHECK(det.find("Status: HTTP/1.1 200 OK") != std::string::npos);
+    CHECK(det.find("Request headers:\n  Host: api.example.invalid:8095\n") != std::string::npos);
+    CHECK(det.find("Response headers:\n  Content-Length: ") != std::string::npos);
+
+    LogView v(m);
+    v.rebuild();
+    CHECK(columnsFor(LogFormat::EfRest, true) ==
+          (std::vector<Column>{Column::Line, Column::Time, Column::Thread, Column::Duration, Column::Status,
+                               Column::Method, Column::Function, Column::Message, Column::File}));
+    CHECK_EQ(columnTitle(Column::Function, LogFormat::EfRest), std::string_view("Resource"));
+    CHECK_EQ(columnTitle(Column::Message, LogFormat::EfRest), std::string_view("Query args"));
+    CHECK(filterColumnOf(Column::Status) == FilterColumn::Status);
+    auto vals = v.distinctValues(FilterColumn::Status);
+    CHECK_EQ(vals.size(), std::size_t(2));
+    FilterState f = FilterState::defaults();
+    f.excluded[static_cast<std::size_t>(FilterColumn::Status)] = {"200 OK"};
+    v.setFilter(f);
+    CHECK_EQ(v.size(), std::size_t(1));
+    CHECK_EQ(v.cellText(0, Column::Status), std::string("404 Not Found"));
+    CHECK_EQ(v.cellText(0, Column::Method), std::string("GET"));
+    CHECK_EQ(filterColumnKey(FilterColumn::Status), std::string_view("status"));
+    CHECK(parseFilterColumnKey("method") == FilterColumn::Method);
+}
+
+// Byteweise/stueckweise eingespeist muss dasselbe herauskommen; vorlaeufige Eintraege
+// werden dabei ueber Batch::updates ersetzt.
+static std::vector<LogEntry> feedEf(std::string_view bytes, std::size_t chunk, std::size_t* updates = nullptr) {
+    SourceReader r("mem.log", "mem", 0);
+    std::vector<LogEntry> all;
+    auto take = [&](SourceReader::Batch&& b) {
+        for (auto& e : b.entries) all.push_back(std::move(e));
+        for (auto& u : b.updates) {
+            if (updates) ++*updates;
+            auto it = std::find_if(all.begin(), all.end(), [&](auto& e) { return e.line == u.line; });
+            if (it != all.end()) *it = std::move(u);
+            else all.push_back(std::move(u));
+        }
+    };
+    for (std::size_t i = 0; i < bytes.size(); i += chunk) take(r.feed(bytes.substr(i, chunk), false));
+    take(r.feed({}, true));
+    return all;
+}
+
+static void testEfChunked() {
+    for (const char* name : {"EfConnector-soap.log", "EfConnector-rest.log"}) {
+        std::string bytes = readAll(g_data / name);
+        auto whole = feedEf(bytes, bytes.size());
+        CHECK(!whole.empty());
+        for (std::size_t chunk : {1u, 7u, 64u, 1000u}) {
+            std::size_t updates = 0;
+            auto parts = feedEf(bytes, chunk, &updates);
+            CHECK_EQ(parts.size(), whole.size());
+            if (parts.size() != whole.size()) continue;
+            if (chunk < 1000) CHECK(updates > 0);
+            for (std::size_t i = 0; i < whole.size(); ++i) {
+                CHECK_EQ(parts[i].line, whole[i].line);
+                CHECK_EQ(parts[i].text, whole[i].text);
+                CHECK_EQ(parts[i].search, whole[i].search);
+            }
+        }
+    }
+}
+
+static void testEfTailing() {
+    auto dir = fs::temp_directory_path() / "lv_ef_tail";
+    fs::create_directories(dir);
+    auto p = dir / "EfConnector1.log";
+    const std::string head = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<EfConnectorLog>\r\n";
+    const std::string req =
+        "<Log Zeit=\"2026-12-03T14:35:21.190+01:00\" Prozess=\"1\" Thread=\"2\" Typ=\"Abfrage\">\r\n"
+        "  <Aufruf Method=\"POST\">basis/subjekt</Aufruf>    <URL>https://h/api/basis/subjekt</URL>"
+        "    <JSON>{\"Name\":\"A&amp;B\"}</JSON>  \r\n</Log>\r\n";
+    const std::string rsp =
+        "<Log Zeit=\"2026-12-03T14:35:21.331+01:00\" Prozess=\"1\" Thread=\"2\" Typ=\"Antwort\">\r\n"
+        "  <Dauer>0,14</Dauer>    <JSON ResponseCode=\"500\" ResponseText=\"HTTP/1.1 500 Internal Server Error\">"
+        "{\"Message\":\"boom\"}</JSON>  \r\n</Log>\r\n";
+    writeAll(p, head + req.substr(0, 40));
+
+    LogDocument doc({p});
+    auto pump = [&] {
+        LogModel::ApplyResult total;
+        for (;;) {
+            auto b = doc.model().reader(0).readNew();
+            bool more = b.more();
+            auto r = doc.apply(0, std::move(b));
+            total.added += r.added;
+            total.updated = total.updated || r.updated;
+            if (!more) break;
+        }
+        doc.flush();
+        return total;
+    };
+    auto r = pump();
+    CHECK_EQ(doc.model().size(), std::size_t(0));
+    CHECK(doc.model().format() == LogFormat::Tsv);  // noch unbekannt
+
+    writeAll(p, req.substr(40), true);
+    r = pump();
+    CHECK_EQ(r.added, std::size_t(1));                // laufender Aufruf sofort sichtbar
+    CHECK(doc.model().format() == LogFormat::EfRest);
+    CHECK_EQ(doc.view().size(), std::size_t(1));
+    CHECK_EQ(doc.view().cellText(0, Column::Status), std::string("No response"));
+    CHECK_EQ(doc.view().cellText(0, Column::Line), std::string("3"));
+    CHECK_EQ(efArgumentsText(doc.view()[0]), std::string("POST basis/subjekt\n\n{\n    \"Name\": \"A&B\"\n}"));
+    CHECK_EQ(doc.model().levelCounts()[Level::Warning], std::size_t(1));
+
+    // Warnungen ausblenden: nach dem Update ist der Eintrag ein Fehler und wieder sichtbar
+    FilterState f = FilterState::defaults();
+    f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("WARNING");
+    doc.setFilter(f);
+    CHECK_EQ(doc.view().size(), std::size_t(0));
+
+    writeAll(p, rsp, true);
+    {
+        // Nur die Antwort kam dazu: Batch ohne neue Eintraege, aber mit Update -> muss
+        // trotzdem zugestellt werden (Watcher verwirft sonst leere Batches)
+        auto b = doc.model().reader(0).readNew();
+        CHECK(b.entries.empty());
+        CHECK_EQ(b.updates.size(), std::size_t(1));
+        CHECK(b.hasChanges());
+        auto ar = doc.apply(0, std::move(b));
+        CHECK(ar.updated);
+        CHECK(doc.hasPending());
+        doc.flush();
+        CHECK(!doc.model().reader(0).readNew().hasChanges());
+    }
+    r = pump();
+    CHECK(!r.updated);
+    CHECK_EQ(r.added, std::size_t(0));
+    CHECK_EQ(doc.model().size(), std::size_t(1));
+    CHECK_EQ(doc.view().size(), std::size_t(1));
+    CHECK_EQ(doc.view().cellText(0, Column::Status), std::string("500 Internal Server Error"));
+    CHECK_EQ(doc.view().cellText(0, Column::Duration), std::string("0.14"));
+    CHECK(doc.view()[0].level == Level::Error);
+    CHECK_EQ(doc.model().levelCounts()[Level::Warning], std::size_t(0));
+    CHECK_EQ(doc.model().levelCounts()[Level::Error], std::size_t(1));
+    CHECK_EQ(efResultsText(doc.view()[0]), std::string("{\n    \"Message\": \"boom\"\n}"));
+
+    fs::remove_all(dir);
+}
+
 int main(int argc, char** argv) {
     // Testdaten: Argument, sonst LV_TEST_DATA (CMake), sonst "data" neben der EXE (VS-Projekt kopiert sie dorthin)
     if (argc > 1) g_data = argv[1];
@@ -731,6 +1050,11 @@ int main(int argc, char** argv) {
     testFilterEditing();
     testQuickParts();
     testDocuments();
+    testPrettyPrinters();
+    testEfSoap();
+    testEfRest();
+    testEfChunked();
+    testEfTailing();
     std::cout << g_ok << " ok, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }
