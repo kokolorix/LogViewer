@@ -1870,6 +1870,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         createList();
         sidebar_.create(hwnd_, kIdSidebar, fonts_.ui);
         loadRecent();
+        sidebar_.rebuild(ws_); // Verlauf schon vor dem ersten Laden zeigen
         if (HMENU sys = GetSystemMenu(hwnd_, FALSE)) {
             AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(sys, MF_STRING, kSysAbout, L"&About LogViewer\tF1");
