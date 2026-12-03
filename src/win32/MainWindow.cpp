@@ -279,6 +279,8 @@ void MainWindow::onBatch(BatchMsg* raw) {
     auto r = d->apply(msg->source, std::move(msg->batch));
     // Format erst nach den ersten Bytes bekannt (TSV vs. EfConnector SOAP/REST): Spalten anpassen
     if (active && model_->format() != listFormat_) setupColumns();
+    // Vorlaeufiger EfConnector-Eintrag hat seine Antwort bekommen: offene Details auffrischen
+    if (active && r.updated && detailOpen_) detail_.refresh(*model_);
 
     if (r.invalidated) {
         // Eintraege wurden entfernt -> die gemerkten Eintragsindizes zeigen ins Leere

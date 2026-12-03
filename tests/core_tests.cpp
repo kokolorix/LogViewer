@@ -1001,9 +1001,22 @@ static void testEfTailing() {
     CHECK_EQ(doc.view().size(), std::size_t(0));
 
     writeAll(p, rsp, true);
+    {
+        // Nur die Antwort kam dazu: Batch ohne neue Eintraege, aber mit Update -> muss
+        // trotzdem zugestellt werden (Watcher verwirft sonst leere Batches)
+        auto b = doc.model().reader(0).readNew();
+        CHECK(b.entries.empty());
+        CHECK_EQ(b.updates.size(), std::size_t(1));
+        CHECK(b.hasChanges());
+        auto ar = doc.apply(0, std::move(b));
+        CHECK(ar.updated);
+        CHECK(doc.hasPending());
+        doc.flush();
+        CHECK(!doc.model().reader(0).readNew().hasChanges());
+    }
     r = pump();
+    CHECK(!r.updated);
     CHECK_EQ(r.added, std::size_t(0));
-    CHECK(r.updated);
     CHECK_EQ(doc.model().size(), std::size_t(1));
     CHECK_EQ(doc.view().size(), std::size_t(1));
     CHECK_EQ(doc.view().cellText(0, Column::Status), std::string("500 Internal Server Error"));

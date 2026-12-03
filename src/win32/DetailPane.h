@@ -38,6 +38,7 @@ public:
 
     HWND create(HWND parent, const theme::Fonts* fonts, OpenLocation open, Action onClose, Action onMaximize);
     void show(const lv::LogModel& model, std::uint32_t entry);
+    void refresh(const lv::LogModel& model);   // angezeigten Eintrag neu lesen (wurde ersetzt)
     void clear();
     void applyFonts();
     void setMaximized(bool m);

@@ -56,6 +56,9 @@ public:
         std::uint64_t bytesDone = 0;      // gelesene Bytes nach diesem Batch
         std::uint64_t bytesTotal = 0;     // Dateigroesse beim Lesen
         bool more() const { return bytesDone < bytesTotal; }
+        // Etwas fuer Modell/Sicht dabei? Auch reine Updates zaehlen (Antwort zu einem
+        // vorlaeufig angezeigten Aufruf, ohne neuen Eintrag).
+        bool hasChanges() const { return !entries.empty() || !updates.empty() || reset; }
     };
 
     SourceReader(std::filesystem::path path, std::string tag, std::uint16_t index,

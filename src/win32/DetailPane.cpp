@@ -169,6 +169,15 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
     InvalidateRect(body(), nullptr, FALSE);
 }
 
+void DetailPane::refresh(const lv::LogModel& model) {
+    if (!entry_) return;
+    const std::uint32_t idx = *entry_;
+    const int y = scrollY_;
+    entry_.reset();
+    show(model, idx);
+    scrollTo(y);
+}
+
 bool DetailPane::hasSection(int sec) const {
     switch (sec) {
     case Overview: return !overview_.empty();
