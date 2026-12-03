@@ -29,6 +29,7 @@ add_library(lvcore STATIC
     src/core/EfConnector.cpp
     src/core/Filter.cpp
     src/core/Document.cpp
+    src/core/RecentFiles.cpp
 )
 target_include_directories(lvcore PUBLIC src)
 

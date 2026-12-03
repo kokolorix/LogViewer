@@ -36,6 +36,7 @@ Der Kern (`src/core`, `lvcore`) ist reines C++20 ohne Plattformabhängigkeit und
 | `EfConnector.*` | EfConnector-XML-Logs: `EfParser` liefert vollständige `<Log>`-Elemente (Tailing-fähig, ohne DOM), `EfAssembler` paart Abfrage/Antwort je Prozess+Thread; Pretty-Printer für XML/JSON; Abbildung auf die `LogEntry`-Felder (`efFields`) | `EfConnectorLog-html.xslt` |
 | `Filter.*` | Zusammengesetzte Filter (Text/Regex, Spalte ∈ Werte, AND/OR-Gruppen, NOT, deaktiviert), Text-Serialisierung für die Zwischenablage, Baum-Operationen (kombinieren, entfernen, auflösen) | – |
 | `Document.*` | `LogDocument`: ein offenes Log mit eigenem Modell, eigener Sicht, Pause und gemerkter Position (`ViewAnchor`); `Workspace`: offene Logs der Seitenleiste, aktives Log | – |
+| `RecentFiles.*` | Verlauf der zuletzt geöffneten Logs (MRU, ohne Duplikate, Text-Serialisierung, fehlende Dateien entfernen) | – |
 | `tools/lvdump` | CLI-Frontend (Suche, Filter, Sortierung, `--detail`, `-f` Follow) | – |
 
 Messung (Release, Linux): 127 MB / 210.000 Einträge laden + sortieren in 0,74 s; Regex-Filter über alles ca. 0,5 s zusätzlich.

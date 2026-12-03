@@ -76,6 +76,11 @@ Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dat
 | ☰ in der Toolbar, « in der Seitenleiste, Strg+B | Seitenleiste ein-/ausklappen |
 | Klick auf ein Log, Strg+Tab / Strg+Umschalt+Tab | zwischen offenen Logs wechseln |
 | Strg+W | aktives Log schließen |
+| Klick auf „Open…“, Abschnitt „Recent“ in der Seitenleiste | zuletzt geöffnete Logs (Klick oder Enter öffnet, Entf entfernt aus dem Verlauf) |
+
+### Verlauf
+
+Die letzten 15 geöffneten Logs (einzelne Dateien und zusammengeführte Logs) stehen im Menü von „Open…“ (Ziffern 1–9 als Tasten) und im Abschnitt „Recent“ unten in der Seitenleiste; dort fehlen die gerade offenen. Nicht mehr vorhandene Dateien erscheinen grau mit „(not found)“ und werden beim Öffnen aus dem Verlauf entfernt; „Remove missing files from history“ räumt alle auf einmal ab. Rechtsklick auf einen Eintrag: öffnen, ins aktive Log einmischen, entfernen, Verlauf leeren.
 
 ### Seitenleiste: offene Logs und Filter
 
@@ -99,7 +104,7 @@ and(level not in ["TRACE", "DEBUG"], or(text "hotkey", regex "clip(board)?"), no
 
 Spalten: `level`, `process`, `thread`, `function`, `file`; Blätter: `text "…"` (Volltext wie das Suchfeld), `regex "…"`, `<spalte> in [...]` / `<spalte> not in [...]`; Präfixe `not` und `disabled`.
 
-Spaltenbreiten, Fensterposition, Breite des Detailbereichs sowie Breite und Sichtbarkeit der Seitenleiste liegen unter `HKCU\Software\LogViewer`.
+Spaltenbreiten, Fensterposition, Breite des Detailbereichs, Breite und Sichtbarkeit der Seitenleiste sowie der Verlauf (`RecentFiles`) liegen unter `HKCU\Software\LogViewer`.
 
 ## lvdump (CLI zum Kern)
 

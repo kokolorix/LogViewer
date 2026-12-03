@@ -109,6 +109,16 @@ private:
     template <class F> void editFilter(const SidebarRef& ref, F edit, std::optional<SidebarRef> select = std::nullopt);
     void paintSidebarCaption(HDC dc);
 
+    // Verlauf (zuletzt geoeffnete Logs), HKCU\Software\LogViewer\RecentFiles
+    void loadRecent();
+    void saveRecent();
+    void refreshRecent();      // fehlende Dateien ermitteln, Seitenleiste informieren
+    void recentChanged();      // speichern + Seitenleiste neu aufbauen
+    void openRecent(std::size_t index, Open mode);
+    void removeMissingRecent();
+    void clearRecent();
+    void openMenu(POINT screenPt);
+
     // Detail
     void openDetail();
     void closeDetail();
@@ -155,6 +165,9 @@ private:
     bool suppressSearch_ = false;
     std::optional<SidebarRef> pendingToggle_;      // Checkbox geklickt, wird per Nachricht ausgewertet
     std::optional<SidebarRef> pendingDelete_;
+    std::optional<std::size_t> pendingRecent_;
+    lv::RecentFiles recent_;
+    std::vector<char> recentMissing_;
     DetailPane detail_;
     bool detailOpen_ = false;
     bool detailMax_ = false;                      // Detailbereich ueber die ganze Breite
