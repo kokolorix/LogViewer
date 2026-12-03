@@ -154,6 +154,13 @@ private:
 
     // Layout / Zeichnen
     int s(int v) const { return MulDiv(v, static_cast<int>(dpi_), 96); }
+    // Tabelle und Detail-Inhalt: zusaetzlich mit dem Zoom skaliert
+    UINT zoomDpi() const { return static_cast<UINT>(MulDiv(static_cast<int>(dpi_), zoom_, 100)); }
+    int zs(int v) const { return MulDiv(v, static_cast<int>(dpi_) * zoom_, 96 * 100); }
+    int unzs(int px) const { return MulDiv(px, 96 * 100, static_cast<int>(dpi_) * zoom_); }
+    void remeasureRows();   // Zeilenhoehe neu abfragen lassen (WM_MEASUREITEM)
+    void setZoom(int percent);
+    void zoomStep(int steps);
     void layout();
     void layoutChips(HDC dc);
     std::wstring chipSignature() const;   // Texte, deren Breite die Chip-Anordnung bestimmt
@@ -188,6 +195,10 @@ private:
     // UI
     UINT dpi_ = 96;
     theme::Fonts fonts_;
+    theme::Fonts zoomFonts_;   // Tabelle, Detail-Inhalt (dpi_ * zoom_)
+    int zoom_ = 100;           // Prozent, HKCU\Software\LogViewer\Zoom
+    int wheelZoom_ = 0;        // angesammeltes Ctrl+Mausrad-Delta
+    RECT zoomRc_{};            // Zoomanzeige in der Statuszeile
     HWND list_ = nullptr;
     HWND search_ = nullptr;
     HWND popup_ = nullptr;

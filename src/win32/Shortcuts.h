@@ -13,10 +13,11 @@ namespace lvw {
 enum Cmd : WORD {
     IDM_FIND = 40001, IDM_OPEN, IDM_RELOAD, IDM_COPY, IDM_ESCAPE, IDM_REGEX, IDM_PAUSE, IDM_DETAIL, IDM_ABOUT,
     IDM_PASTE, IDM_SIDEBAR, IDM_CLOSE, IDM_NEXT, IDM_PREV, IDM_COPY_ALT, IDM_SELECT_ALL, IDM_CELLS, IDM_COPY_HEADER, IDM_RESET_FILTERS,
+    IDM_ZOOM_IN, IDM_ZOOM_OUT, IDM_ZOOM_RESET,
 };
 
 // Gruppen der Liste im About-Dialog, in dieser Reihenfolge
-enum class ShortcutGroup { Logs = 1, Search, Table, Sidebar, Detail, Mouse };
+enum class ShortcutGroup { Logs = 1, Search, Table, Sidebar, Detail, View, Mouse };
 
 struct Command {
     WORD id;

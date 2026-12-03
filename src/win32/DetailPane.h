@@ -36,11 +36,14 @@ public:
     using OpenLocation = std::function<void(const std::string& file, int line)>;
     using Action = std::function<void()>;
 
-    HWND create(HWND parent, const theme::Fonts* fonts, OpenLocation open, Action onClose, Action onMaximize);
+    // fonts: Titelzeile; bodyFonts: Inhalt, bereits mit dem Zoom skaliert
+    HWND create(HWND parent, const theme::Fonts* fonts, const theme::Fonts* bodyFonts, OpenLocation open,
+                Action onClose, Action onMaximize);
     void show(const lv::LogModel& model, std::uint32_t entry);
     void refresh(const lv::LogModel& model);   // angezeigten Eintrag neu lesen (wurde ersetzt)
     void clear();
     void applyFonts();
+    void setZoom(int percent);   // Inhalt (nicht die Titelzeile) skalieren; Schriften vorher neu erzeugen
     void setMaximized(bool m);
     std::optional<std::uint32_t> current() const { return entry_; }
     HWND body() const { return body_.hwnd(); }
@@ -64,6 +67,7 @@ private:
     };
 
     int s(int v) const { return MulDiv(v, static_cast<int>(dpiOf(hwnd_)), 96); }
+    int zs(int v) const { return MulDiv(v, static_cast<int>(dpiOf(hwnd_)) * zoom_, 96 * 100); }   // Inhalt, gezoomt
     bool hasSection(int sec) const;
     std::wstring sectionTitle(int sec) const;
     std::wstring sectionText(int sec) const;
@@ -82,6 +86,8 @@ private:
     void bodyContextMenu(POINT screenPt);
 
     const theme::Fonts* fonts_ = nullptr;
+    const theme::Fonts* bodyFonts_ = nullptr;
+    int zoom_ = 100;
     DetailBody body_;
     OpenLocation open_;
     Action onClose_, onMaximize_;
