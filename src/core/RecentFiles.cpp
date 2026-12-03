@@ -1,3 +1,8 @@
+/**
+ * @file RecentFiles.cpp
+ * @brief MRU list of opened logs.
+ */
+
 #include "RecentFiles.h"
 
 #include "Document.h" // sameFile
@@ -8,15 +13,18 @@ namespace lv {
 
 namespace {
 
+/// Path as UTF-8 (path::string() would be the ANSI code page on Windows).
 std::string toUtf8(const std::filesystem::path& p) {
     auto u8 = p.u8string();
     return std::string(u8.begin(), u8.end());
 }
 
+/// Path from UTF-8.
 std::filesystem::path fromUtf8(std::string_view s) {
     return std::filesystem::path(std::u8string(s.begin(), s.end()));
 }
 
+/// Absolute, normalised path; the path itself if that fails.
 std::filesystem::path absolutePath(const std::filesystem::path& p) {
     std::error_code ec;
     auto a = std::filesystem::absolute(p, ec);

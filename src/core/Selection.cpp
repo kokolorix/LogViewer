@@ -1,3 +1,8 @@
+/**
+ * @file Selection.cpp
+ * @brief Row and cell selection, status bar statistics, TSV export.
+ */
+
 #include "Selection.h"
 
 #include <algorithm>
@@ -73,8 +78,8 @@ void Selection::setRange(const LogView& view, std::size_t caretRow, ColumnMask m
     if (!anchor_ || caretRow >= view.size()) return;
     auto anchorRow = view.rowOf(*anchor_);
     if (!anchorRow) return;
-    // Alter Bereich -> Basis. Sind seither Eintraege dazwischen eingefuegt worden (Tailing),
-    // liegen sie ebenfalls darin und bekommen ohnehin ihren Basiswert.
+    // Old range -> base. Entries inserted in between since then (tailing) lie in
+    // it as well and simply get their base value too.
     if (auto old = rangeRows(view))
         for (std::size_t r = old->first; r <= old->second; ++r) {
             const auto e = view.entryAt(r);
@@ -161,7 +166,7 @@ std::string Selection::toTsv(const LogView& view, std::span<const Column> column
                              LogFormat format) const {
     std::string out;
     if (!count_) return out;
-    // Spalten bestimmen
+    // Determine the columns
     std::vector<Column> cols;
     if (cells) {
         const ColumnMask vis = columnMask(columns);

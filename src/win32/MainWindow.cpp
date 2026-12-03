@@ -1,3 +1,8 @@
+/**
+ * @file MainWindow.cpp
+ * @brief Main window: documents, table, selection, sidebar, layout, painting, messages.
+ */
+
 #include "MainWindow.h"
 
 #include "AboutDialog.h"
@@ -33,29 +38,34 @@ constexpr int kIdList = 1;
 constexpr int kIdSearch = 2;
 constexpr int kIdSidebar = 3;
 constexpr int kIdToolbar = 4;
-// Aktionen aus Benachrichtigungen des TreeViews: erst danach ausfuehren, weil sie den Baum neu aufbauen
-constexpr UINT kMsgSidebarToggle = WM_APP + 2;   // Checkbox umgeschaltet
-constexpr UINT kMsgSidebarDelete = WM_APP + 3;   // Entf
-constexpr UINT kMsgSidebarOpenRecent = WM_APP + 4; // Klick/Enter auf einen Eintrag im Verlauf
+// Actions from TreeView notifications: run them afterwards via a posted message, because they rebuild the tree
+constexpr UINT kMsgSidebarToggle = WM_APP + 2;   // checkbox toggled
+constexpr UINT kMsgSidebarDelete = WM_APP + 3;   // Del
+constexpr UINT kMsgSidebarOpenRecent = WM_APP + 4; // click/Enter on an entry of the history
 
+/// Sidebar node of a filter (quick filter or rule)?
 bool isFilterNode(const SidebarRef& r) {
     return r.kind == SidebarRef::Kind::Quick || r.kind == SidebarRef::Kind::Rule;
 }
+/// Sidebar node belonging to an open log (the log itself or one of its filters)?
 bool isLogNode(const SidebarRef& r) { return r.kind == SidebarRef::Kind::Doc || isFilterNode(r); }
 constexpr UINT_PTR kTimerSearch = 1;
-constexpr UINT_PTR kTimerDragScroll = 0x5E1;   // am ListView: Auto-Scroll beim Ziehen einer Selektion
+constexpr UINT_PTR kTimerDragScroll = 0x5E1;   // on the ListView: auto-scroll while dragging a selection
 constexpr UINT_PTR kListSubclass = 1;
 
-// Eintraege im Systemmenue: < 0xF000 und die unteren 4 Bit frei (WM_SYSCOMMAND maskiert sie)
+// System menu entries: < 0xF000 and the low 4 bits free (WM_SYSCOMMAND masks them)
 constexpr UINT kSysAbout = 0x0010;
 constexpr UINT kSysUpdates = 0x0020;
 
+/// Default column widths at 96 DPI, indexed by lv::Column.
 constexpr int kDefaultWidth[lv::kColumnCount] = {55, 105, 72, 155, 155, 68, 190, 380, 300, 260, 110, 110, 64};
 
+/// Order of the level badges in the header band: the most severe first, where the eye lands.
 constexpr Level kBadgeOrder[] = {Level::Fatal, Level::Error, Level::Warning, Level::Info, Level::Debug, Level::Trace};
 
 std::size_t fc(FilterColumn c) { return static_cast<std::size_t>(c); }
 
+/// Puts Unicode text on the clipboard.
 bool setClipboard(HWND owner, const std::wstring& text) {
     if (!OpenClipboard(owner)) return false;
     EmptyClipboard();
@@ -70,7 +80,7 @@ bool setClipboard(HWND owner, const std::wstring& text) {
     return mem != nullptr;
 }
 
-// 12345678 -> "12,345,678"
+/// 12345678 -> "12,345,678"
 std::wstring grouped(std::size_t n) {
     std::wstring t = std::to_wstring(n);
     for (int i = static_cast<int>(t.size()) - 3; i > 0; i -= 3) t.insert(static_cast<std::size_t>(i), L",");
@@ -81,7 +91,7 @@ std::wstring plural(std::size_t n, const wchar_t* one, const wchar_t* many) {
     return grouped(n) + L" " + (n == 1 ? one : many);
 }
 
-// Zahl mit hoechstens 3 Nachkommastellen, ohne Nullen am Ende
+/// Number with at most 3 decimals, without trailing zeros.
 std::wstring number(double v) {
     wchar_t buf[64];
     swprintf(buf, 64, L"%.3f", v);
@@ -91,7 +101,7 @@ std::wstring number(double v) {
     return t;
 }
 
-// Zeitspanne in ms: "850 ms", "12.5 s", "1:02:03.456"
+/// Time span in ms: "850 ms", "12.5 s", "1:02:03.456".
 std::wstring timeSpan(std::int64_t ms) {
     if (ms < 1000) return std::to_wstring(ms) + L" ms";
     if (ms < 60000) return number(static_cast<double>(ms) / 1000.0) + L" s";
@@ -114,7 +124,7 @@ bool isEdit(HWND h) {
 
 MainWindow::MainWindow() {
     for (std::size_t i = 0; i < lv::kColumnCount; ++i) colWidth96_[i] = efColWidth96_[i] = kDefaultWidth[i];
-    // EfConnector: Zeit mit Datum, Operation/Ressource und Argumente/Query breiter
+    // EfConnector: time with date, operation/resource and arguments/query wider
     efColWidth96_[static_cast<std::size_t>(Column::Time)] = 165;
     efColWidth96_[static_cast<std::size_t>(Column::Function)] = 260;
     efColWidth96_[static_cast<std::size_t>(Column::Message)] = 520;
@@ -133,14 +143,14 @@ bool MainWindow::create(std::vector<std::vector<std::filesystem::path>> logs, st
     forced_ = forced;
     registerClass(kClass, CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS, nullptr);
 
-    accel_ = createAcceleratorTable(); // Shortcuts.cpp, auch Quelle der Liste im About-Dialog
+    accel_ = createAcceleratorTable(); // Shortcuts.cpp; also the source of the list in the About dialog, so both cannot drift apart
     msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
 
     CreateWindowExW(WS_EX_ACCEPTFILES, kClass, L"LogViewer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
                     CW_USEDEFAULT, 1600, 900, nullptr, nullptr, GetModuleHandleW(nullptr), this);
     if (!hwnd_) return false;
 
-    // Fensterposition aus der Registry
+    // Window position from the registry
     WINDOWPLACEMENT wp{sizeof(wp)};
     DWORD sz = sizeof(wp);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"Placement", RRF_RT_REG_BINARY, nullptr, &wp, &sz) == ERROR_SUCCESS &&
@@ -157,7 +167,7 @@ bool MainWindow::create(std::vector<std::vector<std::filesystem::path>> logs, st
     }
     SetFocus(list_);
 
-    // Sucht nach neueren Builds in der Update-Quelle dieses Rechners, siehe Updater.h
+    // Looks for newer builds in the update source of this machine, see Updater.h
     updater::Host host;
     host.window = hwnd_;
     host.changed = [this] { onUpdaterChanged(); };
@@ -174,7 +184,7 @@ bool MainWindow::preTranslate(MSG& m) {
     return false;
 }
 
-// ============================================================== Daten ==
+// ============================================================== Data ==
 
 MainWindow::Doc* MainWindow::docByGeneration(unsigned gen) {
     for (std::size_t i = 0; i < ws_.size(); ++i) {
@@ -200,7 +210,7 @@ void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) 
     unsigned last = 0;
     auto openOne = [&](std::vector<std::filesystem::path> group) {
         recent_.touch(group);
-        // Schon offen (genau diese Datei bzw. Dateien)? Dann nur dorthin wechseln.
+        // Already open (exactly this file or these files)? Then just switch there.
         for (std::size_t i = 0; i < ws_.size(); ++i)
             if (lv::sameEntry(ws_.at(i).files(), group)) {
                 last = ws_.at(i).id();
@@ -217,11 +227,11 @@ void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) 
 
     ws_.activate(last);
     bindActive();
-    recentChanged();   // speichert den Verlauf und baut die Seitenleiste neu auf
+    recentChanged();   // saves the history and rebuilds the sidebar
     showActiveDoc();
 }
 
-// ============================================================ Verlauf ==
+// ============================================================ History ==
 
 void MainWindow::loadRecent() {
     DWORD bytes = 0;
@@ -249,7 +259,7 @@ void MainWindow::saveRecent() {
 }
 
 void MainWindow::refreshRecent() {
-    // Eintrag gilt als fehlend, wenn keine seiner Dateien mehr da ist (grau in der Seitenleiste)
+    // An entry counts as missing if none of its files exists any more (grey in the sidebar)
     recentMissing_.assign(recent_.size(), 0);
     for (std::size_t i = 0; i < recent_.size(); ++i) {
         bool any = false;
@@ -304,7 +314,7 @@ void MainWindow::clearRecent() {
 }
 
 void MainWindow::openMenu(POINT screenPt) {
-    // Klick auf "Open…": Dialog und die zuletzt geoeffneten Logs
+    // Click on "Open…": dialog and the recently opened logs
     enum { MDialog = 1, MRemoveMissing, MClear, MFirst = 100 };
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, MDialog, L"Open log files\u2026\tCtrl+O");
@@ -313,7 +323,7 @@ void MainWindow::openMenu(POINT screenPt) {
         for (std::size_t i = 0; i < recent_.size(); ++i) {
             std::wstring t = (i < 9 ? L"&" + std::to_wstring(i + 1) + L"  " : L"    ") +
                              widen(lv::RecentFiles::label(recent_[i]));
-            // Ordner dahinter, damit gleichnamige Logs unterscheidbar sind
+            // folder behind it, so logs with the same name can be told apart
             t += L"\t" + recent_[i].front().parent_path().wstring();
             UINT flags = MF_STRING | (i < recentMissing_.size() && recentMissing_[i] ? MF_GRAYED : 0);
             AppendMenuW(m, flags, MFirst + static_cast<UINT>(i), t.c_str());
@@ -337,7 +347,7 @@ void MainWindow::startWatcher(Doc& d) {
     d.lastFlush = 0;
     d.loadStart = GetTickCount64();
     if (d.files().empty()) return;
-    // Nachzuegler des alten Watchers erkennt onBatch an der Generation
+    // onBatch recognises late messages of the old Watcher by the generation
     d.generation = ++generation_;
     d.watcher = std::make_unique<Watcher>(hwnd_, d.model(), d.generation);
 }
@@ -390,10 +400,10 @@ void MainWindow::bindActive() {
 void MainWindow::showActiveDoc() {
     if (popup_) DestroyWindow(popup_);
     clickToggle_.reset();
-    setupColumns();            // Datei-Spalte nur bei zusammengefuehrten Logs
+    setupColumns();            // file column only for merged logs
     if (Doc* d = doc()) {
         if (!d->paused && d->hasPending()) d->flush();
-        // Tabelle erst leeren: restore() scrollt relativ zur aktuellen Position
+        // Empty the table first: restore() scrolls relative to the current position
         ListView_SetItemCountEx(list_, 0, 0);
         restore(d->anchor, Keep::Anchor);
         if (detailOpen_) {
@@ -439,13 +449,13 @@ void MainWindow::onBatch(BatchMsg* raw) {
     }
     Snapshot snap = active ? snapshot() : d->anchor;
     auto r = d->apply(msg->source, std::move(msg->batch));
-    // Format erst nach den ersten Bytes bekannt (TSV vs. EfConnector SOAP/REST): Spalten anpassen
+    // Format known only after the first bytes (TSV vs. EfConnector SOAP/REST): adapt the columns
     if (active && model_->format() != listFormat_) setupColumns();
-    // Vorlaeufiger EfConnector-Eintrag hat seine Antwort bekommen: offene Details auffrischen
+    // A provisional EfConnector entry got its response: refresh open details
     if (active && r.updated && detailOpen_) detail_.refresh(*model_);
 
     if (r.invalidated) {
-        // Eintraege wurden entfernt -> die gemerkten Eintragsindizes zeigen ins Leere
+        // Entries were removed -> the remembered entry indices point nowhere
         snap.selected.reset();
         snap.top.reset();
         d->selection.clear();
@@ -456,8 +466,8 @@ void MainWindow::onBatch(BatchMsg* raw) {
             d->anchor = snap;
         }
     }
-    // Beim Laden grosser Dateien die Tabelle hoechstens jede Sekunde nachziehen
-    // (appendFrom ist O(n) fuer den Merge); der letzte Block wird sofort uebernommen.
+    // While loading large files update the table at most once per second
+    // (appendFrom is O(n) for the merge); the last block is taken over immediately.
     const bool throttled = loading(*d) && GetTickCount64() - d->lastFlush < 1000;
     if (d->hasPending() && !d->paused && !throttled) {
         if (active) {
@@ -512,7 +522,7 @@ void MainWindow::applyFilter(lv::FilterState f, std::optional<SidebarRef> select
     if (!d) return;
     Snapshot snap = snapshot();
     d->setFilter(std::move(f));
-    d->selection.retainVisible(d->view());   // Ausgefiltertes ist nicht mehr selektiert
+    d->selection.retainVisible(d->view());   // what is filtered out is no longer selected
     restore(snap, Keep::Selection);
     updateHeaderMarkers();
     syncSearchBox();
@@ -525,7 +535,7 @@ void MainWindow::applySort(lv::SortState st) {
     if (!view_) return;
     Snapshot snap = snapshot();
     view_->setSort(st);
-    doc()->selection.commit();   // Zeilen des laufenden Bereichs gelten nicht mehr
+    doc()->selection.commit();   // rows of the running range are no longer valid
     restore(snap, Keep::Selection);
     updateHeaderMarkers();
 }
@@ -569,7 +579,7 @@ void MainWindow::toggleLevel(Level l) {
     applyFilter(std::move(f));
 }
 
-// ============================================================ Tabelle ==
+// ============================================================ Table ==
 
 void MainWindow::createList() {
     list_ = CreateWindowExW(0, WC_LISTVIEWW, L"",
@@ -579,14 +589,14 @@ void MainWindow::createList() {
     SetWindowTheme(list_, L"Explorer", nullptr);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
     SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(zoomFonts_.ui.get()), FALSE);
-    // Maus und Tastatur fuer die Mehrfachselektion selbst behandeln (Ziehen, Umschalt, Strg, Zellen)
+    // Handle mouse and keyboard for the multi-selection ourselves (drag, Shift, Ctrl, cells)
     SetWindowSubclass(list_, &MainWindow::listProc, kListSubclass, reinterpret_cast<DWORD_PTR>(this));
     setupColumns();
 }
 
 void MainWindow::setupColumns() {
     if (!list_) return;
-    // Breiten der aktuellen Spalten sichern
+    // Save the widths of the current columns
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
         widths96()[static_cast<std::size_t>(listColumns_[i])] = unzs(ListView_GetColumnWidth(list_, static_cast<int>(i)));
 
@@ -621,7 +631,7 @@ void MainWindow::updateHeaderMarkers() {
         Header_GetItem(header, static_cast<int>(i), &hd);
         hd.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
         if (view_->sort().column == c) hd.fmt |= view_->sort().descending ? HDF_SORTDOWN : HDF_SORTUP;
-        // Aktiver Spaltenfilter: Markierung im Titel (wie .cf-btn.active)
+        // Active column filter: marker in the title (like .cf-btn.active)
         std::wstring title = widen(lv::columnTitle(c, listFormat_));
         if (auto f = lv::filterColumnOf(c); f && !view_->filter().excluded[fc(*f)].empty()) title += L" \u25CF";
         hd.mask = HDI_FORMAT | HDI_TEXT;
@@ -666,7 +676,7 @@ void MainWindow::restore(const Snapshot& sn, Keep keep) {
     const bool byTime = st.column == Column::Time;
     if (keep == Keep::Anchor) {
         if (byTime && st.descending && sn.atTop) {
-            if (n) ListView_EnsureVisible(list_, 0, FALSE);           // neueste oben: oben bleiben
+            if (n) ListView_EnsureVisible(list_, 0, FALSE);           // newest on top: stay at the top
         } else if (byTime && !st.descending && sn.atBottom) {
             if (n) ListView_EnsureVisible(list_, n - 1, FALSE);       // tail -f
         } else if (sn.top) {
@@ -694,7 +704,7 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
     const lv::LogEntry& e = (*view_)[row];
     HDC dc = d.hDC;
     RECT rc = d.rcItem;
-    // Selektion aus doc()->selection, nicht ODS_SELECTED (das ist nur die Schreibmarke)
+    // Selection from doc()->selection, not ODS_SELECTED (that is only the caret)
     const lv::ColumnMask selMask = doc() ? doc()->selection.mask(view_->entryAt(row)) : 0;
     const bool sel = !cellMode_ && selMask != 0;
     const bool caret = (d.itemState & ODS_FOCUS) && GetFocus() == list_;
@@ -720,12 +730,12 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
         drawCell(dc, cell, c, e);
     }
 
-    // ERROR/WARNING: farbiger linker Rand (wie .vr.le / .vr.lw)
+    // ERROR/WARNING: coloured left border (like .vr.le / .vr.lw)
     if (e.level == Level::Error || e.level == Level::Fatal || e.level == Level::Warning) {
         RECT bar{rc.left, rc.top, rc.left + zs(3), rc.bottom};
         theme::fillRect(dc, bar, theme::levelColors(e.level).fg);
     }
-    // Schreibmarke: Zeile bzw. Zelle
+    // Caret: row or cell
     if (caret && !cellMode_) DrawFocusRect(dc, &rc);
     else if (caret && caretCell.right > caretCell.left) DrawFocusRect(dc, &caretCell);
 }
@@ -758,7 +768,7 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
     case Column::File:
         badge(widen(model_->source(e.source).tag), theme::sourceColors(model_->source(e.source).colorIndex), 0);
         return;
-    case Column::Status: {   // HTTP-Status gruen, Fehler rot, fehlende Antwort orange
+    case Column::Status: {   // HTTP status green, errors red, missing response orange
         auto txt = widenCell(e.field(Field::Status));
         if (txt.empty()) return;
         theme::Pair colors = e.level == Level::Error   ? theme::levelColors(Level::Error)
@@ -802,7 +812,7 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
 
 void MainWindow::onListNotify(NMHDR* hdr, LRESULT& /*result*/) {
     switch (hdr->code) {
-    case LVN_GETDISPINFOW: { // fuer Tooltips/Barrierefreiheit; gezeichnet wird in drawRow
+    case LVN_GETDISPINFOW: { // for tooltips/accessibility; painting happens in drawRow
         auto* di = reinterpret_cast<NMLVDISPINFOW*>(hdr);
         if (!(di->item.mask & LVIF_TEXT) || !view_ || static_cast<std::size_t>(di->item.iItem) >= view_->size()) break;
         static std::wstring buf;
@@ -828,7 +838,7 @@ void MainWindow::onListNotify(NMHDR* hdr, LRESULT& /*result*/) {
         auto* nm = reinterpret_cast<NMLISTVIEW*>(hdr);
         if (suppressSel_ || !(nm->uChanged & LVIF_STATE)) break;
         if (((nm->uOldState ^ nm->uNewState) & LVIS_SELECTED) == 0) break;
-        // Vom ListView selbst geaendert (z.B. Tippen eines Anfangsbuchstabens): nur diese Zeile
+        // Changed by the ListView itself (e.g. typing an initial letter): only this row
         if (!ownCaret_ && (nm->uNewState & LVIS_SELECTED) && nm->iItem >= 0 && view_ &&
             static_cast<std::size_t>(nm->iItem) < view_->size()) {
             if (auto* sel = selection()) {
@@ -838,19 +848,19 @@ void MainWindow::onListNotify(NMHDR* hdr, LRESULT& /*result*/) {
             selectionChanged();
         }
         auto e = selectedEntry();
-        if (e != clickToggle_) clickToggle_.reset(); // andere Zeile (Maus oder Tastatur)
+        if (e != clickToggle_) clickToggle_.reset(); // other row (mouse or keyboard)
         if (detailOpen_ && e) detail_.show(*model_, *e);
         InvalidateRect(hwnd_, &statusRc_, FALSE);
         break;
     }
-    // Klick, Doppelklick und Rechtsklick kommen nicht mehr als NM_*: siehe onListMessage
+    // Click, double-click and right-click no longer arrive as NM_*: see onListMessage
     case NM_RETURN:
         detailOpen_ ? closeDetail() : openDetail();
         break;
     }
 }
 
-// ========================================================== Selektion ==
+// ========================================================== Selection ==
 
 LRESULT CALLBACK MainWindow::listProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref) {
     if (m == WM_NCDESTROY) RemoveWindowSubclass(h, &MainWindow::listProc, id);
@@ -862,7 +872,7 @@ LRESULT CALLBACK MainWindow::listProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_P
 LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
     switch (m) {
     case WM_MOUSEWHEEL:
-        // Ctrl+Mausrad: Zoom statt Scrollen
+        // Ctrl+mouse wheel: zoom instead of scrolling
         if (!(GET_KEYSTATE_WPARAM(w) & MK_CONTROL)) return 0;
         handled = true;
         return SendMessageW(hwnd_, m, w, l);
@@ -872,7 +882,7 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
         auto hit = cellAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, false);
         const bool shift = (w & MK_SHIFT) != 0, ctrl = (w & MK_CONTROL) != 0;
         if (!hit) {
-            // Klick unter die letzte Zeile: Selektion aufheben
+            // Click below the last row: clear the selection
             auto* sel = selection();
             if (sel && !shift && !ctrl && !sel->empty()) {
                 sel->clear();
@@ -909,9 +919,9 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
         handled = true;
         {
             const bool click = !dragMoved_ && dragPlain_;
-            ReleaseCapture(); // -> WM_CAPTURECHANGED beendet das Ziehen
+            ReleaseCapture(); // -> WM_CAPTURECHANGED ends the drag
             if (click) {
-                // Erster Klick oeffnet die Details, ein weiterer Klick auf dieselbe Zeile (Zelle) schliesst sie.
+                // The first click opens the details, another click on the same row (cell) closes them.
                 auto e = selectedEntry();
                 if (detailOpen_ && e && e == clickToggle_ && (!cellMode_ || clickToggleCol_ == caretCol_)) {
                     closeDetail();
@@ -941,7 +951,7 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
         auto hit = cellAt({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, false);
         auto* sel = selection();
         if (!hit || !sel) return 0;
-        // Rechtsklick in die Selektion behaelt sie, sonst nur die angeklickte Zeile (Zelle)
+        // Right-click into the selection keeps it, otherwise only the clicked row (cell)
         const auto e = view_->entryAt(static_cast<std::size_t>(hit->row));
         if (cellMode_ ? sel->contains(e, hit->column) : sel->contains(e)) {
             caretCol_ = hit->column;
@@ -961,11 +971,11 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
         return 0;
     }
     case WM_CONTEXTMENU: {
-        if (reinterpret_cast<HWND>(w) != list_) break;   // z.B. vom Spaltenkopf
+        if (reinterpret_cast<HWND>(w) != list_) break;   // e.g. from the column header
         handled = true;
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         if (l == -1) {
-            // Umschalt+F10 / Menuetaste: an der Schreibmarke
+            // Shift+F10 / menu key: at the caret
             const int row = caretRow();
             if (row < 0) return 0;
             RECT r{};
@@ -980,7 +990,7 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
         onListKey(w, handled);
         return 0;
     case WM_CHAR:
-        // Strg+Leertaste nicht an die Tippsuche des ListViews weitergeben
+        // do not pass Ctrl+Space to the type-ahead search of the ListView
         if (w == L' ' && GetKeyState(VK_CONTROL) < 0) handled = true;
         return 0;
     }
@@ -1010,7 +1020,7 @@ std::optional<MainWindow::CellHit> MainWindow::cellAt(POINT p, bool clamp) const
     if (!clamp && (dy < 0 || row >= n)) return std::nullopt;
     row = std::clamp(row, 0, n - 1);
 
-    // Spalte in Anzeigereihenfolge; links/rechts ausserhalb: erste/letzte
+    // Column in display order; left/right outside: first/last
     const auto cols = displayColumns();
     if (cols.empty()) return std::nullopt;
     Column col = cols.back();
@@ -1051,11 +1061,11 @@ void MainWindow::selectAt(int row, Column col, bool shift, bool ctrl) {
     const auto r = static_cast<std::size_t>(row);
     std::optional<std::size_t> anchorRow = sel->anchor() ? view_->rowOf(*sel->anchor()) : std::nullopt;
     if (shift && anchorRow) {
-        // Umschalt: Bereich vom Anker; mit Strg bleibt die uebrige Selektion erhalten
+        // Shift: range from the anchor; with Ctrl the rest of the selection is kept
         if (!ctrl) sel->beginRange(*view_, *anchorRow, sel->anchorColumn(), false);
         sel->setRange(*view_, r, rangeMask(sel->anchorColumn(), col));
     } else {
-        // Klick setzt den Anker; Strg+Klick schaltet die Zeile (Zelle) um und behaelt den Rest
+        // Click sets the anchor; Ctrl+click toggles the row (cell) and keeps the rest
         const auto e = view_->entryAt(r);
         const bool remove = ctrl && (cellMode_ ? sel->contains(e, col) : sel->contains(e));
         sel->beginRange(*view_, r, col, ctrl, remove);
@@ -1105,7 +1115,7 @@ void MainWindow::ensureColumnVisible(int row, Column col) {
 }
 
 void MainWindow::dragScroll() {
-    // Maus ueber/unter (links/rechts von) der Tabelle: in diese Richtung rollen und die Selektion nachziehen
+    // Mouse above/below (left/right of) the table: scroll in that direction and extend the selection
     if (!selDragging_ || !view_) return;
     POINT p;
     GetCursorPos(&p);
@@ -1150,7 +1160,7 @@ void MainWindow::onListKey(WPARAM key, bool& handled) {
     case VK_END: row = n - 1; break;
     case VK_LEFT:
     case VK_RIGHT: {
-        if (!cellMode_) return;   // Zeilen: horizontal rollen wie bisher
+        if (!cellMode_) return;   // rows: scroll horizontally as before
         const auto cols = displayColumns();
         auto it = std::find(cols.begin(), cols.end(), caretCol_);
         if (it == cols.end()) it = cols.begin();
@@ -1163,7 +1173,7 @@ void MainWindow::onListKey(WPARAM key, bool& handled) {
     case VK_SPACE:
         if (!ctrl) return;
         handled = true;
-        selectAt(cur, caretCol_, false, true);   // Strg+Leertaste: Zeile (Zelle) umschalten
+        selectAt(cur, caretCol_, false, true);   // Ctrl+Space: toggle row (cell)
         return;
     default:
         return;
@@ -1171,7 +1181,7 @@ void MainWindow::onListKey(WPARAM key, bool& handled) {
     handled = true;
     row = std::clamp(row, 0, n - 1);
     if (ctrl && !shift) {
-        // Strg+Pfeil: nur die Schreibmarke bewegen
+        // Ctrl+arrow: move only the caret
         caretCol_ = col;
         setCaret(row);
         selectionChanged();
@@ -1192,7 +1202,7 @@ void MainWindow::selectAll() {
 }
 
 void MainWindow::setCellMode(bool on) {
-    // Die Selektion bleibt: ganze Zeilen werden zu allen ihren Zellen und umgekehrt
+    // The selection stays: whole rows become all their cells and vice versa
     cellMode_ = on;
     if (on) {
         const auto cols = displayColumns();
@@ -1293,7 +1303,7 @@ void MainWindow::paintStatus(HDC target) {
     theme::fillRect(dc, line, theme::kBorder);
     SetBkMode(dc, TRANSPARENT);
 
-    // rechts: Zoom (Klick: zuruecksetzen)
+    // right: zoom (click: reset)
     SelectObject(dc, fonts_.uiSmall);
     const std::wstring zoomText = L"Zoom " + std::to_wstring(zoom_) + L"%";
     SIZE zsz{};
@@ -1322,7 +1332,7 @@ void MainWindow::contextMenu(POINT pt) {
     ScreenToClient(list_, &hit.pt);
     ListView_SubItemHitTest(list_, &hit);
     if (hit.iItem < 0 || static_cast<std::size_t>(hit.iItem) >= view_->size()) {
-        // per Tastatur unterhalb der Zeilen: Schreibmarke
+        // via keyboard below the rows: caret
         hit.iItem = caretRow();
         hit.iSubItem = 0;
         for (std::size_t i = 0; i < listColumns_.size(); ++i)
@@ -1412,7 +1422,7 @@ void MainWindow::openFilterPopup(int listColumn) {
         [this] { popup_ = nullptr; });
 }
 
-// ======================================================== Seitenleiste ==
+// ======================================================== Sidebar ==
 
 template <class F>
 void MainWindow::editFilter(const SidebarRef& ref, F edit, std::optional<SidebarRef> select) {
@@ -1439,7 +1449,7 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         sidebar_.onExpanded(*reinterpret_cast<NMTREEVIEWW*>(hdr));
         break;
     case TVN_ITEMCHANGINGW: {
-        // Nur Filter haben Checkboxen; die Leertaste wuerde sonst eine einblenden
+        // Only filters have checkboxes; the space key would otherwise show one
         auto* nm = reinterpret_cast<NMTVITEMCHANGE*>(hdr);
         if (sidebar_.building() || !((nm->uStateOld ^ nm->uStateNew) & TVIS_STATEIMAGEMASK)) break;
         auto r = sidebar_.refOf(nm->hItem);
@@ -1451,7 +1461,7 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         if (sidebar_.building() || !((nm->uStateOld ^ nm->uStateNew) & TVIS_STATEIMAGEMASK)) break;
         auto r = sidebar_.refOf(nm->hItem);
         if (!r || !isFilterNode(*r)) break;
-        // Baum nicht innerhalb seiner eigenen Benachrichtigung neu aufbauen
+        // Do not rebuild the tree inside its own notification
         pendingToggle_ = r;
         PostMessageW(hwnd_, kMsgSidebarToggle, 0, 0);
         break;
@@ -1460,7 +1470,7 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         result = sidebar_.customDraw(*reinterpret_cast<NMTVCUSTOMDRAW*>(hdr));
         break;
     case TVN_GETINFOTIPW: {
-        // Tooltip: kompletter Filter als Text (so, wie er kopiert wird) bzw. die Dateipfade
+        // Tooltip: complete filter as text (as it is copied) or the file paths
         auto* tip = reinterpret_cast<NMTVGETINFOTIPW*>(hdr);
         auto r = sidebar_.refOf(tip->hItem);
         if (!r || tip->cchTextMax <= 0) break;
@@ -1484,7 +1494,7 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         wcsncpy_s(tip->pszText, static_cast<std::size_t>(tip->cchTextMax), text.c_str(), _TRUNCATE);
         break;
     }
-    // Rechtsklick/Kontextmenue-Taste: der TreeView schickt danach WM_CONTEXTMENU (siehe handle)
+    // Right-click/context menu key: the TreeView sends WM_CONTEXTMENU afterwards (see handle)
     case TVN_KEYDOWN: {
         auto* kd = reinterpret_cast<NMTVKEYDOWN*>(hdr);
         if (kd->wVKey == VK_DELETE) {
@@ -1506,7 +1516,7 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         break;
     }
     case NM_CLICK: {
-        // Ein Klick auf einen Eintrag im Verlauf oeffnet ihn (nicht beim Auf-/Zuklappen)
+        // A click on an entry of the history opens it (not when expanding/collapsing)
         POINT p;
         GetCursorPos(&p);
         TVHITTESTINFO hit{};
@@ -1532,7 +1542,7 @@ void MainWindow::onSidebarToggle(const SidebarRef& ref) {
             return true;
         });
     } else if (ref.kind == SidebarRef::Kind::Quick) {
-        // Schnellfilter haben keinen Aus-Zustand: als deaktivierte Regel uebernehmen
+        // Quick filters have no off state: take them over as a disabled rule
         SidebarRef sel{SidebarRef::Kind::Rule, ref.doc, {}, {0}};
         editFilter(ref, [&](lv::FilterState& f) {
             auto i = lv::pinQuickPart(f, ref.quick);
@@ -1654,7 +1664,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         if (cmd == MOpen) openFileDialog();
         return;
     }
-    TreeView_SelectItem(tree, item); // aktiviert das Log
+    TreeView_SelectItem(tree, item); // activates the log
     if (!isLogNode(*ref)) {
         enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear };
         if (ref->kind == SidebarRef::Kind::Recent) {
@@ -1697,7 +1707,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     } else {
         const lv::FilterNode* node = ref->kind == SidebarRef::Kind::Rule ? lv::nodeAt(f.rules, ref->path) : nullptr;
         const bool enabled = node ? node->enabled : true;
-        // Spalten-Schnellfilter sind Ausschlusslisten, also negiert
+        // Column quick filters are exclusion lists, hence negated
         const bool negated = node ? node->negate : !ref->quick.search;
         AppendMenuW(m, MF_STRING | (enabled ? MF_CHECKED : 0), MToggle, L"Enabled\tSpace");
         AppendMenuW(m, MF_STRING | (negated ? MF_CHECKED : 0), MNegate, L"Negate (NOT)");
@@ -1727,7 +1737,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     DestroyMenu(m);
 
     const SidebarRef r = *ref;
-    // Schnellfilter vor strukturellen Aenderungen als erste Regel uebernehmen
+    // Take quick filters over as first rule before structural changes
     auto onNode = [&](auto fn) {
         if (r.kind == SidebarRef::Kind::Rule) {
             editFilter(r, [&](lv::FilterState& st) {
@@ -1806,14 +1816,14 @@ void MainWindow::layout() {
     if (!list_) return;
     RECT rc;
     GetClientRect(hwnd_, &rc);
-    // Werkzeugleiste ganz oben, darunter Kopfband und Suchleiste
+    // Toolbar at the very top, below it header band and search bar
     toolbar_.layout(rc.right);
     syncToolbar();
     const int tbH = toolbar_.height();
     headerRc_ = {0, tbH, rc.right, tbH + s(54)};
     toolbarRc_ = {0, headerRc_.bottom, rc.right, headerRc_.bottom + s(44)};
     const int top = toolbarRc_.bottom + 1;
-    // Statuszeile unten ueber die ganze Breite
+    // Status bar at the bottom over the full width
     statusRc_ = {0, std::max<LONG>(top, rc.bottom - s(26)), rc.right, rc.bottom};
     rc.bottom = statusRc_.top;
 
@@ -1821,7 +1831,7 @@ void MainWindow::layout() {
     layoutChips(dc);
     ReleaseDC(hwnd_, dc);
 
-    // Suchfeld fuellt den Platz zwischen Seitenleisten-Knopf und den Chips
+    // Search field fills the room between the sidebar button and the chips
     int chipsLeft = rc.right - s(12);
     int searchLeft = s(14);
     for (auto& c : chips_) {
@@ -1836,7 +1846,7 @@ void MainWindow::layout() {
                eh, TRUE);
 
     int h = std::max<int>(0, rc.bottom - top);
-    // Seitenleiste links
+    // Sidebar on the left
     int x0 = 0;
     if (sidebarVisible_) {
         int sw = std::clamp(s(sidebarWidth96_), s(140), std::max(s(140), static_cast<int>(rc.right) - s(400)));
@@ -1846,7 +1856,7 @@ void MainWindow::layout() {
         if (!IsWindowVisible(sidebar_.hwnd())) ShowWindow(sidebar_.hwnd(), SW_SHOWNA);
         sideSplitRc_ = {sw, top, sw + s(5), rc.bottom};
         x0 = sideSplitRc_.right;
-        // Zuklapp-Knopf in der Titelzeile der Seitenleiste
+        // Collapse button in the caption of the sidebar
         int bw = s(26);
         chips_.push_back({{sw - bw - s(6), top + (cap - s(22)) / 2, sw - s(6), top + (cap - s(22)) / 2 + s(22)},
                           ChipKind::Sidebar, 1});
@@ -1907,11 +1917,11 @@ void MainWindow::paintSidebarCaption(HDC dc) {
     theme::fillRect(dc, sideSplitRc_, theme::kBorder);
 }
 
-// Zaehler im Kopfband und in der Suchleiste aendern sich beim Laden und im Live-Betrieb.
-// Ihre Rechtecke stammen aus layoutChips(); ohne Neuanordnung wird der Text auf die alte
-// Breite geclippt ("9 entries" statt "5809 entries", "580..." statt "5809 / 5809").
-// Ziffern zaehlen als '0' (Segoe UI hat gleich breite Ziffern), damit nur bei einer
-// neuen Stellenzahl neu angeordnet wird und nicht bei jeder neuen Zeile.
+/// The counters in the header band and the search bar change while loading and live.
+/// Their rectangles come from layoutChips(); without re-layout the text would be clipped
+/// to the old width ("9 entries" instead of "5809 entries", "580..." instead of "5809 / 5809").
+/// Digits count as '0' (Segoe UI has digits of equal width), so the layout is redone only for
+/// a new number of digits and not for every new row.
 std::wstring MainWindow::chipSignature() const {
     std::wstring sig;
     if (model_) {
@@ -1946,7 +1956,7 @@ void MainWindow::layoutChips(HDC dc) {
         return static_cast<int>(sz.cx);
     };
 
-    // --- Header: Level-Badges rechts, davor "N Eintr."
+    // --- Header: level badges on the right, before them "N entries"
     int x = rc.right - s(16);
     const int bh = s(20), by = (headerRc_.top + headerRc_.bottom - bh) / 2;
     if (model_) {
@@ -1965,7 +1975,7 @@ void MainWindow::layoutChips(HDC dc) {
         totalRc_ = {};
     }
 
-    // --- Toolbar von rechts: Oeffnen, Live/Pause, Zaehler, Quell-Chips, Regex
+    // --- Toolbar from the right: open, live/pause, counters, source chips, regex
     const int th = s(28), ty = toolbarRc_.top + (s(44) - th) / 2;
     x = rc.right - s(14);
     auto add = [&](ChipKind k, int idx, const std::wstring& t, HFONT f) {
@@ -1992,7 +2002,7 @@ void MainWindow::layoutChips(HDC dc) {
 
 void MainWindow::paintTop(HDC dc, const RECT& client) {
     SetBkMode(dc, TRANSPARENT);
-    // Header-Band
+    // Header band
     theme::fillRect(dc, headerRc_, theme::kHeader);
     SetTextColor(dc, theme::kHeaderTx);
     std::wstring title, sub;
@@ -2044,7 +2054,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
         std::wstring tot = std::to_wstring(model_->size()) + L" entries";
         DrawTextW(dc, tot.c_str(), -1, &totalRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
     }
-    // Fortschrittsbalken am unteren Rand des Kopfbands
+    // Progress bar at the bottom edge of the header band
     if (loading()) {
         auto p = model_->progress();
         RECT track{headerRc_.left, headerRc_.bottom - s(3), headerRc_.right, headerRc_.bottom};
@@ -2173,28 +2183,28 @@ void MainWindow::onChip(const Chip& c) {
 }
 
 void MainWindow::showAbout() {
-    // Den Update-Dialog erst oeffnen, wenn der About-Dialog zu ist: ein Neustart schliesst das Hauptfenster
+    // Open the update dialog only when the About dialog is closed: a restart closes the main window
     if (showAboutDialog(hwnd_) == IDC_ABOUT_UPDATES) updater::showDialog(hwnd_);
 }
 
 void MainWindow::onUpdaterChanged() {
-    // Systemmenue: "Check for updates..." bzw. "Update to x.y.z.n..."
+    // System menu: "Check for updates..." or "Update to x.y.z.n..."
     if (HMENU sys = GetSystemMenu(hwnd_, FALSE)) {
         std::wstring text = updater::updateAvailable()
                                 ? L"&Update to " + updater::available().version + L" available\u2026"
                                 : std::wstring(L"Check for &updates\u2026");
         ModifyMenuW(sys, kSysUpdates, MF_BYCOMMAND | MF_STRING, kSysUpdates, text.c_str());
     }
-    // Update-Chip in der Werkzeugleiste ein-/ausblenden
+    // Show/hide the update chip in the toolbar
     layout();
 }
 
 std::vector<std::wstring> MainWindow::restartArguments() const {
-    // Je Log ein Argument; zusammengefuehrte Logs als --log "a|b" (| ist in Dateinamen verboten).
-    // Das aktive Log zuletzt, damit es nach dem Neustart wieder aktiv ist.
+    // One argument per log; merged logs as --log "a|b" (| is not allowed in file names).
+    // The active log last, so it is active again after the restart.
     std::vector<std::wstring> args;
     if (forced_) {
-        // Namen, die parseEncodingName versteht (encodingName liefert Anzeigenamen)
+        // Names parseEncodingName understands (encodingName returns display names)
         const wchar_t* name = L"utf-8";
         switch (*forced_) {
         case lv::Encoding::Cp1252: name = L"cp1252"; break;
@@ -2228,7 +2238,7 @@ void MainWindow::updateTitle() {
 }
 
 void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
-    // Spaltenbreiten in 96-DPI-Einheiten sichern, bevor dpi_ wechselt
+    // Save column widths in 96 DPI units before dpi_ changes
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
         widths96()[static_cast<std::size_t>(listColumns_[i])] = unzs(ListView_GetColumnWidth(list_, static_cast<int>(i)));
     dpi_ = dpi;
@@ -2248,7 +2258,7 @@ void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
 }
 
 void MainWindow::remeasureRows() {
-    // Owner-Draw-ListView fragt WM_MEASUREITEM nur bei Groessenaenderung neu ab
+    // An owner-drawn ListView asks WM_MEASUREITEM again only on a size change
     RECT r;
     GetWindowRect(list_, &r);
     SetWindowPos(list_, nullptr, 0, 0, r.right - r.left, r.bottom - r.top + 1, SWP_NOMOVE | SWP_NOZORDER);
@@ -2258,9 +2268,10 @@ void MainWindow::remeasureRows() {
 // ================================================================ Zoom ==
 
 namespace {
-// Stufen wie im Browser; der Zoom ist immer eine davon
+// Steps as in the browser; the zoom is always one of them
 constexpr int kZoomSteps[] = {50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300};
 
+/// Next zoom step at or above @p percent, so a stored odd value snaps to a step.
 int snapZoom(int percent) {
     for (int z : kZoomSteps)
         if (z >= percent) return z;
@@ -2278,7 +2289,7 @@ void MainWindow::zoomStep(int steps) {
 void MainWindow::setZoom(int percent) {
     percent = snapZoom(percent);
     if (percent == zoom_) return;
-    // Spaltenbreiten mit dem alten Zoom in 96-DPI-Einheiten (bei 100 %) sichern
+    // Save column widths with the old zoom in 96 DPI units (at 100 %)
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
         widths96()[static_cast<std::size_t>(listColumns_[i])] = unzs(ListView_GetColumnWidth(list_, static_cast<int>(i)));
     zoom_ = percent;
@@ -2297,7 +2308,7 @@ void MainWindow::setZoom(int percent) {
     InvalidateRect(hwnd_, &statusRc_, FALSE);
 }
 
-// ============================================================ Aktionen ==
+// ============================================================ Actions ==
 
 void MainWindow::copySelection(bool invertHeader, bool table) {
     HWND focus = table ? list_ : GetFocus();
@@ -2311,7 +2322,7 @@ void MainWindow::copySelection(bool invertHeader, bool table) {
     }
     auto* sel = selection();
     if (!sel || !view_) return;
-    // Tab-getrennt in Anzeigereihenfolge der Spalten, z.B. fuer Excel oder eine Datenbank
+    // Tab-separated in display order of the columns, e.g. for Excel or a database
     std::string text = sel->toTsv(*view_, displayColumns(), cellMode_, copyHeader_ != invertHeader, model_->format());
     if (text.empty()) {
         MessageBeep(MB_OK);
@@ -2350,8 +2361,8 @@ void MainWindow::openLocation(const std::string& file, int line) {
         MessageBoxW(hwnd_, (L"File not found:\n" + wf).c_str(), L"LogViewer", MB_ICONINFORMATION);
         return;
     }
-    // Editor konfigurierbar: LOGVIEWER_EDITOR, z.B.
-    //   code -g "{file}:{line}"      oder   "C:\...\devenv.exe" /Edit "{file}"
+    // Editor configurable: LOGVIEWER_EDITOR, e.g.
+    //   code -g "{file}:{line}"      or     "C:\...\devenv.exe" /Edit "{file}"
     wchar_t env[1024];
     std::wstring tmpl = GetEnvironmentVariableW(L"LOGVIEWER_EDITOR", env, 1024) ? env : L"code -g \"{file}:{line}\"";
     auto repl = [](std::wstring s, const std::wstring& k, const std::wstring& v) {
@@ -2382,7 +2393,7 @@ void MainWindow::openSourceOf(std::uint32_t entry) {
 }
 
 void MainWindow::loadSettings() {
-    // Aeltere Versionen hatten weniger Spalten: gespeicherten Anfang uebernehmen
+    // Older versions had fewer columns: take over the saved beginning
     auto loadWidths = [](const wchar_t* name, std::array<int, lv::kColumnCount>& out) {
         std::array<int, lv::kColumnCount> w{};
         DWORD sz = sizeof(w);
@@ -2452,11 +2463,11 @@ void MainWindow::saveSettings() {
     RegCloseKey(key);
 }
 
-// ======================================================= Nachrichten ==
+// ======================================================= Messages ==
 
 LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
     if (msgTaskbarCreated_ && m == msgTaskbarCreated_) {
-        // Taskleisten-Button existiert erst jetzt: Fortschritt im Taskleisten-Icon
+        // The taskbar button exists only now: progress in the taskbar icon
         if (!taskbar_ && SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
                                                     IID_PPV_ARGS(&taskbar_))))
             taskbar_->HrInit();
@@ -2479,7 +2490,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         createList();
         sidebar_.create(hwnd_, kIdSidebar, fonts_.ui);
         loadRecent();
-        sidebar_.rebuild(ws_); // Verlauf schon vor dem ersten Laden zeigen
+        sidebar_.rebuild(ws_); // show the history even before the first load
         if (HMENU sys = GetSystemMenu(hwnd_, FALSE)) {
             AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(sys, MF_STRING, kSysUpdates, L"Check for &updates\u2026");
@@ -2513,7 +2524,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         HDC dc = BeginPaint(hwnd_, &ps);
         RECT rc;
         GetClientRect(hwnd_, &rc);
-        // Doppelt gepuffert: nur der obere Bereich + Splitter wird selbst gezeichnet
+        // Double buffered: only the top area + splitter are painted by ourselves
         int h = toolbarRc_.bottom + 1;
         HDC mem = CreateCompatibleDC(dc);
         HBITMAP bmp = CreateCompatibleBitmap(dc, std::max<LONG>(1, rc.right), std::max(1, h));
@@ -2563,7 +2574,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         }
         if (toolbar_.hwnd() && hdr->hwndFrom == toolbar_.hwnd()) {
             if (hdr->code == TBN_DROPDOWN) {
-                // Pfeil neben "Open": zuletzt geoeffnete Logs
+                // Arrow next to "Open": recently opened logs
                 RECT r = toolbar_.buttonRect(static_cast<WORD>(reinterpret_cast<NMTOOLBARW*>(hdr)->iItem));
                 openMenu({r.left, r.bottom});
                 return TBDDRET_DEFAULT;
@@ -2601,18 +2612,18 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_COMMAND:
         if (l && toolbar_.hwnd() && reinterpret_cast<HWND>(l) == toolbar_.hwnd()) {
-            // Knopf der Werkzeugleiste: wie das Tastenkuerzel, aber Kopieren/Alles waehlen immer fuer die Tabelle
+            // Toolbar button: like the shortcut, but copy/select all always for the table
             switch (LOWORD(w)) {
             case IDM_COPY: copySelection(false, true); break;
             case IDM_SELECT_ALL: selectAll(); break;
             default: handle(WM_COMMAND, MAKEWPARAM(LOWORD(w), 0), 0); break;
             }
-            syncToolbar();   // Ein/Aus-Knoepfe zeigen den tatsaechlichen Zustand
+            syncToolbar();   // on/off buttons show the actual state
             return 0;
         }
         if (LOWORD(w) == kIdSearch && HIWORD(w) == EN_CHANGE) {
             if (suppressSearch_) return 0;
-            SetTimer(hwnd_, kTimerSearch, 200, nullptr); // Debounce wie im HTML-Viewer
+            SetTimer(hwnd_, kTimerSearch, 200, nullptr); // debounce as in the HTML viewer
             return 0;
         }
         switch (LOWORD(w)) {
@@ -2712,7 +2723,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_CONTEXTMENU:
         if (reinterpret_cast<HWND>(w) == sidebar_.hwnd()) {
-            // lParam == -1: per Tastatur (Umschalt+F10, Menuetaste)
+            // lParam == -1: via keyboard (Shift+F10, menu key)
             sidebarMenu({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, l == -1);
             return 0;
         }
@@ -2765,7 +2776,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_MOUSEWHEEL:
         if (GET_KEYSTATE_WPARAM(w) & MK_CONTROL) {
-            // Touchpads liefern Bruchteile von WHEEL_DELTA: sammeln
+            // Touchpads deliver fractions of WHEEL_DELTA: accumulate
             wheelZoom_ += GET_WHEEL_DELTA_WPARAM(w);
             const int steps = wheelZoom_ / WHEEL_DELTA;
             wheelZoom_ -= steps * WHEEL_DELTA;
@@ -2815,7 +2826,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             files.emplace_back(f);
         }
         DragFinish(drop);
-        // Strg: in das aktive Log einmischen, sonst je Datei ein neues Log
+        // Ctrl: merge into the active log, otherwise a new log per file
         bool merge = GetKeyState(VK_CONTROL) < 0;
         if (!files.empty()) openFiles(std::move(files), merge ? Open::AddToActive : Open::Separate);
         return 0;

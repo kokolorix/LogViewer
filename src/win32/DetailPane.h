@@ -1,9 +1,19 @@
+/**
+ * @file DetailPane.h
+ * @brief Detail pane on the right (like \#panel in the HTML viewer).
+ *
+ * Caption with maximise/close, below it scrollable content with collapsible
+ * sections Overview, Message, Detail, Callstack, or for EfConnector logs
+ * Overview, Arguments, Details (collapsed at first), Results.
+ *
+ * The content is painted completely by the pane itself, instead of a
+ * RichEdit plus list view as first planned: sections, level badge and
+ * callstack rows then scroll as one surface, follow the zoom of the table
+ * and use the same colours. Double-clicking a callstack frame opens
+ * file:line in the editor, right-click offers copying.
+ */
+
 #pragma once
-// Detailbereich rechts (wie #panel im HTML-Viewer): Titelzeile mit Maximieren/Schliessen,
-// darunter scrollbarer Inhalt mit klappbaren Abschnitten Overview, Message, Detail, Callstack
-// bzw. bei EfConnector-Logs Overview, Arguments, Details (anfangs zugeklappt), Results.
-// Der Inhalt wird komplett selbst gezeichnet; Doppelklick auf einen Callstack-Frame oeffnet
-// Datei:Zeile im Editor, Rechtsklick bietet Kopieren an.
 
 #include "Theme.h"
 #include "Util.h"
@@ -19,10 +29,12 @@ namespace lvw {
 
 class DetailPane;
 
-// Scrollbarer Inhaltsbereich (eigenes Fenster, damit die Scrollbar nicht neben der Titelzeile liegt)
+/// @brief Scrollable content area (a window of its own, so the scroll bar does not run beside the caption).
 class DetailBody : public Window<DetailBody> {
 public:
+    /// @brief Creates the window as child of @p parent.
     HWND create(HWND parent, DetailPane* pane);
+    /// @brief Window procedure; forwards everything to DetailPane::bodyMessage().
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
 
 private:
@@ -31,22 +43,47 @@ private:
     DetailPane* pane_ = nullptr;
 };
 
+/// @brief The detail pane, see the file description.
 class DetailPane : public Window<DetailPane> {
 public:
+    /// Opens file:line in the editor (provided by the main window).
     using OpenLocation = std::function<void(const std::string& file, int line)>;
+    /// Callback for the caption buttons.
     using Action = std::function<void()>;
 
-    // fonts: Titelzeile; bodyFonts: Inhalt, bereits mit dem Zoom skaliert
+    /**
+     * @brief Creates the pane.
+     * @param parent     Main window.
+     * @param fonts     Fonts of the caption (not zoomed).
+     * @param bodyFonts Fonts of the content, already scaled with the zoom.
+     * @param open       Opens file:line (double-click on a callstack frame).
+     * @param onClose    Close button.
+     * @param onMaximize Maximise button and double-click on the caption.
+     */
     HWND create(HWND parent, const theme::Fonts* fonts, const theme::Fonts* bodyFonts, OpenLocation open,
                 Action onClose, Action onMaximize);
+    /**
+     * @brief Shows an entry.
+     *
+     * The texts are prepared once here (EfConnector payloads pretty printed,
+     * callstack parsed), so painting and scrolling only draw.
+     */
     void show(const lv::LogModel& model, std::uint32_t entry);
-    void refresh(const lv::LogModel& model);   // angezeigten Eintrag neu lesen (wurde ersetzt)
+    /// @brief Rereads the shown entry (it was replaced: the response of an EfConnector call arrived).
+    void refresh(const lv::LogModel& model);
+    /// @brief Shows nothing.
     void clear();
+    /// @brief Fonts changed (DPI or zoom): re-layout.
     void applyFonts();
-    void setZoom(int percent);   // Inhalt (nicht die Titelzeile) skalieren; Schriften vorher neu erzeugen
+    /// @brief Scales the content (not the caption); recreate the body fonts before.
+    void setZoom(int percent);
+    /// @brief Shows the maximise button as active or not.
     void setMaximized(bool m);
+    /// @brief Entry shown, if any.
     std::optional<std::uint32_t> current() const { return entry_; }
+    /// @brief The content window (for focus and zoom by mouse wheel).
     HWND body() const { return body_.hwnd(); }
+    /// @brief All sections as text, for "copy all".
     std::wstring allText() const;
 
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
@@ -54,24 +91,28 @@ public:
 private:
     friend class DetailBody;
 
+    /// Sections; which exist depends on the format (hasSection()).
     enum Section { Overview, Message, Detail, Callstack, Arguments, EfDetails, Results, SectionCount };
+    /// A row of the overview (label/value, optionally as coloured badge).
     struct Field {
         std::wstring label, value;
         bool badge = false;
         theme::Pair colors{};
     };
+    /// A laid-out element of the content, for painting and hit testing.
     struct Item {
         enum Kind { Header, Body, StackRow } kind;
-        int index;   // Section bzw. Frame-Index
-        RECT rc;     // Inhaltskoordinaten (ohne Scroll-Offset)
+        int index;   ///< Section or frame index.
+        RECT rc;     ///< Content coordinates (without scroll offset).
     };
 
+    /// Scales to the DPI (caption).
     int s(int v) const { return MulDiv(v, static_cast<int>(dpiOf(hwnd_)), 96); }
-    int zs(int v) const { return MulDiv(v, static_cast<int>(dpiOf(hwnd_)) * zoom_, 96 * 100); }   // Inhalt, gezoomt
+    int zs(int v) const { return MulDiv(v, static_cast<int>(dpiOf(hwnd_)) * zoom_, 96 * 100); }   ///< Content: scaled to DPI and zoom.
     bool hasSection(int sec) const;
     std::wstring sectionTitle(int sec) const;
     std::wstring sectionText(int sec) const;
-    const std::wstring* textOf(int sec) const;   // reine Textabschnitte, sonst nullptr
+    const std::wstring* textOf(int sec) const;   ///< Pure text sections, otherwise nullptr.
     void relayout();
     void updateScroll();
     void scrollTo(int y);
@@ -81,7 +122,7 @@ private:
     RECT closeRect() const;
     RECT maxRect() const;
 
-    // Body-Ereignisse
+    // Body events
     LRESULT bodyMessage(UINT m, WPARAM w, LPARAM l);
     void bodyContextMenu(POINT screenPt);
 
@@ -96,16 +137,17 @@ private:
     std::wstring title_;
     std::vector<Field> overview_;
     std::wstring message_, detail_;
-    std::wstring arguments_, efDetails_, results_;   // EfConnector: formatiertes XML/JSON
+    std::wstring arguments_, efDetails_, results_;   ///< EfConnector: formatted XML/JSON.
     std::vector<lv::StackFrame> frames_;
-    // bleibt beim Wechsel der Zeile erhalten; EfConnector-Details wie im HTML-Viewer anfangs zu
+    /// Kept when the row changes (who closed Callstack wants it closed for the next row too);
+    /// EfConnector details collapsed at first, as in the HTML viewer.
     std::array<bool, SectionCount> collapsed_{false, false, false, false, false, true, false};
 
     std::vector<Item> items_;
     int contentHeight_ = 0;
     int scrollY_ = 0;
     int hotItem_ = -1;
-    int hotButton_ = 0;      // 1 = maximieren, 2 = schliessen
+    int hotButton_ = 0;      ///< 1 = maximise, 2 = close.
     bool maximized_ = false;
 };
 

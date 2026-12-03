@@ -1,3 +1,8 @@
+/**
+ * @file FilterPopup.cpp
+ * @brief Value filter popup.
+ */
+
 #include "FilterPopup.h"
 
 #include "Theme.h"
@@ -12,6 +17,7 @@ constexpr int kIdSearch = 100;
 constexpr int kIdList = 101;
 constexpr wchar_t kClass[] = L"LvFilterPopup";
 
+/// Lower case, for the search field of the popup.
 std::wstring lower(std::wstring s) {
     for (auto& c : s) c = static_cast<wchar_t>(std::towlower(c));
     return s;
@@ -165,7 +171,7 @@ LRESULT FilterPopup::handle(UINT m, WPARAM w, LPARAM l) {
         layout();
         return 0;
     case WM_ACTIVATE:
-        // Klick ausserhalb = Abbrechen (wie document-click im HTML-Viewer)
+        // click outside = cancel (like document-click in the HTML viewer)
         if (LOWORD(w) == WA_INACTIVE && !closing_) {
             closing_ = true;
             PostMessageW(hwnd_, WM_CLOSE, 0, 0);
@@ -200,7 +206,7 @@ LRESULT FilterPopup::handle(UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         if (hdr->hwndFrom == list_ && hdr->code == NM_DBLCLK) {
-            // Doppelklick = nur diesen Wert anzeigen
+            // double-click = show only this value
             auto* ia = reinterpret_cast<NMITEMACTIVATE*>(l);
             if (ia->iItem > 0 && static_cast<std::size_t>(ia->iItem - 1) < visible_.size()) {
                 for (auto& i : items_) i.checked = false;

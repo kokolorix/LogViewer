@@ -1,9 +1,17 @@
+/**
+ * @file Theme.h
+ * @brief Colours and fonts, taken over from the CSS of the HTML viewer (:root variables).
+ *
+ * Same colours as the HTML viewer, so users switching between both find
+ * levels and sources in the colours they know.
+ */
+
 #pragma once
-// Farben und Schriften, uebernommen aus dem CSS des HTML-Viewers (:root-Variablen).
 
 #include "Util.h"
 #include "core/LogEntry.h"
 
+/// Colours, fonts and drawing helpers.
 namespace lvw::theme {
 
 inline const COLORREF kHeader   = hex(0x1e3a5f);
@@ -22,8 +30,10 @@ inline const COLORREF kRowLine  = hex(0xedf0f4);
 inline const COLORREF kErrorBad = hex(0xd32f2f);
 inline const COLORREF kGreen    = hex(0x0a7d3e);
 
+/// @brief Foreground and background colour of a badge or chip.
 struct Pair { COLORREF fg, bg; };
 
+/// @brief Colours of a level badge.
 inline Pair levelColors(lv::Level l) {
     switch (l) {
     case lv::Level::Fatal:
@@ -36,6 +46,7 @@ inline Pair levelColors(lv::Level l) {
     }
 }
 
+/// @brief Colours of source @p i (five colours, cyclic; src0..src4 in the HTML viewer).
 inline Pair sourceColors(int i) {
     static const Pair p[5] = {
         {hex(0x7c3aed), hex(0xede9fe)}, {hex(0x0891b2), hex(0xe0f7fa)}, {hex(0xb45309), hex(0xfef3c7)},
@@ -44,11 +55,16 @@ inline Pair sourceColors(int i) {
     return p[((i % 5) + 5) % 5];
 }
 
-// Schriften fuer eine DPI-Stufe
+/// @brief Fonts for one DPI step; recreated on WM_DPICHANGED.
 struct Fonts {
-    // Hinweis: nicht "small" nennen -- rpcndr.h (via shobjidl.h) definiert #define small char
+    /**
+     * Note: do not name a member "small": rpcndr.h (pulled in via shobjidl.h)
+     * has <tt>\#define small char</tt>, which would silently turn the member
+     * into a syntax error in every file that includes the shell headers.
+     */
     GdiObj<HFONT> ui, uiBold, uiSmall, uiSmallBold, mono, title;
 
+    /// @brief (Re)creates all fonts for @p dpi.
     void create(UINT dpi) {
         auto mk = [dpi](int pt, int weight, const wchar_t* face) {
             LOGFONTW lf{};
@@ -64,10 +80,12 @@ struct Fonts {
         uiSmall.reset(mk(8, FW_NORMAL, L"Segoe UI"));
         uiSmallBold.reset(mk(7, FW_BOLD, L"Segoe UI"));
         title.reset(mk(12, FW_SEMIBOLD, L"Segoe UI"));
-        // Cascadia Mono, falls installiert; sonst ersetzt GDI durch Consolas-aehnlich -> explizit Consolas
+        // Cascadia Mono if installed; otherwise GDI would substitute something only
+        // Consolas-like -> ask for Consolas explicitly
         mono.reset(mk(9, FW_NORMAL, hasFont(L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas"));
     }
 
+    /// @brief Is a font family installed?
     static bool hasFont(const wchar_t* face) {
         HDC dc = GetDC(nullptr);
         LOGFONTW lf{};
@@ -85,7 +103,7 @@ struct Fonts {
     }
 };
 
-// Gefuelltes abgerundetes Rechteck (Badges, Chips)
+/// @brief Filled rounded rectangle (badges, chips).
 inline void fillRound(HDC dc, const RECT& r, COLORREF fill, COLORREF border, int radius) {
     GdiObj<HBRUSH> b(CreateSolidBrush(fill));
     GdiObj<HPEN> p(CreatePen(PS_SOLID, 1, border));
@@ -96,6 +114,7 @@ inline void fillRound(HDC dc, const RECT& r, COLORREF fill, COLORREF border, int
     SelectObject(dc, op);
 }
 
+/// @brief Filled rectangle with the DC brush (no brush to create and delete).
 inline void fillRect(HDC dc, const RECT& r, COLORREF c) {
     SetDCBrushColor(dc, c);
     FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));

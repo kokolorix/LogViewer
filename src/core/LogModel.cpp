@@ -1,3 +1,8 @@
+/**
+ * @file LogModel.cpp
+ * @brief SourceReader (incremental reading, header mapping) and LogModel.
+ */
+
 #include "LogModel.h"
 
 #include <algorithm>
@@ -12,6 +17,8 @@ namespace lv {
 
 namespace {
 
+/// Case-insensitive ASCII comparison, for level names and header names.
+
 bool ieq(std::string_view a, std::string_view b) {
     return a.size() == b.size() &&
            std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
@@ -20,12 +27,14 @@ bool ieq(std::string_view a, std::string_view b) {
            });
 }
 
+/// Strips leading and trailing whitespace.
 std::string_view trim(std::string_view s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
     return s;
 }
 
+/// Reads exactly @p n decimal digits at @p pos into @p v; @c false if one is missing.
 bool digits(std::string_view s, std::size_t pos, std::size_t n, int& v) {
     if (pos + n > s.size()) return false;
     v = 0;
@@ -36,7 +45,12 @@ bool digits(std::string_view s, std::size_t pos, std::size_t n, int& v) {
     return true;
 }
 
-// Howard Hinnant, days_from_civil
+/**
+ * @brief Days since 1970-01-01 of a calendar date (Howard Hinnant, days_from_civil).
+ *
+ * Branch-free and independent of time zones and the C runtime: the time key
+ * only has to be monotonic, not a real time point.
+ */
 std::int64_t daysFromCivil(int y, unsigned m, unsigned d) {
     y -= m <= 2;
     const int era = (y >= 0 ? y : y - 399) / 400;
@@ -123,7 +137,7 @@ std::optional<std::uint32_t> StringPool::find(std::string_view s) const {
 }
 
 std::string makeFileTag(const std::filesystem::path& p) {
-    auto u8 = p.stem().u8string(); // nicht string(): auf Windows ANSI-Codepage
+    auto u8 = p.stem().u8string(); // not string(): that is the ANSI code page on Windows
     std::string stem(u8.begin(), u8.end());
     static const std::regex rxExe(R"([._-]exe.*$)", std::regex::icase);
     static const std::regex rxDbg(R"([._-]Debug\d*$)", std::regex::icase);
@@ -138,10 +152,14 @@ std::string makeFileTag(const std::filesystem::path& p) {
 
 namespace {
 
+/// Bytes at the start of the file compared on every poll to detect rotation.
 constexpr std::size_t kSigBytes = 64;
+/// Sample size for encoding detection, as in Detect-FileEncoding.
 constexpr std::size_t kSniffBytes = 100'000;
 
+/// A known column header name (German and English spellings of the writers).
 struct HeaderName { std::string_view name; Field field; };
+/// Header names mapped to fields; compared case-insensitively, first match wins.
 constexpr HeaderName kHeaderNames[] = {
     {"zeit", Field::Time},          {"time", Field::Time},           {"timestamp", Field::Time},
     {"prozess", Field::Process},    {"process", Field::Process},     {"pid", Field::Process},
@@ -155,7 +173,7 @@ constexpr HeaderName kHeaderNames[] = {
     {"callstack", Field::Callstack}, {"stack", Field::Callstack},    {"stacktrace", Field::Callstack},
 };
 
-// Leer oder Zahl (auch mit Dezimalkomma): passt in die Duration-Spalte.
+/// Empty or a number (also with a decimal comma): fits the Duration column.
 bool durationLike(std::string_view s) {
     s = trim(s);
     if (s.empty()) return true;
@@ -166,6 +184,7 @@ bool durationLike(std::string_view s) {
     return ec == std::errc{} && p == tmp.data() + tmp.size();
 }
 
+/// Field of a header name, or @c std::nullopt for an unknown column.
 std::optional<Field> headerField(std::string_view s) {
     s = trim(s);
     for (auto& h : kHeaderNames)
@@ -205,16 +224,16 @@ void SourceReader::restart() {
 
 SourceReader::Batch SourceReader::readNew() {
     Batch out;
-    // MSVC: std::ifstream oeffnet mit _SH_DENYNO, d.h. der Schreiber wird nicht blockiert.
-    // Die Datei wird pro Poll neu geoeffnet, damit Rotation/Loeschen moeglich bleibt.
+    // MSVC: std::ifstream opens with _SH_DENYNO, so the writer is not blocked.
+    // The file is reopened on every poll, so rotating or deleting it stays possible.
     std::ifstream f(path_, std::ios::binary);
     if (!f) {
         out.error = "Datei kann nicht geoeffnet werden";
         out.encoding = encoding();
         return out;
     }
-    // Groesse ueber das offene Handle bestimmen: der Verzeichniseintrag (file_size /
-    // GetFileAttributesEx) wird unter NTFS fuer offene Dateien nur verzoegert aktualisiert.
+    // Take the size from the open handle: NTFS updates the directory entry
+    // (file_size / GetFileAttributesEx) of a file that is open for writing only lazily.
     f.seekg(0, std::ios::end);
     const auto size = static_cast<std::uint64_t>(f.tellg());
     f.seekg(0);
@@ -261,7 +280,7 @@ SourceReader::Batch SourceReader::feed(std::string_view bytes, bool final) {
             sniff_.clear();
             bytes = joined;
         }
-        if (bytes.size() < 4 && !final) { // BOM koennte noch unvollstaendig sein
+        if (bytes.size() < 4 && !final) { // the BOM may still be incomplete
             sniff_.assign(bytes);
             return out;
         }
@@ -273,7 +292,7 @@ SourceReader::Batch SourceReader::feed(std::string_view bytes, bool final) {
 
     decoder_->decode(bytes, text_);
     if (!xml_) {
-        // Format am ersten Nicht-Leerzeichen entscheiden: '<' = EfConnector-XML, sonst TSV
+        // Decide the format at the first non-blank character: '<' = EfConnector XML, otherwise TSV
         auto p = text_.find_first_not_of(" \t\r\n");
         if (p != std::string::npos) xml_ = text_[p] == '<';
         else if (final) xml_ = false;
@@ -284,7 +303,7 @@ SourceReader::Batch SourceReader::feed(std::string_view bytes, bool final) {
         auto emit = [&](EfCall&& c) { out.entries.push_back(makeEntry(c)); };
         auto update = [&](EfCall&& c) { out.updates.push_back(makeEntry(c)); };
         used = efParser_.parse(text_, [&](EfRecord&& r) { efCalls_.add(std::move(r), emit, update); });
-        // Abfragen ohne Antwort sofort zeigen (laufender Aufruf, abgebrochenes Programm)
+        // Show requests without response right away (call in progress, program aborted)
         efCalls_.provisional(emit);
     } else if (xml_) {
         used = parser_.parse(
@@ -303,11 +322,15 @@ void SourceReader::mapHeader(const std::vector<std::string>& fields) {
             fieldCol_[static_cast<std::size_t>(*f)] = static_cast<int>(c);
 }
 
-// Manche Logger schreiben "Message<TAB>Duration(ms)" in den Header, die Daten aber
-// in der Reihenfolge Duration, Message (z.B. infraDATA). Entschieden wird am ersten
-// eindeutigen Datensatz: Text in der Duration-Spalte und leere/numerische Message
-// -> Spalten tauschen; Zahl in Duration und Text in Message -> Header stimmt.
-// Danach bleibt die Zuordnung fuer die ganze Datei fest (bis zur Rotation).
+/**
+ * Some loggers write "Message<TAB>Duration(ms)" into the header but the data
+ * in the order Duration, Message (e.g. infraDATA). Trusting the header would
+ * put every message into the duration column, so the first unambiguous record
+ * decides: text in the Duration column and an empty or numeric Message means
+ * swap the columns; a number in Duration and text in Message means the header
+ * is right. After that the mapping stays fixed for the whole file (until a
+ * rotation), so a later odd record cannot flip it back and forth.
+ */
 void SourceReader::checkColumnOrder(const std::vector<std::string>& fields) {
     if (orderChecked_) return;
     int& cd = fieldCol_[static_cast<std::size_t>(Field::Duration)];
@@ -324,7 +347,7 @@ void SourceReader::checkColumnOrder(const std::vector<std::string>& fields) {
     } else if (dNum && !mNum) {
         orderChecked_ = true;
     }
-    // beide leer/numerisch oder beide Text: noch offen, naechster Datensatz entscheidet
+    // both empty/numeric or both text: still open, the next record decides
 }
 
 void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out) {
@@ -333,8 +356,9 @@ void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out
         headerDone_ = true;
         int known = 0;
         for (auto& f : fields) known += headerField(f).has_value();
+        // Two known names: a single match could be a message that happens to read "Time".
         if (known >= 2) { mapHeader(fields); return; }
-        // kein Header: Standardreihenfolge (fieldCol_ aus restart())
+        // no header: default order (fieldCol_ from restart())
     }
 
     checkColumnOrder(fields);
@@ -380,9 +404,11 @@ LogEntry SourceReader::makeEntry(const std::array<std::string_view, kFieldCount>
         if (ec == std::errc{}) { e.duration = v; e.hasDuration = true; }
     }
 
-    // Suchtext wie colOrder im HTML-Viewer: Zeile, Zeit, Level, Prozess, Thread,
-    // Dauer, Funktion, Meldung, Details, Quelle, Datei-Tag (kein Callstack);
-    // bei EfConnector-Logs zusaetzlich Status, Methode, URL und beide Nutzlasten.
+    // Search text as colOrder in the HTML viewer: line, time, level, process, thread,
+    // duration, function, message, details, source, file tag (no callstack: its
+    // module and file names would match almost every search); for EfConnector
+    // logs also status, method, URL and both payloads. Tabs separate the fields,
+    // so a search cannot match across two of them.
     std::string& s = e.search;
     s.reserve(total - e.field(Field::Callstack).size() + 32);
     s += std::to_string(line);
@@ -406,7 +432,7 @@ LogEntry SourceReader::makeEntry(const std::array<std::string_view, kFieldCount>
 std::uint16_t LogModel::addFile(const std::filesystem::path& path, std::optional<Encoding> forced) {
     auto idx = static_cast<std::uint16_t>(sources_.size());
     std::string tag = makeFileTag(path);
-    // Tags muessen eindeutig sein (Quellfilter + Farbe haengen daran).
+    // Tags must be unique (the source filter and the colour depend on them).
     std::string unique = tag;
     for (int n = 2; pools_[static_cast<std::size_t>(FilterColumn::Source)].find(unique); ++n)
         unique = tag + " (" + std::to_string(n) + ")";
@@ -455,7 +481,7 @@ LogModel::ApplyResult LogModel::apply(std::uint16_t src, SourceReader::Batch&& b
     }
     r.added = batch.entries.size();
     for (auto& u : batch.updates) {
-        // vorlaeufige Eintraege liegen am Ende -> von hinten suchen
+        // provisional entries are at the end -> search from the back
         auto it = std::find_if(entries_.rbegin(), entries_.rend(),
                                [&](const LogEntry& e) { return e.source == src && e.line == u.line; });
         index(u);
@@ -491,7 +517,8 @@ void LogModel::index(LogEntry& e) {
     auto pool = [&](FilterColumn c) -> StringPool& { return pools_[static_cast<std::size_t>(c)]; };
     auto id = [](FilterColumn c) { return static_cast<std::size_t>(c); };
 
-    // Level-Filterwert normalisiert (Grossschreibung), unbekannte Level bleiben roh.
+    // Level filter value normalised (upper case), so "Info" and "INFO" are one
+    // filter value; unknown levels stay as written.
     std::string lv(trim(e.field(Field::Level)));
     for (auto& ch : lv) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     ids[id(FilterColumn::Level)] = pool(FilterColumn::Level).intern(lv);
@@ -516,7 +543,8 @@ void LogModel::index(LogEntry& e) {
 }
 
 void LogModel::unindex(const LogEntry& e) {
-    // Zeitspanne bleibt (Ersatz hat dieselbe Zeit), Pool-Eintraege bleiben stehen
+    // The time span stays (the replacement has the same time), pool entries stay
+    // (ids must remain valid in filters).
     --counts_.n[static_cast<std::size_t>(e.level)];
 }
 

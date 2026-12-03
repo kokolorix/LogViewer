@@ -1,15 +1,29 @@
+/**
+ * @file Filter.h
+ * @brief Composite filters (like the filter nodes in LogViewPlus).
+ *
+ * Leaves "text contains / regex" and "column in {values}", groups AND/OR;
+ * every node can be negated and disabled. Disabling instead of deleting lets
+ * the user try a filter on and off without rebuilding it.
+ *
+ * A filter can be serialised as text, e.g.
+ * @code
+ * and(level not in ["TRACE"], or(text "hotkey", regex "clip(board)?"))
+ * @endcode
+ * Text was chosen over a binary or JSON format because it goes through the
+ * clipboard: copy filters from one log and paste them into another, mail
+ * them to a colleague, or write them by hand.
+ *
+ * The quick filters of the UI (search field, column popups, level badges)
+ * stay in FilterState; quickParts() presents them as single nodes so that
+ * they can be copied and combined as well.
+ *
+ * The tree operations work on the rule list of a FilterState (the root is an
+ * implicit AND list) and keep the tree minimal: no groups with one child, no
+ * empty groups.
+ */
+
 #pragma once
-// Zusammengesetzte Filter (wie die Filterknoten in LogViewPlus):
-// Blaetter "Text enthaelt / Regex" und "Spalte in {Werte}", Gruppen AND/OR,
-// jeder Knoten kann negiert und deaktiviert werden.
-//
-// Ein Filter laesst sich als Text serialisieren (Zwischenablage, Einfuegen in ein
-// anderes Log), z.B.:
-//     and(level not in ["TRACE"], or(text "hotkey", regex "clip(board)?"))
-//
-// Die Schnellfilter der Oberflaeche (Suchfeld, Spalten-Popups, Level-Badges) bleiben in
-// FilterState; quickParts() stellt sie als einzelne Knoten dar, damit sie ebenfalls
-// kopiert und kombiniert werden koennen.
 
 #include "LogEntry.h"
 
@@ -21,72 +35,128 @@
 
 namespace lv {
 
+/// @brief Operator of a filter group.
 enum class Combine : std::uint8_t { And, Or };
 
+/**
+ * @brief A node of a filter tree: a leaf (text or values) or a group.
+ *
+ * One struct for all kinds instead of a class hierarchy or a variant: nodes
+ * are copied, compared, serialised and edited in the sidebar all the time,
+ * and a plain value type with defaulted == makes that trivial.
+ */
 struct FilterNode {
+    /// @brief Kind of node.
     enum class Kind : std::uint8_t { Text, Values, Group };
 
-    Kind kind = Kind::Text;
-    bool negate = false;
-    bool enabled = true;
+    Kind kind = Kind::Text;   ///< Kind of node; decides which members below are used.
+    bool negate = false;      ///< NOT.
+    bool enabled = true;      ///< A disabled node does not restrict anything.
 
-    // Kind::Text: Volltext (wie das Suchfeld) ueber die sichtbaren Spalten
+    /// @name Kind::Text
+    /// Full text (as the search field) over the visible columns.
+    ///@{
     std::string pattern;
     bool regex = false;
+    ///@}
 
-    // Kind::Values: Wert der Spalte ist in `values` (negate: nicht in)
+    /// @name Kind::Values
+    /// The column value is in #values (negate: not in).
+    ///@{
     FilterColumn column = FilterColumn::Level;
     std::set<std::string> values;
+    ///@}
 
-    // Kind::Group
+    /// @name Kind::Group
+    ///@{
     Combine op = Combine::And;
     std::vector<FilterNode> children;
+    ///@}
 
+    /// @brief A text leaf.
     static FilterNode text(std::string pattern, bool regex = false, bool negate = false);
+    /// @brief A values leaf.
     static FilterNode valuesIn(FilterColumn c, std::set<std::string> values, bool negate = false);
+    /// @brief A group.
     static FilterNode group(Combine op, std::vector<FilterNode> children, bool negate = false);
 
+    /// @brief Kind::Group?
     bool isGroup() const { return kind == Kind::Group; }
     friend bool operator==(const FilterNode&, const FilterNode&) = default;
 };
 
-// Pfad im Regelbaum: Index in der Wurzelliste, dann Index in children usw.
+/**
+ * @brief Path in the rule tree: index in the root list, then index in @c children and so on.
+ *
+ * Paths instead of pointers, because the sidebar keeps them in its tree items
+ * while the vectors behind them are edited and reallocated.
+ */
 using FilterPath = std::vector<std::size_t>;
 
-std::string_view combineName(Combine op);           // "AND" / "OR"
-std::string_view filterColumnKey(FilterColumn c);   // "level", "process", "thread", "function", "file", "status", "method"
+/// @brief "AND" / "OR".
+std::string_view combineName(Combine op);
+/// @brief Key of a column in the text form: "level", "process", "thread", "function", "file", "status", "method".
+std::string_view filterColumnKey(FilterColumn c);
+/// @brief Inverse of filterColumnKey().
 std::optional<FilterColumn> parseFilterColumnKey(std::string_view s);
 
-// Anzeigetext fuer den Baum, z.B. "Level ∉ {TRACE}", "Text contains “hotkey”", "OR".
+/// @brief Display text for the sidebar tree, e.g. "Level ∉ {TRACE}", "Text contains “hotkey”", "OR".
 std::string describe(const FilterNode& n);
 
-// Serialisierung (UTF-8). parseFilter liefert nullopt + Fehlertext bei Syntaxfehlern.
+/// @brief Text form of a node (UTF-8), see the file description.
 std::string serialize(const FilterNode& n);
+/**
+ * @brief Parses the text form.
+ * @return The node, or @c std::nullopt and a message with position on a syntax error.
+ */
 std::optional<FilterNode> parseFilter(std::string_view text, std::string* error = nullptr);
 
-// --- Bearbeiten des Regelbaums (Wurzel = AND-verknuepfte Liste) ---
+/// @name Editing the rule tree (root = AND list)
+///@{
 
+/// @brief Node at @p path, or @c nullptr if the path is invalid.
 FilterNode* nodeAt(std::vector<FilterNode>& rules, const FilterPath& path);
+/// @brief Node at @p path, or @c nullptr if the path is invalid.
 const FilterNode* nodeAt(const std::vector<FilterNode>& rules, const FilterPath& path);
 
-// Entfernt den Knoten. Gruppen mit nur noch einem Kind werden durch dieses ersetzt,
-// leere Gruppen entfernt.
+/**
+ * @brief Removes the node.
+ *
+ * A group left with one child is replaced by that child, an empty group is
+ * removed, so the tree never shows meaningless "AND" nodes.
+ */
 bool removeAt(std::vector<FilterNode>& rules, const FilterPath& path);
 
-// Knoten := op(Knoten, other). Ist der Knoten bereits eine nicht negierte Gruppe mit
-// demselben Operator, wird `other` nur angehaengt. Liefert den Pfad des Ergebnisses.
+/**
+ * @brief Node := op(node, other).
+ *
+ * If the node already is a non-negated group with the same operator, @p other
+ * is only appended: and(and(a, b), c) would be the same as and(a, b, c), just
+ * deeper.
+ * @return Path of the result.
+ */
 std::optional<FilterPath> combineAt(std::vector<FilterNode>& rules, const FilterPath& path, FilterNode other, Combine op);
 
-// Knoten und seinen naechsten Geschwisterknoten zu op(a, b) zusammenfassen.
+/// @brief Combines the node and its next sibling into op(a, b).
 std::optional<FilterPath> combineWithNext(std::vector<FilterNode>& rules, const FilterPath& path, Combine op);
 
-// Nicht negierte Gruppe durch ihre Kinder ersetzen. Nur, wenn die Bedeutung erhalten
-// bleibt: in der (AND-)Wurzel bzw. einer Elterngruppe mit demselben Operator.
+/**
+ * @brief Replaces a non-negated group by its children.
+ *
+ * Only where the meaning is kept: in the (AND) root or in a parent group with
+ * the same operator.
+ */
 bool ungroupAt(std::vector<FilterNode>& rules, const FilterPath& path);
 
-// Fuegt einen (z.B. eingefuegten) Filter als Regel an. Eine nicht negierte, aktive
-// AND-Gruppe wird dabei aufgeloest, damit "alle Filter kopieren" + "einfuegen" in einem
-// anderen Log dieselbe Struktur ergibt.
+/**
+ * @brief Appends a (e.g. pasted) filter as a rule.
+ *
+ * A non-negated, enabled AND group is dissolved, so that "copy all filters"
+ * and "paste" into another log gives the same structure there instead of one
+ * nested group.
+ */
 void appendRule(std::vector<FilterNode>& rules, FilterNode n);
+
+///@}
 
 } // namespace lv

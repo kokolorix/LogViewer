@@ -1,3 +1,8 @@
+/**
+ * @file Sidebar.cpp
+ * @brief Sidebar tree: building, labels, selection, custom draw.
+ */
+
 #include "Sidebar.h"
 
 #include <uxtheme.h>
@@ -6,6 +11,7 @@ namespace lvw {
 
 namespace {
 
+/// State image indices of TVS_CHECKBOXES: 0 = none (logs, history), 1 = unchecked, 2 = checked.
 constexpr int kNoCheck = 0, kUnchecked = 1, kChecked = 2;
 
 } // namespace
@@ -17,9 +23,9 @@ HWND Sidebar::create(HWND parent, int id, HFONT font) {
                             0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
                             GetModuleHandleW(nullptr), nullptr);
     if (!tree_) return nullptr;
-    // TVS_CHECKBOXES erst nach dem Erzeugen setzen (sonst fehlt die State-Imagelist)
+    // Set TVS_CHECKBOXES only after creation (otherwise the state image list is missing)
     SetWindowLongPtrW(tree_, GWL_STYLE, GetWindowLongPtrW(tree_, GWL_STYLE) | TVS_CHECKBOXES);
-    // Explorer-Stil: ohne Linien, mit Pfeilen
+    // Explorer style: no lines, with arrows
     SetWindowLongPtrW(tree_, GWL_STYLE, GetWindowLongPtrW(tree_, GWL_STYLE) & ~TVS_HASLINES);
     SetWindowTheme(tree_, L"Explorer", nullptr);
     TreeView_SetExtendedStyle(tree_, TVS_EX_DOUBLEBUFFER, TVS_EX_DOUBLEBUFFER);
@@ -29,7 +35,7 @@ HWND Sidebar::create(HWND parent, int id, HFONT font) {
 
 void Sidebar::setFont(HFONT font) {
     SendMessageW(tree_, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-    // Zeilenhoehe etwas luftiger als Standard
+    // Row height a bit airier than the default
     HDC dc = GetDC(tree_);
     auto old = SelectObject(dc, font);
     TEXTMETRICW tm{};
@@ -51,7 +57,7 @@ std::wstring Sidebar::folderOf(const std::filesystem::path& file) {
 
 std::wstring Sidebar::docLabel(const lv::LogDocument& d) const {
     std::wstring t = widen(d.title());
-    // Gleichnamige Logs aus verschiedenen Ordnern unterscheidbar machen
+    // Make logs with the same name from different folders distinguishable
     if (dupTitles_.count(d.title()) && !d.files().empty()) t += L"  \u2013 " + folderOf(d.files().front());
     if (t.empty()) t = L"(no file)";
     const auto shown = d.view().size(), total = d.model().size();
@@ -71,7 +77,7 @@ HTREEITEM Sidebar::insert(HTREEITEM parent, const std::wstring& text, SidebarRef
     is.item.state = INDEXTOSTATEIMAGEMASK(checkState) | (bold ? TVIS_BOLD : 0);
     refs_.push_back(std::move(ref));
     HTREEITEM h = TreeView_InsertItem(tree_, &is);
-    // Manche Versionen uebernehmen das State-Image beim Einfuegen nicht
+    // Some versions do not take over the state image on insert
     TreeView_SetItemState(tree_, h, INDEXTOSTATEIMAGEMASK(checkState), TVIS_STATEIMAGEMASK);
     return h;
 }
@@ -136,13 +142,13 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
         insertRules(hd, d.id(), f.rules, path);
         if (!collapsed_.count(d.id())) TreeView_Expand(tree_, hd, TVE_EXPAND);
     }
-    // Zuletzt geoeffnet: immer sichtbar, offene Logs markiert (Klick wechselt dorthin)
+    // Recently opened: always visible, open logs marked (click switches there)
     if (recent_) {
         SidebarRef h;
         h.kind = SidebarRef::Kind::RecentHeader;
         HTREEITEM header = insert(TVI_ROOT, L"Recent", h, kNoCheck, true);
         if (keep && keep->sameNode(h)) select = header;
-        // gleichnamige Eintraege mit Ordner unterscheiden
+        // distinguish entries with the same name by their folder
         std::set<std::string> seen, dup;
         for (const auto& e : recent_->entries())
             if (!seen.insert(lv::RecentFiles::label(e)).second) dup.insert(lv::RecentFiles::label(e));
@@ -170,16 +176,16 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
         }
         if (!recentCollapsed_) TreeView_Expand(tree_, header, TVE_EXPAND);
     }
-    // gemerkte Regel-Selektion wiederfinden (Pfade koennen sich durch die Aktion geaendert haben)
+    // find the remembered rule selection again (paths may have changed through the action)
     if (keep && !select && keep->kind == SidebarRef::Kind::Rule) {
         for (HTREEITEM h = TreeView_GetRoot(tree_); h; h = TreeView_GetNextSibling(tree_, h)) {
             auto hr = refOf(h);
             if (!hr || hr->kind != SidebarRef::Kind::Doc || hr->doc != keep->doc) continue;
-            // tiefsten existierenden Vorfahren des Pfads waehlen
+            // select the deepest existing ancestor of the path
             select = h;
             HTREEITEM cur = TreeView_GetChild(tree_, h);
             for (std::size_t idx : keep->path) {
-                // zu Kind idx (nur Regeln zaehlen) gehen
+                // go to child idx (only rules count)
                 std::size_t n = 0;
                 HTREEITEM found = nullptr;
                 for (HTREEITEM c = cur; c; c = TreeView_GetNextSibling(tree_, c)) {
@@ -217,7 +223,7 @@ void Sidebar::updateDoc(const lv::LogDocument& d, bool active) {
 void Sidebar::selectDoc(unsigned id) {
     auto it = docItems_.find(id);
     if (it == docItems_.end()) return;
-    // Liegt die Selektion schon in diesem Log, nichts aendern
+    // If the selection already is in this log, change nothing
     if (auto s = selected(); s && s->doc == id) return;
     building_ = true;
     TreeView_SelectItem(tree_, it->second);

@@ -1,6 +1,20 @@
+/**
+ * @file LogView.h
+ * @brief Filtered and sorted view on a LogModel.
+ *
+ * The view is nothing but a vector of entry indices in display order. A
+ * virtual table (Win32 @c LVS_OWNERDATA, @c QAbstractTableModel,
+ * @c ImGuiListClipper) asks it for row @c i and gets the entry; nothing is
+ * copied, and only the rows on screen are ever turned into text.
+ *
+ * Sorting uses a strict total order (the chosen column, then time, source,
+ * line). That makes the result deterministic when several files are merged,
+ * lets tailing insert new entries with @c std::inplace_merge instead of
+ * resorting everything (appendFrom()), and lets rowOf() find an entry by
+ * binary search, which keeps the selection stable while entries flow in.
+ */
+
 #pragma once
-// Gefilterte + sortierte Sicht auf ein LogModel: liefert die Index-Liste fuer
-// eine virtuelle Tabelle (Win32 LVS_OWNERDATA / QAbstractTableModel / ImGuiListClipper).
 
 #include "Filter.h"
 #include "LogModel.h"
@@ -14,113 +28,189 @@
 
 namespace lv {
 
-// Anzeigespalten. Welche davon in welcher Reihenfolge erscheinen, haengt vom Format ab
-// (columnsFor); neue Spalten nur hinten anfuegen (Indizes fuer gespeicherte Breiten).
+/**
+ * @brief Display columns.
+ *
+ * Which of them appear and in which order depends on the format
+ * (columnsFor()). Append new columns at the end only: the values index the
+ * column widths stored in the registry.
+ */
 enum class Column : std::uint8_t {
     Line, Time, Level, Process, Thread, Duration, Function, Message, Detail, LogSource, File,
     Status, Method,
     Count
 };
+/// Number of display columns.
 constexpr std::size_t kColumnCount = static_cast<std::size_t>(Column::Count);
 
-// Spaltentitel je Format: bei EfConnector-Logs heisst Function z.B. "Operation" bzw. "Resource".
+/// @brief Column title per format: for EfConnector logs Function is e.g. "Operation" or "Resource".
 std::string_view columnTitle(Column c, LogFormat f = LogFormat::Tsv);
+/// @brief Filter column behind a display column (the ▼ in the header), if it has one.
 std::optional<FilterColumn> filterColumnOf(Column c);
-// Sichtbare Spalten in Anzeigereihenfolge; File nur bei zusammengefuehrten Logs.
+/**
+ * @brief Visible columns in display order.
+ *
+ * The EfConnector formats follow the HTML viewer. Column::File only for
+ * merged logs: with one file it would show the same tag in every row.
+ */
 std::vector<Column> columnsFor(LogFormat f, bool multiFile);
 
-// Austauschbarer Matcher (std::regex ist langsam; PCRE2/RE2/Hyperscan koennen spaeter hier rein).
+/**
+ * @brief Exchangeable text matcher for the full-text search.
+ *
+ * @c std::regex is the placeholder and slow; PCRE2 (JIT), RE2 or Hyperscan
+ * can be plugged in here later without touching the filter logic.
+ */
 class TextMatcher {
 public:
     virtual ~TextMatcher() = default;
+    /// @brief Does @p lowerText (LogEntry::search, already lower case) match?
     virtual bool matches(std::string_view lowerText) const = 0;
 };
 
+/**
+ * @brief The complete filter of a view.
+ *
+ * The quick filters of the UI (search field, column popups, level badges)
+ * are kept here in their simple form rather than as FilterNode trees: they
+ * are edited all the time, and the simple form makes "is TRACE hidden?" a
+ * lookup. quickParts() presents them as nodes when the sidebar needs that.
+ */
 struct FilterState {
-    std::string search;          // Volltext; leer = alles
-    bool regex = false;
-    // Ausgeschlossene Werte je Filterspalte. Bewusst "ausgeschlossen" statt
-    // "erlaubt": neue Werte, die beim Tailing auftauchen, sind sichtbar.
+    std::string search;          ///< Full text; empty = everything.
+    bool regex = false;          ///< #search is a regular expression.
+    /**
+     * @brief Excluded values per filter column.
+     *
+     * Deliberately "excluded" instead of "allowed": values that first appear
+     * while tailing (a new thread, a new function) are visible. The HTML
+     * viewer uses an allow list and has a gap there. A value that is
+     * excluded before it ever occurred (the default TRACE) stays hidden when
+     * it arrives.
+     */
     std::array<std::set<std::string>, kFilterColumnCount> excluded;
-    // Zusaetzliche Filterregeln (Seitenleiste: einfuegen, kombinieren), UND-verknuepft
-    // mit Suche und Ausschlusslisten.
+    /// @brief Additional filter rules (sidebar: paste, combine), ANDed with search and exclusion lists.
     std::vector<FilterNode> rules;
 
-    static FilterState defaults() {   // wie im HTML-Viewer: TRACE ausgeblendet
+    /// @brief Default filter: as in the HTML viewer, TRACE is hidden.
+    static FilterState defaults() {
         FilterState f;
         f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("TRACE");
         return f;
     }
 };
 
-// Ein aktiver Teil des Schnellfilters (Suchfeld bzw. Ausschlussliste einer Spalte),
-// damit die Seitenleiste ihn als eigenen Filterknoten zeigen kann.
+/**
+ * @brief One active part of the quick filter (search field or exclusion list of a column).
+ *
+ * Lets the sidebar show it as a filter node of its own, so it can be copied,
+ * negated and combined like any rule.
+ */
 struct QuickPart {
-    bool search = false;                       // true: Suchfeld, sonst Spalte `column`
-    FilterColumn column = FilterColumn::Level;
+    bool search = false;                       ///< @c true: the search field, otherwise column #column.
+    FilterColumn column = FilterColumn::Level; ///< The column, if not #search.
     friend bool operator==(const QuickPart&, const QuickPart&) = default;
 };
+/// @brief The active quick filter parts, search field first.
 std::vector<QuickPart> quickParts(const FilterState& f);
+/// @brief A quick filter part as a filter node (exclusion list = negated "in" node).
 FilterNode quickPartNode(const FilterState& f, QuickPart p);
+/// @brief Clears a quick filter part (search text or exclusion list).
 void clearQuickPart(FilterState& f, QuickPart p);
-// Schnellfilter als erste Regel uebernehmen (z.B. vor dem Kombinieren); liefert den Index in f.rules.
+/**
+ * @brief Turns a quick filter part into the first rule (e.g. before combining it).
+ *
+ * Inserted at the front, because in the sidebar the rules follow right after
+ * the quick filters, so the node stays where it was.
+ * @return Index in @c f.rules.
+ */
 std::size_t pinQuickPart(FilterState& f, QuickPart p);
-// Alle aktiven Filter (Schnellfilter + Regeln) als eine AND-Gruppe, z.B. zum Kopieren.
+/// @brief All active filters (quick filters + rules) as one AND group, e.g. for copying.
 FilterNode combinedFilter(const FilterState& f);
 
+/// @brief Sort order of a view.
 struct SortState {
-    Column column = Column::Time;
-    bool descending = true;      // Standard: neueste zuoberst
+    Column column = Column::Time;   ///< Sort column; ties are broken by time, source, line.
+    bool descending = true;         ///< Default: newest on top, as in the HTML viewer.
 };
 
+/// @brief Filtered and sorted list of entry indices, see the file description.
 class LogView {
 public:
+    /// @param model The model; must outlive the view.
     explicit LogView(const LogModel& model) : model_(model) {}
 
-    // false + Fehlertext bei ungueltiger Regex (Filter bleibt dann ohne Suchtext aktiv,
-    // wie die rote Markierung im HTML-Viewer).
+    /**
+     * @brief Sets the filter and rebuilds the view.
+     *
+     * An invalid regex returns @c false with a message; the filter then stays
+     * active without that search text instead of hiding everything, like the
+     * red marking in the HTML viewer. The user sees the error while typing
+     * and the table does not flicker to empty on every half-typed pattern.
+     */
     bool setFilter(FilterState f, std::string* regexError = nullptr);
+    /// @brief Sets the sort order (stable re-sort of the current rows).
     void setSort(SortState s);
 
-    const FilterState& filter() const { return filter_; }
-    const SortState& sort() const { return sort_; }
+    const FilterState& filter() const { return filter_; }   ///< Current filter.
+    const SortState& sort() const { return sort_; }         ///< Current sort order.
 
-    // Komplett neu aufbauen (nach invalidated oder Filteraenderung).
+    /// @brief Rebuilds completely (after ApplyResult::invalidated or a filter change).
     void rebuild();
-    // Nur neue Eintraege [firstNew, model.size()) einsortieren: O(k log k + n).
+    /**
+     * @brief Sorts in only the new entries [firstNew, model.size()): O(k log k + n).
+     *
+     * While tailing, k is a handful of entries and n can be hundreds of
+     * thousands; a full sort per poll would be noticeable, a merge is not.
+     */
     void appendFrom(std::size_t firstNew);
 
-    std::size_t size() const { return rows_.size(); }
-    std::uint32_t entryAt(std::size_t row) const { return rows_[row]; }
-    const LogEntry& operator[](std::size_t row) const { return model_.entry(rows_[row]); }
+    std::size_t size() const { return rows_.size(); }                                   ///< Number of rows.
+    std::uint32_t entryAt(std::size_t row) const { return rows_[row]; }                 ///< Entry index of a row.
+    const LogEntry& operator[](std::size_t row) const { return model_.entry(rows_[row]); } ///< Entry of a row.
+    /// @brief Row of an entry by binary search, or @c std::nullopt if it is filtered out.
     std::optional<std::size_t> rowOf(std::uint32_t entryIndex) const;
 
-    // Anzeigetext einer Zelle (UTF-8). Line/Duration werden formatiert.
+    /// @brief Display text of a cell (UTF-8); Line is formatted, File is the source tag.
     std::string cellText(std::size_t row, Column c) const;
+    /// @brief Display text of a cell of @p e (UTF-8).
     std::string cellText(const LogEntry& e, Column c) const;
 
-    // Fuer Filter-Popups: alle Werte einer Spalte (sortiert) mit Haeufigkeit.
+    /// @brief A value of a filter column with its frequency, for the filter popup.
     struct ValueCount { std::string value; std::size_t count; bool excluded; };
+    /// @brief All values of a column (sorted) with frequency, counted over all entries.
     std::vector<ValueCount> distinctValues(FilterColumn c) const;
 
 private:
-    // Kompilierte Regel: Matcher bzw. Wert-IDs aufgeloest, deaktivierte Knoten entfernt.
+    /**
+     * @brief A compiled rule: matcher built, value ids resolved, disabled nodes removed.
+     *
+     * Compiling once per filter change keeps the per-entry evaluation to id
+     * lookups and one matcher call, without string comparisons.
+     */
     struct Compiled {
         FilterNode::Kind kind = FilterNode::Kind::Text;
         bool negate = false;
         Combine op = Combine::And;
         std::unique_ptr<TextMatcher> matcher;
         FilterColumn column = FilterColumn::Level;
-        const std::set<std::string>* values = nullptr;   // zeigt in filter_.rules
+        const std::set<std::string>* values = nullptr;   ///< Points into filter_.rules.
+        /// Id -> in values. Re-resolved on every rebuild/append, because new values get new ids while tailing.
         std::vector<char> ids;
         std::vector<Compiled> children;
     };
+    /// Compiles a rule; @c std::nullopt if it restricts nothing (disabled, empty, invalid regex).
     std::optional<Compiled> compile(const FilterNode& n, std::string& error) const;
+    /// Maps the values of Values nodes to ids of the current pools.
     void resolve(Compiled& c) const;
+    /// Evaluates a compiled rule for one entry (with short-circuit AND/OR).
     static bool eval(const Compiled& c, const LogEntry& e);
 
+    /// Exclusion lists, search and rules: is @p e visible?
     bool accept(const LogEntry& e) const;
+    /// Strict total order of two entries by index, see the file description.
     bool less(std::uint32_t a, std::uint32_t b) const;
+    /// Maps FilterState::excluded to ids (and resolves the rules), see #excludedIds_.
     void resolveExcluded();
 
     const LogModel& model_;
@@ -128,6 +218,7 @@ private:
     SortState sort_;
     std::unique_ptr<TextMatcher> matcher_;
     std::vector<Compiled> rules_;
+    /// Per column: id -> excluded. @c char instead of @c bool, so the vector is a plain array, not bits.
     std::array<std::vector<char>, kFilterColumnCount> excludedIds_;
     std::vector<std::uint32_t> rows_;
 };

@@ -1,19 +1,26 @@
-// LogViewer – Win32-Einstiegspunkt
-//
-//   LogViewer.exe [-e <encoding>] [-m] [datei1.log datei2.log ...] [--log "a.log|b.log" ...]
-//
-// Jede Datei wird als eigenes Log in der Seitenleiste geoeffnet; mit -m/--merge
-// werden alle Dateien nach Zeit zu einem Log zusammengefuehrt. --log oeffnet die
-// durch | getrennten Dateien als ein zusammengefuehrtes Log (so gibt ein Neustart
-// nach einem Update die offenen Logs weiter). Neue Eintraege laufen live ein.
-//
-// --updated <pid> <linkTime> [--launch <exe>] setzt der Update-Mechanismus, siehe Updater.h.
+/**
+ * @file main.cpp
+ * @brief LogViewer: Win32 entry point and command line.
+ *
+ * @verbatim
+   LogViewer.exe [-e <encoding>] [-m] [file1.log file2.log ...] [--log "a.log|b.log" ...]
+   @endverbatim
+ *
+ * Every file opens as a log of its own in the sidebar; with -m/--merge all
+ * files are merged into one log by time. --log opens the files separated by
+ * | as one merged log; that is how a restart after an update hands over the
+ * open logs, merged ones included. New entries flow in live.
+ *
+ * `--updated <pid> <linkTime> [--launch <exe>]` is set by the update
+ * mechanism, see Updater.h.
+ */
 
 #include "MainWindow.h"
 #include "Updater.h"
 
 #include <shellapi.h>
 
+/// @brief Entry point: command line, DPI awareness, COM, main window, message loop.
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
     std::vector<std::wstring> args;
     int argc = 0;
@@ -22,21 +29,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
         LocalFree(argv);
     }
 
-    // Von einem Update gestartet: auf den alten Prozess warten, der beim Schliessen noch Einstellungen schreibt
+    // Started by an update: wait for the old process, which still writes settings while closing
     if (!lvw::updater::handleStartup(args)) return 0;
 
-    // Fallback, falls das Manifest fehlt (PerMonitorV2 steht auch im Manifest)
+    // Fallback in case the manifest is missing (PerMonitorV2 is in the manifest too)
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    // COM fuer ITaskbarList3 (Fortschritt im Taskleisten-Icon)
+    // COM for ITaskbarList3 (progress in the taskbar icon)
     const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
 
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
 
-    // Logs in der Reihenfolge der Argumente; das letzte wird aktiv
+    // Logs in the order of the arguments; the last one becomes active
     std::vector<std::vector<std::filesystem::path>> logs;
-    std::vector<std::size_t> plain; // Indizes in logs, die aus einzelnen Dateiargumenten stammen
+    std::vector<std::size_t> plain; // indices in logs that come from single file arguments
     std::optional<lv::Encoding> forced;
     bool merge = false;
     for (std::size_t i = 0; i < args.size(); ++i) {
@@ -64,7 +71,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
         plain.push_back(logs.size());
         logs.push_back({std::filesystem::path(a)});
     }
-    // -m: alle einzelnen Dateien zu einem Log zusammenfuehren (an der Stelle der ersten)
+    // -m: merge all single files into one log (at the position of the first)
     if (merge && plain.size() > 1) {
         auto& target = logs[plain.front()];
         for (std::size_t k = 1; k < plain.size(); ++k) target.push_back(std::move(logs[plain[k]].front()));
@@ -84,7 +91,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
             }
             rc = static_cast<int>(msg.wParam);
         }
-    } // MainWindow (und ITaskbarList3) vor CoUninitialize freigeben
+    } // free MainWindow (and ITaskbarList3) before CoUninitialize
     if (com) CoUninitialize();
     return rc;
 }

@@ -1,4 +1,4 @@
-// Minimal-Tests ohne Framework (laesst sich spaeter 1:1 nach GoogleTest/Catch2 portieren).
+// Minimal tests without a framework (can later be ported 1:1 to GoogleTest/Catch2).
 #include "../src/core/Callstack.h"
 #include "../src/core/Document.h"
 #include "../src/core/EfConnector.h"
@@ -45,7 +45,7 @@ static void writeAll(const fs::path& p, std::string_view s, bool append = false)
 }
 
 static std::string toUtf16LE(std::string_view utf8, bool bom) {
-    // nur BMP, reicht fuer Tests
+    // BMP only, enough for tests
     std::string out;
     if (bom) out += "\xFF\xFE";
     for (std::size_t i = 0; i < utf8.size();) {
@@ -109,7 +109,7 @@ static void testSampleParse() {
     CHECK_EQ(m.lastTimeText(), std::string("18:50:47.282"));
     CHECK_EQ(m.pool(FilterColumn::Thread).size(), std::size_t(1));
 
-    // Callstack mit nacktem CR als Frame-Trenner
+    // Callstack with a bare CR as frame separator
     auto frames = parseCallstack(e.field(Field::Callstack));
     CHECK_EQ(frames.size(), std::size_t(3));
     CHECK_EQ(frames[0].number, std::string("1"));
@@ -125,14 +125,14 @@ static void testSampleParse() {
     CHECK_EQ(f2[0].function, std::string("`anonymous namespace'::WindowProc"));
     CHECK_EQ(f2[0].line, 1176);
 
-    // Gleiche Frames, wenn alles auf einer Zeile steht (fCS-Fallback)
+    // Same frames when everything is on one line (fCS fallback)
     auto oneLine = parseCallstack("1  # A.exe  f  x.cpp(1) 2  # B.dll  g");
     CHECK_EQ(oneLine.size(), std::size_t(2));
     CHECK_EQ(oneLine[1].module, std::string("B.dll"));
 }
 
-// infraDATA schreibt "Message<TAB>Duration(ms)" in den Header, die Daten aber als
-// Duration, Message. Die Spalten muessen am Inhalt erkannt und getauscht werden.
+// infraDATA writes "Message<TAB>Duration(ms)" into the header, but the data as
+// Duration, Message. The columns must be recognised by content and swapped.
 static void testSwappedDurationMessage() {
     LogModel m;
     m.addFile(g_data / "infraDATA.exe-Debug.log");
@@ -150,7 +150,7 @@ static void testSwappedDurationMessage() {
     CHECK_EQ(e.field(Field::LogSource), std::string_view("D:\\Dev\\EnvSprint\\Prod12\\Basis\\BrKomp\\BrThread.cpp(1018)"));
     CHECK(!e.hasDuration);
 
-    // einziger Eintrag mit Dauer
+    // the only entry with a duration
     std::size_t withDuration = 0;
     for (std::size_t i = 0; i < m.size(); ++i) {
         const auto& x = m.entry(i);
@@ -164,8 +164,8 @@ static void testSwappedDurationMessage() {
     CHECK_EQ(m.entry(33).field(Field::Message), std::string_view("TBrFormularObjekt: 096A2B10, ID: -2518"));
     CHECK(m.entry(33).field(Field::Detail).substr(0, 18) == "TBrFormularObjekt:");
 
-    // Korrekter Header (ClipWatch) wird nicht angetastet, auch wenn die ersten
-    // Zeilen noch nichts entscheiden (Dauer und Meldung leer).
+    // A correct header (ClipWatch) is not touched, even if the first
+    // lines do not decide anything yet (duration and message empty).
     std::string ok = "Zeit\tProzess\tThread\tLogLevel\tDuration(ms)\tMessage\n"
                      "10:00:00.000\t1\t2\tINFO\t\t\n"
                      "10:00:00.001\t1\t2\tINFO\t5\thallo\n"
@@ -176,7 +176,7 @@ static void testSwappedDurationMessage() {
     CHECK_EQ(a[2].field(Field::Message), std::string_view("3"));
     CHECK_EQ(a[2].duration, 7.0);
 
-    // Vertauschter Header, Entscheidung erst in der zweiten Zeile, gilt danach fest
+    // Swapped header, decided only in the second line, fixed afterwards
     std::string bad = "Zeit\tProzess\tThread\tLogLevel\tMessage\tDuration(ms)\n"
                       "10:00:00.000\t1\t2\tINFO\t\t\n"
                       "10:00:00.001\t1\t2\tINFO\t\thallo\n"
@@ -206,14 +206,14 @@ static void testEncodings() {
     const std::string hdr = "Zeit\tProzess\tThread\tLogLevel\tDuration(ms)\tMessage\r\n";
     const std::string rec = "10:00:00.000\tp\tt\tINFO\t\t\"" + umlaut + "\"\r\n";
 
-    // UTF-8 ohne BOM
+    // UTF-8 without BOM
     {
         CHECK(detectEncoding(hdr + rec) == Encoding::Utf8);
         auto es = feedAll(hdr + rec, 5);
         CHECK_EQ(es.size(), std::size_t(1));
         CHECK_EQ(std::string(es[0].field(Field::Message)), umlaut);
     }
-    // UTF-8 mit BOM
+    // UTF-8 with BOM
     {
         std::string s = "\xEF\xBB\xBF" + hdr + rec;
         CHECK(detectEncoding(s) == Encoding::Utf8Bom);
@@ -221,11 +221,11 @@ static void testEncodings() {
         CHECK_EQ(es.size(), std::size_t(1));
         CHECK_EQ(std::string(es[0].field(Field::Message)), umlaut);
     }
-    // UTF-16 LE mit und ohne BOM
+    // UTF-16 LE with and without BOM
     for (bool bom : {true, false}) {
         std::string s = toUtf16LE(hdr + rec, bom);
         CHECK(detectEncoding(s) == Encoding::Utf16LE);
-        auto es = feedAll(s, 3); // ungerade Chunkgroesse
+        auto es = feedAll(s, 3); // odd chunk size
         CHECK_EQ(es.size(), std::size_t(1));
         CHECK_EQ(std::string(es[0].field(Field::Message)), umlaut);
     }
@@ -237,7 +237,7 @@ static void testEncodings() {
         CHECK_EQ(es.size(), std::size_t(1));
         CHECK_EQ(std::string(es[0].field(Field::Message)), umlaut);
     }
-    // ASCII-Anfang, Umlaute erst spaeter (Tailing): muss trotzdem UTF-8 werden
+    // ASCII start, umlauts only later (tailing): must still become UTF-8
     {
         SourceReader r("mem.log", "mem", 0);
         auto b1 = r.feed(hdr, false);
@@ -247,7 +247,7 @@ static void testEncodings() {
         CHECK_EQ(b2.entries.size(), std::size_t(1));
         CHECK_EQ(std::string(b2.entries[0].field(Field::Message)), umlaut);
     }
-    // Suche ist case-insensitiv auch fuer Umlaute
+    // Search is case-insensitive for umlauts too
     CHECK_EQ(toLowerUtf8("GR\xC3\x96SSE \xC3\x84"), std::string("gr\xC3\xB6sse \xC3\xA4"));
 }
 
@@ -258,7 +258,7 @@ static void testView() {
     LogView v(m);
     v.setFilter(FilterState::defaults());
 
-    // Standard: neueste zuoberst, bei gleicher Zeit hoehere Zeile zuerst
+    // Default: newest on top, for equal time the higher line first
     CHECK_EQ(v.size(), std::size_t(14));
     CHECK_EQ(v[0].line, 15u);
     CHECK_EQ(v[1].line, 14u);
@@ -285,14 +285,14 @@ static void testView() {
     std::string err;
     CHECK(!v.setFilter(f, &err));
     CHECK(!err.empty());
-    CHECK_EQ(v.size(), std::size_t(14)); // ungueltige Regex filtert nicht
+    CHECK_EQ(v.size(), std::size_t(14)); // an invalid regex does not filter
 
     f = FilterState::defaults();
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(7));
 
-    // Suche im Detail, aber nicht im Callstack
+    // Search in the detail, but not in the callstack
     f = FilterState::defaults();
     f.search = "win+alt+x";
     v.setFilter(f);
@@ -301,13 +301,13 @@ static void testView() {
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(0));
 
-    // Filterwerte fuer Popup
+    // Filter values for the popup
     auto vals = v.distinctValues(FilterColumn::Level);
     CHECK_EQ(vals.size(), std::size_t(2));
     CHECK_EQ(vals[0].value, std::string("DEBUG"));
     CHECK_EQ(vals[0].count, std::size_t(7));
 
-    // rowOf (Selektion nach Neusortierung halten)
+    // rowOf (keep the selection after re-sorting)
     v.setFilter(FilterState::defaults());
     v.setSort({Column::Time, true});
     CHECK_EQ(*v.rowOf(0), std::size_t(13));
@@ -320,7 +320,7 @@ static void testTailingAndRotation() {
     fs::path p = dir / "Tail.exe-Debug.log";
     std::string raw = readAll(g_data / "ClipWatch.exe-Debug.log");
     auto cut = raw.find("18:49:40.708");
-    // Erster Teil endet mitten im Datensatz
+    // First part ends in the middle of a record
     writeAll(p, raw.substr(0, cut + 20));
 
     LogModel m;
@@ -339,7 +339,7 @@ static void testTailingAndRotation() {
     CHECK_EQ(v.size(), std::size_t(14));
     CHECK_EQ(v[0].line, 15u);
 
-    // appendFrom liefert dieselbe Reihenfolge wie rebuild
+    // appendFrom gives the same order as rebuild
     std::vector<std::uint32_t> inc;
     for (std::size_t i = 0; i < v.size(); ++i) inc.push_back(v.entryAt(i));
     v.rebuild();
@@ -347,11 +347,11 @@ static void testTailingAndRotation() {
     for (std::size_t i = 0; i < v.size(); ++i) same &= inc[i] == v.entryAt(i);
     CHECK(same);
 
-    // Nichts Neues
+    // Nothing new
     r = m.poll();
     CHECK_EQ(r.added, std::size_t(0));
 
-    // Rotation: Datei neu mit weniger Inhalt
+    // Rotation: file recreated with less content
     auto firstTwo = raw.substr(0, raw.find("18:49:29.112\t12844 (ClipWatch)\t19972 (MainThread)\tINFO\t\t\"Theme switched"));
     writeAll(p, firstTwo);
     r = m.poll();
@@ -361,7 +361,7 @@ static void testTailingAndRotation() {
     CHECK_EQ(v.size(), std::size_t(2));
     CHECK_EQ(m.levelCounts()[Level::Info], std::size_t(1));
 
-    // Neu angelegte TRACE-Werte sind sofort ausgeblendet (Ausschluss per Name)
+    // Newly appearing TRACE values are hidden right away (exclusion by name)
     writeAll(p, "18:59:00.000\t1 (x)\t2 (y)\tTRACE\t\t\"t\"\tf\ts\t\t\r\n", true);
     r = m.poll();
     v.appendFrom(r.firstNew);
@@ -396,16 +396,16 @@ static void testMultiFileMerge() {
     CHECK_EQ(order, std::string("s1,c1,s2,c2,"));
     CHECK_EQ(v.cellText(1, Column::File), std::string("Client"));
 
-    // Quellfilter (Buttons im Header)
+    // Source filter (buttons in the header)
     f.excluded[static_cast<std::size_t>(FilterColumn::Source)].insert("Client");
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(2));
 
-    // Volltextsuche findet Datei-Tag
+    // Full-text search finds the file tag
     f = FilterState::defaults();
     f.search = "client";
     v.setFilter(f);
-    CHECK_EQ(v.size(), std::size_t(1)); // c2 ist TRACE -> ausgeblendet
+    CHECK_EQ(v.size(), std::size_t(1)); // c2 is TRACE -> hidden
     fs::remove_all(dir);
 }
 
@@ -441,7 +441,7 @@ static void testChunkedReadProgress() {
         CHECK_EQ(m.progress().fraction(), 1.0);
     }
 
-    // poll() liest trotz kleiner Bloecke alles
+    // poll() reads everything despite small blocks
     LogModel m;
     m.addFile(g_data / "ClipWatch.exe-Debug.log");
     m.reader(0).setChunkSize(256);
@@ -459,13 +459,13 @@ static void testMisc() {
     CHECK_EQ(parseTimeKey("kaputt"), std::int64_t(-1));
     CHECK(parseLevel("Warn") == Level::Warning);
 
-    // Datei ohne Header -> Standardreihenfolge
+    // File without header -> default order
     auto es = feedAll("10:00:00.000\tp\tt\tERROR\t5\tmsg\r\n", 100);
     CHECK_EQ(es.size(), std::size_t(1));
     CHECK(es[0].level == Level::Error);
     CHECK_EQ(es[0].line, 1u);
 
-    // Header in anderer Reihenfolge / mit unbekannter Spalte
+    // Header in a different order / with an unknown column
     es = feedAll("Message\tFoo\tLogLevel\tZeit\n\"a\"\"b\"\tx\tDEBUG\t10:00:00\n", 100);
     CHECK_EQ(es.size(), std::size_t(1));
     CHECK_EQ(std::string(es[0].field(Field::Message)), std::string("a\"b"));
@@ -473,7 +473,7 @@ static void testMisc() {
     CHECK_EQ(es[0].timeKey, std::int64_t(36'000'000));
 }
 
-// ------------------------------------------------------------- Filterbaum --
+// ------------------------------------------------------------- Filter tree --
 
 static std::size_t countWith(LogView& v, std::vector<FilterNode> rules, FilterState base = FilterState::defaults()) {
     base.rules = std::move(rules);
@@ -500,17 +500,17 @@ static void testFilterRules() {
     CHECK_EQ(countWith(v, {N::group(Combine::Or, {level({"DEBUG"}), N::text("hotkey")})}), std::size_t(8));
     CHECK_EQ(countWith(v, {N::group(Combine::And, {level({"INFO"}), N::text("hotkey")})}), std::size_t(1));
     CHECK_EQ(countWith(v, {N::group(Combine::Or, {level({"DEBUG"}), N::text("hotkey")}, true)}), std::size_t(6));
-    // mehrere Regeln sind UND-verknuepft
+    // several rules are ANDed
     CHECK_EQ(countWith(v, {level({"INFO"}), N::text("hotkey")}), std::size_t(1));
 
-    // deaktiviert / leer -> keine Einschraenkung (auch nicht negiert)
+    // disabled / empty -> no restriction (also when negated)
     auto off = level({"INFO"});
     off.enabled = false;
     CHECK_EQ(countWith(v, {off}), std::size_t(14));
     CHECK_EQ(countWith(v, {N::group(Combine::Or, {}, true)}), std::size_t(14));
     CHECK_EQ(countWith(v, {N::group(Combine::Or, {off, N::text("hotkey")})}), std::size_t(1));
 
-    // ungueltige Regex in einer Regel: Fehler melden, Regel ignorieren
+    // invalid regex in a rule: report the error, ignore the rule
     auto f = FilterState::defaults();
     f.rules = {N::text("(", true)};
     std::string err;
@@ -518,7 +518,7 @@ static void testFilterRules() {
     CHECK(err.rfind("Filter: ", 0) == 0);
     CHECK_EQ(v.size(), std::size_t(14));
 
-    // Regeln + Schnellfilter == gleichwertiger Schnellfilter
+    // rules + quick filter == equivalent quick filter
     f = FilterState::defaults();
     f.search = "clipboard";
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
@@ -529,7 +529,7 @@ static void testFilterRules() {
     f.search = "clipboard";
     CHECK_EQ(countWith(v, {level({"INFO"})}, f), expected);
 
-    // Wert, der erst beim Tailing im Pool auftaucht, wird von einer Regel erkannt
+    // A value that appears in the pool only while tailing is recognised by a rule
     fs::path dir = fs::temp_directory_path() / "lv_tests_rules";
     fs::create_directories(dir);
     fs::path p = dir / "Rules.exe-Debug.log";
@@ -564,7 +564,7 @@ static void testFilterSerialize() {
     CHECK(back.has_value());
     CHECK(back && *back == n);
 
-    // Leerraum, Grossschreibung, "not" vor der Spalte, Steuerzeichen
+    // Whitespace, upper case, "not" before the column, control characters
     auto p = parseFilter("  OR ( not thread in [ \"1\" ,\"2\" ] , text \"a\\tb\" )  ");
     CHECK(p.has_value());
     if (p) {
@@ -584,9 +584,9 @@ static void testFilterSerialize() {
     CHECK(err.find("colour") != std::string::npos);
     CHECK(!parseFilter("text \"x\" trailing", &err));
     CHECK(!parseFilter("text \"unterminated", &err));
-    CHECK(!parseFilter("12:00 ERROR something", &err)); // normaler Text in der Zwischenablage
+    CHECK(!parseFilter("12:00 ERROR something", &err)); // normal text on the clipboard
 
-    // Anzeigetexte
+    // Display texts
     CHECK_EQ(describe(N::valuesIn(FilterColumn::Level, {"TRACE"}, true)), std::string("Level \xE2\x88\x89 {TRACE}"));
     CHECK_EQ(describe(N::valuesIn(FilterColumn::Thread, {"a", "b", "c", "d", "e"})),
              std::string("Thread \xE2\x88\x88 {a, b, c, +2}"));
@@ -600,7 +600,7 @@ static void testFilterEditing() {
     auto t = [](const char* s) { return N::text(s); };
     std::vector<N> rules{t("a"), t("b"), t("c")};
 
-    // a AND-kombiniert mit x -> and(a, x); nochmal AND -> angehaengt; OR -> neue Gruppe
+    // a AND-combined with x -> and(a, x); AND again -> appended; OR -> new group
     auto p = combineAt(rules, {0}, t("x"), Combine::And);
     CHECK(p && *p == FilterPath{0});
     CHECK_EQ(serialize(rules[0]), std::string("and(text \"a\", text \"x\")"));
@@ -609,22 +609,22 @@ static void testFilterEditing() {
     combineAt(rules, {0, 1}, t("z"), Combine::Or);
     CHECK_EQ(serialize(rules[0]), std::string("and(text \"a\", or(text \"x\", text \"z\"), text \"y\")"));
 
-    // b mit naechstem (c) per OR
+    // b with the next one (c) by OR
     CHECK(combineWithNext(rules, {1}, Combine::Or));
     CHECK_EQ(rules.size(), std::size_t(2));
     CHECK_EQ(serialize(rules[1]), std::string("or(text \"b\", text \"c\")"));
-    CHECK(!combineWithNext(rules, {1}, Combine::Or)); // kein Nachfolger
+    CHECK(!combineWithNext(rules, {1}, Combine::Or)); // no successor
 
-    // Entfernen: Gruppe mit einem Kind wird aufgeloest, NOT wandert mit
+    // Remove: a group with one child is dissolved, NOT moves along
     rules[1].negate = true;
     CHECK(removeAt(rules, {1, 0}));
     CHECK_EQ(serialize(rules[1]), std::string("not text \"c\""));
     CHECK(removeAt(rules, {0, 1, 1}));
     CHECK_EQ(serialize(rules[0]), std::string("and(text \"a\", text \"x\", text \"y\")"));
     CHECK(!removeAt(rules, {5}));
-    CHECK(!removeAt(rules, {1, 0})); // kein Gruppenknoten
+    CHECK(!removeAt(rules, {1, 0})); // not a group node
 
-    // Gruppe aufloesen: AND in der (AND-)Wurzel ja, OR nein
+    // Ungroup: AND in the (AND) root yes, OR no
     CHECK(ungroupAt(rules, {0}));
     CHECK_EQ(rules.size(), std::size_t(4));
     rules = {N::group(Combine::Or, {t("a"), t("b")})};
@@ -632,12 +632,12 @@ static void testFilterEditing() {
     rules[0].negate = true;
     CHECK(!ungroupAt(rules, {0}));
 
-    // Leere Gruppe nach dem Entfernen wird mit entfernt
+    // An empty group after removing is removed too
     rules = {N::group(Combine::Or, {N::group(Combine::And, {t("a")})})};
     CHECK(removeAt(rules, {0, 0, 0}));
     CHECK(rules.empty());
 
-    // Einfuegen: AND-Gruppe wird aufgeloest, OR bleibt
+    // Paste: AND group is dissolved, OR stays
     rules.clear();
     appendRule(rules, N::group(Combine::And, {t("a"), t("b")}));
     appendRule(rules, N::group(Combine::Or, {t("c"), t("d")}));
@@ -649,7 +649,7 @@ static void testFilterEditing() {
 static void testQuickParts() {
     auto f = FilterState::defaults();
     auto parts = quickParts(f);
-    CHECK_EQ(parts.size(), std::size_t(1)); // TRACE ausgeblendet
+    CHECK_EQ(parts.size(), std::size_t(1)); // TRACE hidden
     CHECK(!parts[0].search && parts[0].column == FilterColumn::Level);
     CHECK_EQ(serialize(quickPartNode(f, parts[0])), std::string("level not in [\"TRACE\"]"));
 
@@ -663,7 +663,7 @@ static void testQuickParts() {
     CHECK_EQ(serialize(combinedFilter(f)),
              std::string("and(regex \"hot\", level not in [\"TRACE\"], thread not in [\"7\"], text \"r\")"));
 
-    // Pinnen: wird erste Regel, Schnellfilter ist danach leer
+    // Pin: becomes the first rule, the quick filter is empty afterwards
     auto idx = pinQuickPart(f, parts[0]);
     CHECK_EQ(idx, std::size_t(0));
     CHECK(f.search.empty());
@@ -674,7 +674,7 @@ static void testQuickParts() {
     CHECK_EQ(quickParts(f).size(), std::size_t(1));
 }
 
-// ---------------------------------------------------- Offene Logs / Workspace --
+// ---------------------------------------------------- Open logs / Workspace --
 
 static void testDocuments() {
     fs::path dir = fs::temp_directory_path() / "lv_tests_docs";
@@ -691,7 +691,7 @@ static void testDocuments() {
     CHECK_EQ(a.view().size(), std::size_t(2));
     CHECK_EQ(a.title(), std::string("A.exe-Debug.log"));
 
-    // Filter, Sortierung, Position von A setzen
+    // Set filter, sort order, position of A
     auto f = a.view().filter();
     f.rules.push_back(FilterNode::valuesIn(FilterColumn::Level, {"ERROR"}));
     CHECK(a.setFilter(f));
@@ -705,16 +705,16 @@ static void testDocuments() {
     b.model().poll();
     b.view().rebuild();
     CHECK_EQ(b.view().size(), std::size_t(1));
-    CHECK(b.view().filter().rules.empty());   // neues Log: Standardfilter
+    CHECK(b.view().filter().rules.empty());   // new log: default filter
 
-    // Zurueck zu A: Zustand unveraendert
+    // Back to A: state unchanged
     CHECK(ws.activate(a.id()));
     CHECK(ws.active() == &a);
     CHECK_EQ(a.view().size(), std::size_t(1));
     CHECK(a.view().sort().column == Column::Message);
     CHECK(a.anchor.selected && *a.anchor.selected == 1u);
 
-    // Neu laden behaelt Filter + Sortierung, setzt die Position zurueck
+    // Reload keeps filter + sort order, resets the position
     a.reset();
     a.model().poll();
     a.view().rebuild();
@@ -722,7 +722,7 @@ static void testDocuments() {
     CHECK(a.view().sort().column == Column::Message);
     CHECK(!a.anchor.selected);
 
-    // Dateien hinzufuegen (zusammenfuehren), Duplikate ignorieren
+    // Add files (merge), ignore duplicates
     CHECK(!a.addFiles({dir / "A.exe-Debug.log"}));
     CHECK(!a.addFiles({dir / "." / "A.exe-Debug.log"}));
     CHECK(a.addFiles({dir / "B.exe-Debug.log"}));
@@ -731,11 +731,11 @@ static void testDocuments() {
     CHECK(a.model().multiFile());
     CHECK_EQ(a.title(), std::string("A.exe-Debug.log + B.exe-Debug.log"));
 
-    // Erneutes Oeffnen findet nur Logs, die genau aus dieser Datei bestehen
+    // Opening again finds only logs that consist of exactly this file
     CHECK(ws.findSingleFile(dir / "B.exe-Debug.log") == &b);
     CHECK(ws.findSingleFile(dir / "A.exe-Debug.log") == nullptr);
 
-    // Pause / Batches: neue Eintraege erst mit flush() in der Sicht
+    // Pause / batches: new entries reach the view only with flush()
     LogDocument c({dir / "A.exe-Debug.log"});
     c.paused = true;
     auto batch = c.model().reader(0).readNew();
@@ -747,25 +747,25 @@ static void testDocuments() {
     c.flush();
     CHECK(!c.hasPending());
     CHECK_EQ(c.view().size(), std::size_t(2));
-    // ungueltige Regex wird gemerkt
+    // an invalid regex is remembered
     auto cf = c.view().filter();
     cf.search = "(";
     cf.regex = true;
     CHECK(!c.setFilter(cf));
     CHECK(!c.regexError().empty());
 
-    // Schliessen: Nachbar wird aktiv, zyklisches Weiterschalten
+    // Close: the neighbour becomes active, cyclic switching
     auto& d = ws.add(std::make_unique<LogDocument>(std::vector<fs::path>{dir / "A.exe-Debug.log"}), false);
     CHECK(ws.active() == &a);
     CHECK(ws.activate(b.id()));
     const unsigned bId = b.id(), dId = d.id(), aId = a.id();
-    CHECK(ws.close(bId));                         // b war in der Mitte -> d (rechts davon)
+    CHECK(ws.close(bId));                         // b was in the middle -> d (to its right)
     CHECK(ws.active() && ws.active()->id() == dId);
     ws.activateNext(1);
     CHECK(ws.active()->id() == aId);
     ws.activateNext(-1);
     CHECK(ws.active()->id() == dId);
-    CHECK(ws.close(dId));                         // letztes -> linker Nachbar
+    CHECK(ws.close(dId));                         // last one -> left neighbour
     CHECK(ws.active()->id() == aId);
     CHECK(!ws.close(12345));
     CHECK(ws.close(aId));
@@ -787,7 +787,7 @@ static void testRecentFiles() {
     CHECK_EQ(RecentFiles::label(r[0]), std::string("a.log + c.log"));
     CHECK_EQ(RecentFiles::label(r[2]), std::string("a.log"));
 
-    // erneut oeffnen -> nach vorne, keine Duplikate (auch andere Reihenfolge/Schreibweise)
+    // open again -> to the front, no duplicates (also other order/spelling)
     r.touch({dir / "." / "b.log"});
     CHECK_EQ(r.size(), std::size_t(3));
     CHECK_EQ(RecentFiles::label(r[0]), std::string("b.log"));
@@ -795,14 +795,14 @@ static void testRecentFiles() {
     CHECK_EQ(r.size(), std::size_t(3));
     CHECK_EQ(RecentFiles::label(r[0]), std::string("c.log + a.log"));
 
-    // Maximum: aeltester faellt raus
+    // Maximum: the oldest drops out
     r.touch({gone});
     CHECK_EQ(r.size(), std::size_t(3));
     CHECK_EQ(RecentFiles::label(r[0]), std::string("gone.log"));
     CHECK_EQ(RecentFiles::label(r[2]), std::string("b.log"));
-    CHECK(sameFile(r[0][0], gone)); // absolut gespeichert
+    CHECK(sameFile(r[0][0], gone)); // stored absolute
 
-    // Serialisierung (inkl. Umlaut) und Laden mit kleinerem Maximum
+    // Serialisation (incl. umlaut) and loading with a smaller maximum
     r.touch({dir / "\xC3\xA4rger.log"});
     std::string text = r.serialize();
     RecentFiles r2(15);
@@ -815,7 +815,7 @@ static void testRecentFiles() {
     r3.deserialize(text + "\n\n|\r\n" + text);
     CHECK_EQ(r3.size(), std::size_t(2));
 
-    // nicht mehr vorhandene Dateien entfernen; Eintrag bleibt, solange eine Datei existiert
+    // remove files that no longer exist; an entry stays as long as one file exists
     r2.touch({a, gone});
     auto removed = r2.prune([](const fs::path& p) { std::error_code ec; return fs::exists(p, ec); });
     CHECK_EQ(removed, std::size_t(2)); // aerger.log, gone.log
@@ -873,7 +873,7 @@ static void testPrettyPrinters() {
     CHECK_EQ(xmlLeafValues("<e><h><x>no</x></h><s:Body><op><a>1</a><b> 2 </b><c/><d></d><n><m>&lt;3</m></n>"
                            "<z><![CDATA[a<b]]></z></op></s:Body></e>", "Body"),
              std::string("1 2 <3 a<b"));
-    CHECK_EQ(xmlLeafValues("<a><b>1</b></a>", "Body"), std::string("1")); // ohne Body: alles
+    CHECK_EQ(xmlLeafValues("<a><b>1</b></a>", "Body"), std::string("1")); // without Body: everything
     CHECK_EQ(stripHttpVersion("HTTP/1.1 404 Not Found"), std::string_view("404 Not Found"));
     CHECK_EQ(stripHttpVersion("200"), std::string_view("200"));
     CHECK(looksLikeXml("\xEF\xBB\xBF  \r\n<?xml"));
@@ -888,7 +888,7 @@ static void testEfSoap() {
     CHECK_EQ(m.size(), std::size_t(6));
     CHECK_EQ(makeFileTag("EfConnector1.log"), std::string("EfConnector1"));
 
-    // Zeile = Zeile des <Log>-Elements der Abfrage
+    // Line = line of the <Log> element of the request
     CHECK_EQ(fieldOf(m, 4, Field::Function), std::string("FindSubjekt"));
     CHECK_EQ(fieldOf(m, 4, Field::Message), std::string("1 13 K-100001"));
     CHECK_EQ(fieldOf(m, 4, Field::Time), std::string("2026-12-03 14:31:16.565"));
@@ -901,13 +901,13 @@ static void testEfSoap() {
     CHECK(byLine(m, 4)->hasDuration && byLine(m, 4)->duration == 0.01);
     CHECK(byLine(m, 4)->timeKey > 0);
 
-    // Entities in Argumenten, "0,03" -> 0.03, SOAP-Fault -> ERROR
+    // Entities in arguments, "0,03" -> 0.03, SOAP fault -> ERROR
     CHECK_EQ(fieldOf(m, 16, Field::Message), std::string("1 12 Muster & Co Bahnhofstrasse*"));
     CHECK_EQ(fieldOf(m, 16, Field::Duration), std::string("0.03"));
     CHECK_EQ(fieldOf(m, 16, Field::Status), std::string("Fault"));
     CHECK(byLine(m, 16)->level == Level::Error);
 
-    // Abfrage ohne Antwort (naechste Abfrage folgt) und laufende Abfrage am Dateiende
+    // Request without response (next request follows) and running request at the end of the file
     CHECK_EQ(fieldOf(m, 22, Field::Function), std::string("GetObjektzuord"));
     CHECK_EQ(fieldOf(m, 22, Field::Status), std::string("No response"));
     CHECK(byLine(m, 22)->level == Level::Warning);
@@ -918,7 +918,7 @@ static void testEfSoap() {
     CHECK_EQ(m.levelCounts()[Level::Warning], std::size_t(2));
     CHECK_EQ(m.levelCounts()[Level::Error], std::size_t(1));
 
-    // Detailtexte
+    // Detail texts
     auto args = efArgumentsText(*byLine(m, 4));
     CHECK_EQ(args.substr(0, args.find('\n')),
              std::string("<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\" "
@@ -932,7 +932,7 @@ static void testEfSoap() {
     CHECK(det.find("URL: http://localhost:8092/BasisService") != std::string::npos);
     CHECK(det.find("(line 7)") != std::string::npos);
 
-    // Sicht: Spalten, Suche auch in den Antworten, Operation-Filter
+    // View: columns, search in the responses too, operation filter
     LogView v(m);
     v.rebuild();
     CHECK_EQ(v.size(), std::size_t(6));
@@ -944,7 +944,7 @@ static void testEfSoap() {
     CHECK_EQ(columnTitle(Column::Duration, LogFormat::EfSoap), std::string_view("Duration (s)"));
     CHECK_EQ(columnTitle(Column::Function), std::string_view("Function"));
     FilterState f = FilterState::defaults();
-    f.search = "musterhausen";             // nur in der Antwort von Zeile 4
+    f.search = "musterhausen";             // only in the response of line 4
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(1));
     CHECK_EQ(v.cellText(0, Column::Line), std::string("4"));
@@ -966,7 +966,7 @@ static void testEfRest() {
     CHECK(m.format() == LogFormat::EfRest);
     CHECK_EQ(m.size(), std::size_t(4));
 
-    // Antwort ohne Abfrage (Log-Anfang fehlt)
+    // Response without request (start of the log missing)
     CHECK_EQ(fieldOf(m, 4, Field::Function), std::string(""));
     CHECK_EQ(fieldOf(m, 4, Field::Status), std::string("200 OK"));
     CHECK_EQ(fieldOf(m, 4, Field::Duration), std::string("0.14"));
@@ -998,7 +998,7 @@ static void testEfRest() {
                          "        \"Leer\": {}\n"
                          "    }\n"
                          "]"));
-    // JSON im XML ist escaped (&lt;), Strings mit \" bleiben intakt
+    // JSON inside XML is escaped (&lt;), strings with \" stay intact
     CHECK(efResultsText(*byLine(m, 13)).find("\"Name\": \"Muster \\\"Haus\\\" <A>\",") != std::string::npos);
     CHECK(efResultsText(*byLine(m, 13)).find("\"Werte\": [\n            1,\n            2.5,\n            -3e2\n") !=
           std::string::npos);
@@ -1027,8 +1027,8 @@ static void testEfRest() {
     CHECK(parseFilterColumnKey("method") == FilterColumn::Method);
 }
 
-// Byteweise/stueckweise eingespeist muss dasselbe herauskommen; vorlaeufige Eintraege
-// werden dabei ueber Batch::updates ersetzt.
+// Fed byte by byte or in pieces, the result must be the same; provisional entries
+// are replaced through Batch::updates on the way.
 static std::vector<LogEntry> feedEf(std::string_view bytes, std::size_t chunk, std::size_t* updates = nullptr) {
     SourceReader r("mem.log", "mem", 0);
     std::vector<LogEntry> all;
@@ -1097,11 +1097,11 @@ static void testEfTailing() {
     };
     auto r = pump();
     CHECK_EQ(doc.model().size(), std::size_t(0));
-    CHECK(doc.model().format() == LogFormat::Tsv);  // noch unbekannt
+    CHECK(doc.model().format() == LogFormat::Tsv);  // not known yet
 
     writeAll(p, req.substr(40), true);
     r = pump();
-    CHECK_EQ(r.added, std::size_t(1));                // laufender Aufruf sofort sichtbar
+    CHECK_EQ(r.added, std::size_t(1));                // running call visible right away
     CHECK(doc.model().format() == LogFormat::EfRest);
     CHECK_EQ(doc.view().size(), std::size_t(1));
     CHECK_EQ(doc.view().cellText(0, Column::Status), std::string("No response"));
@@ -1109,7 +1109,7 @@ static void testEfTailing() {
     CHECK_EQ(efArgumentsText(doc.view()[0]), std::string("POST basis/subjekt\n\n{\n    \"Name\": \"A&B\"\n}"));
     CHECK_EQ(doc.model().levelCounts()[Level::Warning], std::size_t(1));
 
-    // Warnungen ausblenden: nach dem Update ist der Eintrag ein Fehler und wieder sichtbar
+    // Hide warnings: after the update the entry is an error and visible again
     FilterState f = FilterState::defaults();
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("WARNING");
     doc.setFilter(f);
@@ -1117,8 +1117,8 @@ static void testEfTailing() {
 
     writeAll(p, rsp, true);
     {
-        // Nur die Antwort kam dazu: Batch ohne neue Eintraege, aber mit Update -> muss
-        // trotzdem zugestellt werden (Watcher verwirft sonst leere Batches)
+        // Only the response arrived: batch without new entries, but with an update -> must
+        // still be delivered (the Watcher drops empty batches otherwise)
         auto b = doc.model().reader(0).readNew();
         CHECK(b.entries.empty());
         CHECK_EQ(b.updates.size(), std::size_t(1));
@@ -1145,7 +1145,7 @@ static void testEfTailing() {
 }
 
 static void testJson() {
-    // Versionsmarke, wie tools/WriteBuildInfo.ps1 sie schreibt (PowerShell 5.1: mit BOM)
+    // Version stamp as tools/WriteBuildInfo.ps1 writes it (PowerShell 5.1: with BOM)
     std::string err;
     auto marker = json::parse("\xEF\xBB\xBF{\r\n    \"version\":  \"1.0.0.57\",\r\n    \"branch\":  \"master\",\r\n"
                               "    \"dirty\":  false,\r\n    \"linkTime\":  1796318400,\r\n"
@@ -1157,10 +1157,10 @@ static void testJson() {
         CHECK_EQ(marker->getNumber("linkTime"), 1796318400.0);
         CHECK_EQ(marker->getBool("dirty", true), false);
         CHECK_EQ(marker->getString("missing", "x"), std::string("x"));
-        CHECK_EQ(marker->getNumber("version", -1), -1.0); // falscher Typ -> Vorgabe
+        CHECK_EQ(marker->getNumber("version", -1), -1.0); // wrong type -> default
     }
 
-    // pCloud-Antwort: Pfade durch Objekte und Arrays, Escapes
+    // pCloud answer: paths through objects and arrays, escapes
     auto pc = json::parse(R"({"result":0,"hosts":["c1.pcloud.com","c2"],"path":"\/x\/LogViewer.exe",)"
                           R"("metadata":{"isfolder":true,"contents":[{"name":"x64","isfolder":true},)"
                           R"({"name":"Grüße 😀","fileid":12345678901}]}})");
@@ -1177,20 +1177,20 @@ static void testJson() {
         CHECK(contents && contents->isArray() && contents->size() == 2);
     }
 
-    // Ungueltiges
+    // Invalid
     CHECK(!json::parse("{\"a\":1,}", &err));
     CHECK(err.find("at byte") != std::string::npos);
     CHECK(!json::parse("[1 2]"));
     CHECK(!json::parse("\"open"));
     CHECK(!json::parse("{} x"));
     CHECK(!json::parse(""));
-    CHECK(!json::parse(std::string(100, '[') + std::string(100, ']'))); // zu tief verschachtelt
+    CHECK(!json::parse(std::string(100, '[') + std::string(100, ']'))); // nested too deeply
     auto num = json::parse("-1.5e3");
     CHECK(num && num->getNumber("") == -1500.0);
 }
 
 static void testSelection() {
-    // TSV-Felder: nur mit Tab/Zeilenumbruch/Anfuehrungszeichen quotieren
+    // TSV fields: quote only with tab/line break/quote
     CHECK_EQ(tsvField("plain text"), std::string("plain text"));
     CHECK_EQ(tsvField("a\tb"), std::string("\"a\tb\""));
     CHECK_EQ(tsvField("say \"hi\""), std::string("\"say \"\"hi\"\"\""));
@@ -1207,7 +1207,7 @@ static void testSelection() {
 
     Selection s;
     CHECK(s.empty());
-    // Klick auf Zeile 2, ziehen bis 5, zurueck bis 3: Bereich schrumpft wieder
+    // Click on row 2, drag to 5, back to 3: the range shrinks again
     s.beginRange(v, 2, Column::Line, false);
     s.setRange(v, 2, kAllColumns);
     CHECK_EQ(s.entryCount(), std::size_t(1));
@@ -1216,12 +1216,12 @@ static void testSelection() {
     s.setRange(v, 3, kAllColumns);
     CHECK_EQ(s.entryCount(), std::size_t(2));
     CHECK(s.contains(v.entryAt(2)) && s.contains(v.entryAt(3)) && !s.contains(v.entryAt(4)));
-    // Ziehen nach oben ueber den Anker hinaus
+    // Drag upwards beyond the anchor
     s.setRange(v, 0, kAllColumns);
     CHECK_EQ(s.entryCount(), std::size_t(3));
     CHECK(!s.contains(v.entryAt(3)));
 
-    // Strg+Klick auf Zeile 8 und Strg+Umschalt bis 9: zweiter Block
+    // Ctrl+click on row 8 and Ctrl+Shift to 9: second block
     s.beginRange(v, 8, Column::Line, true);
     s.setRange(v, 8, kAllColumns);
     s.setRange(v, 9, kAllColumns);
@@ -1234,20 +1234,20 @@ static void testSelection() {
     CHECK_EQ(st.cells, std::size_t(15));
     CHECK(st.earliest && st.latest && st.span >= 0);
 
-    // Strg+Klick auf Selektiertes waehlt ab
+    // Ctrl+click on a selected one deselects
     s.beginRange(v, 1, Column::Line, true, true);
     s.setRange(v, 1, kAllColumns);
     CHECK_EQ(s.entryCount(), std::size_t(4));
     CHECK_EQ(s.stats(v, cols, false).blocks, std::size_t(3));
 
-    // Selektion haengt an Eintraegen: uebersteht Neusortieren
+    // The selection belongs to entries: survives re-sorting
     const auto e8 = v.entryAt(8);
     s.commit();
     v.setSort({Column::Time, true});
     CHECK(s.contains(e8));
     CHECK_EQ(s.stats(v, cols, false).rows, std::size_t(4));
 
-    // Filtern entfernt Unsichtbares
+    // Filtering removes what is invisible
     auto f = FilterState::defaults();
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
     v.setFilter(f);
@@ -1256,7 +1256,7 @@ static void testSelection() {
     v.setFilter(FilterState::defaults());
     v.setSort({Column::Time, false});
 
-    // Kopieren: Zeilen mit allen Spalten, optional mit Kopf
+    // Copy: rows with all columns, optionally with header
     s.clear();
     s.beginRange(v, 0, Column::Line, false);
     s.setRange(v, 1, kAllColumns);
@@ -1267,7 +1267,7 @@ static void testSelection() {
     tsv = s.toTsv(v, cols, false, true, LogFormat::Tsv);
     CHECK_EQ(tsv.substr(0, tsv.find("\r\n")), std::string("Line\tTime\tLevel"));
 
-    // Zellen: Rechteck Zeile 0..1 x Time..Level, dazu eine einzelne Zelle (Zeile 3, Line)
+    // Cells: rectangle row 0..1 x Time..Level, plus a single cell (row 3, Line)
     s.clear();
     const ColumnMask tl = static_cast<ColumnMask>(columnBit(Column::Time) | columnBit(Column::Level));
     s.beginRange(v, 0, Column::Time, false);
@@ -1283,13 +1283,13 @@ static void testSelection() {
     CHECK_EQ(tsv, "Line\tTime\tLevel\r\n\t" + v.cellText(0, Column::Time) + "\t" + v.cellText(0, Column::Level) +
                       "\r\n\t" + v.cellText(1, Column::Time) + "\t" + v.cellText(1, Column::Level) + "\r\n" +
                       v.cellText(3, Column::Line) + "\t\t");
-    // nur eine Spalte selektiert -> nur diese kopieren
+    // only one column selected -> copy only that one
     s.clear();
     s.beginRange(v, 0, Column::Time, false);
     s.setRange(v, 2, columnBit(Column::Time));
     tsv = s.toTsv(v, cols, true, false, LogFormat::Tsv);
     CHECK_EQ(tsv, v.cellText(0, Column::Time) + "\r\n" + v.cellText(1, Column::Time) + "\r\n" + v.cellText(2, Column::Time));
-    // Zellen abwaehlen per Strg+Klick
+    // Deselect cells by Ctrl+click
     s.beginRange(v, 1, Column::Time, true, true);
     s.setRange(v, 1, columnBit(Column::Time));
     CHECK_EQ(s.entryCount(), std::size_t(2));
@@ -1297,7 +1297,7 @@ static void testSelection() {
 }
 
 int main(int argc, char** argv) {
-    // Testdaten: Argument, sonst LV_TEST_DATA (CMake), sonst "data" neben der EXE (VS-Projekt kopiert sie dorthin)
+    // Test data: argument, otherwise LV_TEST_DATA (CMake), otherwise "data" next to the EXE (the VS project copies it there)
     if (argc > 1) g_data = argv[1];
 #ifdef LV_TEST_DATA
     else g_data = LV_TEST_DATA;

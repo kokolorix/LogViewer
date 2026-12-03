@@ -1,7 +1,14 @@
+/**
+ * @file FilterPopup.h
+ * @brief Excel-like value filter popup for a column (like _cfOpen in the HTML viewer).
+ *
+ * Search field, "(All)", checkbox list with frequency, OK/Cancel. It closes
+ * on focus loss (= cancel), as a dropdown does, and destroys itself; the
+ * caller holds no pointer that could dangle and learns the result through
+ * the callbacks.
+ */
+
 #pragma once
-// Excel-artiges Wertefilter-Popup fuer eine Spalte (wie _cfOpen im HTML-Viewer):
-// Suchfeld, "(Alles)", Checkbox-Liste mit Haeufigkeit, OK/Abbrechen.
-// Schliesst sich bei Fokusverlust (= Abbrechen). Zerstoert sich selbst.
 
 #include "Util.h"
 #include "core/LogView.h"
@@ -13,12 +20,25 @@
 
 namespace lvw {
 
+/// @brief The value filter popup, see the file description.
 class FilterPopup : public Window<FilterPopup> {
 public:
+    /// Called with the unchecked values (the new exclusion list of the column).
     using OnOk = std::function<void(std::set<std::string> excluded)>;
+    /// Called when the popup is gone, after OK or cancel.
     using OnClosed = std::function<void()>;
 
-    // anchor: Bildschirmrechteck des Header-Buttons. Gibt das Popup-Fenster zurueck.
+    /**
+     * @brief Shows the popup.
+     * @param owner    Main window; the popup is owned by it.
+     * @param anchor   Screen rectangle of the header button; the popup opens below it.
+     * @param title    Column title shown in the popup.
+     * @param values   Values of the column with frequency and current exclusion.
+     * @param font     UI font.
+     * @param onOk     Called with the new exclusion list on OK.
+     * @param onClosed Called when the popup is gone.
+     * @return The popup window.
+     */
     static HWND show(HWND owner, const RECT& anchor, std::wstring title,
                      std::vector<lv::LogView::ValueCount> values, HFONT font, OnOk onOk, OnClosed onClosed);
 
@@ -43,7 +63,7 @@ private:
 
     std::wstring title_;
     std::vector<Item> items_;
-    std::vector<std::size_t> visible_;   // Listenzeile i+1 -> items_[visible_[i]]
+    std::vector<std::size_t> visible_;   ///< List row i+1 -> items_[visible_[i]] (row 0 is "(All)").
     HFONT font_ = nullptr;
     HWND search_ = nullptr, list_ = nullptr, ok_ = nullptr, cancel_ = nullptr;
     bool populating_ = false;

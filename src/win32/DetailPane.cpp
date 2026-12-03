@@ -1,3 +1,8 @@
+/**
+ * @file DetailPane.cpp
+ * @brief Detail pane: content preparation, layout, painting, mouse and keyboard.
+ */
+
 #include "DetailPane.h"
 
 #include "core/EfConnector.h"
@@ -12,11 +17,12 @@ namespace {
 constexpr wchar_t kPaneClass[] = L"LvDetailPane";
 constexpr wchar_t kBodyClass[] = L"LvDetailBody";
 
-// Anzeigetexte: CR, LF, CRLF -> CRLF (DrawText bricht dann korrekt um)
+/// Display texts: CR, LF, CRLF -> CRLF (DrawText then wraps correctly).
 std::wstring multiline(std::string_view s) { return widenMultiline(s); }
 
-// Sehr grosse Antworten nicht komplett zeichnen (DrawText misst bei jedem Layout alles)
+/// Do not paint very large responses completely (DrawText measures everything on every layout).
 constexpr std::size_t kMaxSectionBytes = 512 * 1024;
+/// multiline(), cut at kMaxSectionBytes (without splitting a UTF-8 sequence) with a note.
 std::wstring multilineClipped(const std::string& s) {
     if (s.size() <= kMaxSectionBytes) return multiline(s);
     std::size_t n = kMaxSectionBytes;
@@ -107,7 +113,7 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
     using lv::Field;
 
     const lv::LogFormat fmt = model.source(e.source).format.value_or(lv::LogFormat::Tsv);
-    const bool ef = lv::isEfConnector(fmt) || !e.field(Field::Status).empty();  // Format evtl. noch unbekannt
+    const bool ef = lv::isEfConnector(fmt) || !e.field(Field::Status).empty();  // format possibly not known yet
     title_ = L"Line " + std::to_wstring(e.line) + L" — " + widen(e.field(Field::Time)) + L" — " +
              widen(e.field(ef ? Field::Status : Field::Level));
     if (model.multiFile()) title_ += L" — " + widen(model.source(e.source).tag);
@@ -309,7 +315,7 @@ void DetailPane::relayout() {
         }
         y += zs(8);
         items_.push_back({Item::Body, sec, {0, top, width, y}});
-        y += 1; // Trennlinie
+        y += 1; // separator line
     }
     ReleaseDC(b, dc);
     contentHeight_ = y;
@@ -518,7 +524,7 @@ LRESULT DetailPane::handle(UINT m, WPARAM w, LPARAM l) {
         else if (PtInRect(&mr, p) && onMaximize_) onMaximize_();
         return 0;
     }
-    case WM_LBUTTONDBLCLK: // Doppelklick auf die Titelzeile = maximieren (wie im HTML-Viewer)
+    case WM_LBUTTONDBLCLK: // double-click on the caption = maximise (as in the HTML viewer)
         if (onMaximize_) onMaximize_();
         return 0;
     }
@@ -573,7 +579,7 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSEWHEEL: {
-        // Ctrl+Mausrad: Zoom, behandelt das Hauptfenster
+        // Ctrl+mouse wheel: zoom, handled by the main window
         if (GET_KEYSTATE_WPARAM(w) & MK_CONTROL) return SendMessageW(GetAncestor(b, GA_ROOT), m, w, l);
         UINT lines = 3;
         SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
@@ -627,7 +633,7 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
         if (it && it->kind == Item::StackRow) {
             const auto& f = frames_[static_cast<std::size_t>(it->index)];
             if (!f.file.empty() && open_) open_(f.file, f.line);
-        } else if (it && it->kind == Item::Header) { // Doppelklick = zweimal umschalten -> wieder umschalten
+        } else if (it && it->kind == Item::Header) { // double-click = toggled twice -> toggle again
             collapsed_[static_cast<std::size_t>(it->index)] = !collapsed_[static_cast<std::size_t>(it->index)];
             relayout();
             InvalidateRect(b, nullptr, FALSE);
@@ -648,7 +654,7 @@ void DetailPane::bodyContextMenu(POINT screen) {
     if (!entry_) return;
     POINT p = screen;
     ScreenToClient(body(), &p);
-    // Abschnitt unter dem Cursor bestimmen
+    // Determine the section under the cursor
     int section = -1, frame = -1;
     POINT cp{p.x, p.y + scrollY_};
     for (const auto& it : items_) {

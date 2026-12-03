@@ -1,3 +1,8 @@
+/**
+ * @file Filter.cpp
+ * @brief Filter nodes: text form (writer and parser), display text, tree operations.
+ */
+
 #include "Filter.h"
 
 #include <cctype>
@@ -54,6 +59,7 @@ std::optional<FilterColumn> parseFilterColumnKey(std::string_view s) {
 
 namespace {
 
+/// Column name for describe().
 std::string_view columnLabel(FilterColumn c) {
     switch (c) {
     case FilterColumn::Level:    return "Level";
@@ -67,7 +73,7 @@ std::string_view columnLabel(FilterColumn c) {
     }
 }
 
-// Kuerzt auf hoechstens max Bytes, ohne eine UTF-8-Sequenz zu zerschneiden.
+/// Cuts to at most @p max bytes (plus "…") without splitting a UTF-8 sequence.
 std::string clip(std::string_view s, std::size_t max) {
     if (s.size() <= max) return std::string(s);
     std::size_t n = max;
@@ -75,6 +81,7 @@ std::string clip(std::string_view s, std::size_t max) {
     return std::string(s.substr(0, n)) + "\xE2\x80\xA6"; // …
 }
 
+/// Writes @p s as a quoted string with C-style escapes, as the parser reads it back.
 void quote(std::string& out, std::string_view s) {
     out += '"';
     for (char c : s) {
@@ -90,6 +97,7 @@ void quote(std::string& out, std::string_view s) {
     out += '"';
 }
 
+/// Writes the text form of @p n (prefixes "disabled", "not", then the node).
 void write(std::string& out, const FilterNode& n) {
     if (!n.enabled) out += "disabled ";
     switch (n.kind) {
@@ -122,6 +130,7 @@ void write(std::string& out, const FilterNode& n) {
     }
 }
 
+/// Recursive descent parser of the filter text form; keywords are case-insensitive.
 class Parser {
 public:
     explicit Parser(std::string_view s) : s_(s) {}
@@ -156,7 +165,7 @@ private:
             id += static_cast<char>(std::tolower(static_cast<unsigned char>(s_[p_++])));
         return id;
     }
-    // Nimmt das Schluesselwort nur, wenn es vollstaendig dasteht.
+    // Takes the keyword only if it stands complete ("not" must not match "notes").
     bool keyword(std::string_view kw) {
         std::size_t save = p_;
         if (ident() == kw) return true;
@@ -269,7 +278,7 @@ private:
     std::size_t errPos_ = 0;
 };
 
-// Liefert die Geschwisterliste, in der der Knoten liegt, und (falls vorhanden) die Elterngruppe.
+/// The sibling list the node is in and (if any) its parent group; @c nullptr for an invalid path.
 std::vector<FilterNode>* siblingsOf(std::vector<FilterNode>& rules, const FilterPath& path, FilterNode** parent) {
     *parent = nullptr;
     if (path.empty()) return nullptr;
@@ -342,7 +351,7 @@ bool removeAt(std::vector<FilterNode>& rules, const FilterPath& path) {
     FilterPath parentPath(path.begin(), path.end() - 1);
     if (parent->children.empty()) return removeAt(rules, parentPath);
     if (parent->children.size() == 1) {
-        // op(x) == x; NOT op(x) == NOT x; eine deaktivierte Gruppe deaktiviert auch x
+        // op(x) == x; NOT op(x) == NOT x; a disabled group disables x too
         FilterNode only = std::move(parent->children.front());
         only.negate = only.negate != parent->negate;
         only.enabled = only.enabled && parent->enabled;

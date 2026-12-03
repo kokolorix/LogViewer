@@ -1,13 +1,23 @@
-// lvdump: Kommandozeilen-Frontend fuer den Kern (zum Testen ohne UI).
-//
-//   lvdump [optionen] datei1.log [datei2.log ...]
-//     -s <text>      Volltextsuche          -r            Suchtext ist Regex
-//     -x <Spalte=Wert>  Wert ausschliessen (Spalte: level|process|thread|function|file|status|method)
-//     --all-levels   TRACE nicht ausblenden --asc         aelteste zuerst
-//     --sort <spalte> line|time|level|process|thread|duration|function|message|detail|source|file|status|method
-//     -n <anzahl>    max. Zeilen            --detail <zeile>   Detail + Callstack einer Zeile
-//     -f             Follow (Tailing), Ctrl+C beendet
-//     -e <enc>       Encoding erzwingen (utf-8, 1252, utf-16le, ...)
+/**
+ * @file lvdump.cpp
+ * @brief lvdump: command line front end for the core (testing without UI).
+ *
+ * Exists so the core can be exercised on any platform, including the Linux
+ * builds with ASan/UBSan, and so a log can be searched from a shell or a
+ * script. It uses exactly the classes the UI uses (LogModel, LogView), so a
+ * result in lvdump is the result in the window.
+ *
+ * @verbatim
+   lvdump [options] file1.log [file2.log ...]
+     -s <text>          full-text search       -r                search text is a regex
+     -x <column=value>  exclude a value (column: level|process|thread|function|file|status|method)
+     --all-levels       do not hide TRACE      --asc             oldest first
+     --sort <column>    line|time|level|process|thread|duration|function|message|detail|source|file|status|method
+     -n <count>         max. rows              --detail <line>   detail + callstack of a line
+     -f                 follow (tailing), Ctrl+C ends
+     -e <enc>           force the encoding (utf-8, 1252, utf-16le, ...)
+   @endverbatim
+ */
 
 #include "../src/core/Callstack.h"
 #include "../src/core/EfConnector.h"
@@ -24,10 +34,11 @@ using namespace lv;
 
 namespace {
 
+/// Cuts @p s to @p w bytes for a fixed-width column.
 std::string clip(std::string s, std::size_t w) {
     for (auto& c : s)
         if (c == '\r' || c == '\n' || c == '\t') c = ' ';
-    // grob UTF-8-sicher kuerzen
+    // cut roughly UTF-8-safe
     if (s.size() > w) {
         std::size_t cut = w - 1;
         while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;
@@ -36,6 +47,7 @@ std::string clip(std::string s, std::size_t w) {
     return s;
 }
 
+/// Prints the summary: sources, format, time span, threads, level counts, visible rows.
 void printHeader(const LogModel& m, const LogView& v) {
     std::cout << "Sources:";
     for (std::uint16_t i = 0; i < m.sourceCount(); ++i) {
@@ -52,9 +64,10 @@ void printHeader(const LogModel& m, const LogView& v) {
     std::cout << " | visible " << v.size() << " / " << m.size() << "\n";
 }
 
+/// Prints the rows [from, to) of the view as a fixed-width table.
 void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_t to) {
     if (isEfConnector(m.format())) {
-        // Spalten wie in der Oberflaeche (columnsFor), Breiten fest
+        // columns as in the UI (columnsFor), fixed widths
         auto cols = columnsFor(m.format(), m.multiFile());
         auto width = [](Column c) -> int {
             switch (c) {
@@ -94,6 +107,7 @@ void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_
     }
 }
 
+/// Prints all fields and the parsed callstack of the entry with this line number.
 void printDetail(const LogModel& m, std::uint32_t line) {
     for (const auto& e : m.entries()) {
         if (e.line != line) continue;
@@ -130,6 +144,7 @@ void printDetail(const LogModel& m, std::uint32_t line) {
 
 std::optional<FilterColumn> filterColByName(std::string_view n) { return parseFilterColumnKey(n); }
 
+/// Column for a --sort name.
 std::optional<Column> columnByName(std::string_view n) {
     const char* names[] = {"line", "time", "level", "process", "thread", "duration",
                            "function", "message", "detail", "source", "file", "status", "method"};
@@ -140,6 +155,7 @@ std::optional<Column> columnByName(std::string_view n) {
 
 } // namespace
 
+/// Parses the options, loads, prints; with -f keeps polling and prints new rows.
 int main(int argc, char** argv) {
     LogModel model;
     FilterState filter = FilterState::defaults();

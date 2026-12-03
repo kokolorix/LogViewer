@@ -31,6 +31,10 @@
 .PARAMETER OutputPath
     Path of the generated header.
 
+.PARAMETER DoxygenPath
+    Path of the generated doxygen fragment, which carries PROJECT_NUMBER and
+    is pulled in by LogViewer.dox through @INCLUDE.
+
 .PARAMETER VersionFile
     Text file holding the base version as a single "major.minor.patch" line.
 
@@ -48,7 +52,8 @@
     The script lives in the tools subdirectory, so the defaults below resolve
     against its parent, the repository root. Version.h goes to obj\generated,
     which is ignored by git; both the compiler and the resource compiler
-    find it there through the include path.
+    find it there through the include path. Version.doxyfile goes next to
+    it, LogViewer.dox finds it through @INCLUDE_PATH.
 
     The CMake build does the same with cmake/GenerateVersion.cmake.
 #>
@@ -57,6 +62,7 @@
 param(
     [string] $ProjectDir   = (Split-Path -Parent $PSScriptRoot),
     [string] $OutputPath   = (Join-Path (Split-Path -Parent $PSScriptRoot) 'obj\generated\Version.h'),
+    [string] $DoxygenPath  = (Join-Path (Split-Path -Parent $PSScriptRoot) 'obj\generated\Version.doxyfile'),
     [string] $VersionFile  = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Version.txt'),
 
     [ValidateSet('normal', 'no')]
@@ -334,6 +340,48 @@ function New-VersionHeader
 
 <#
 .SYNOPSIS
+    Builds the content of the doxygen fragment.
+
+.DESCRIPTION
+    Only PROJECT_NUMBER, so the documentation header states which build it
+    was generated from. LogViewer.dox pulls the file in with @INCLUDE after
+    its own PROJECT_NUMBER, and the later assignment wins.
+#>
+function New-DoxygenFragment
+{
+    param(
+        [hashtable] $Version,
+        [hashtable] $Git
+    )
+
+    $versionString = '{0}.{1}.{2}.{3}' -f $Version.Major, $Version.Minor, $Version.Patch, $Git.Count
+
+    $dirtySuffix = ''
+    if ($Git.Dirty)
+    {
+        $dirtySuffix = ' (dirty)'
+    }
+
+    $lines = @(
+        '# Version information for LogViewer.dox.',
+        '#',
+        '# GENERATED FILE - DO NOT EDIT AND DO NOT COMMIT.',
+        '#',
+        '# Written by tools/GenerateVersion.ps1 in the pre-build step and pulled in by',
+        '# LogViewer.dox through "@INCLUDE = Version.doxyfile".',
+        '',
+        # Same shape as the FileDescription in LogViewer.rc, and without
+        # nested parentheses for a dirty build.
+        ('PROJECT_NUMBER         = "{0} - {1}: {2}{3}"' -f `
+            $versionString, $Git.Branch, $Git.Short, $dirtySuffix),
+        ''
+    )
+
+    return (($lines -join "`r`n"))
+}
+
+<#
+.SYNOPSIS
     Writes a file only when its content differs from what is already there.
 
 .OUTPUTS
@@ -364,7 +412,7 @@ function Save-IfChanged
         {
             New-Item -ItemType Directory -Path $directory -Force | Out-Null
         }
-        # ASCII keeps rc.exe and the compiler happy: no byte order mark.
+        # ASCII keeps rc.exe, the compiler and doxygen happy: no byte order mark.
         Set-Content -LiteralPath $Path -Value $Content -Encoding ASCII -NoNewline
     }
     catch
@@ -382,6 +430,7 @@ $baseVersion = Get-BaseVersion -Path $VersionFile
 $gitInfo     = Get-GitInformation -WorkingDirectory $ProjectDir -Untracked $UntrackedFiles
 
 $headerState  = Save-IfChanged -Path $OutputPath  -Content (New-VersionHeader -Version $baseVersion -Git $gitInfo)
+$doxygenState = Save-IfChanged -Path $DoxygenPath -Content (New-DoxygenFragment -Version $baseVersion -Git $gitInfo)
 
 $dirtyState = ''
 if ($gitInfo.Dirty)
@@ -389,11 +438,11 @@ if ($gitInfo.Dirty)
     $dirtyState = ' (dirty)'
 }
 
-Write-Host ('Version {0}.{1}.{2}.{3} from {4}: {5}{6} - Version.h {7}.' -f `
+Write-Host ('Version {0}.{1}.{2}.{3} from {4}: {5}{6} - Version.h {7}, Version.doxyfile {8}.' -f `
     $baseVersion.Major, $baseVersion.Minor, $baseVersion.Patch, $gitInfo.Count, `
-    $gitInfo.Branch, $gitInfo.Short, $dirtyState, $headerState)
+    $gitInfo.Branch, $gitInfo.Short, $dirtyState, $headerState, $doxygenState)
 
-if ($headerState -eq 'failed')
+if ($headerState -eq 'failed' -or $doxygenState -eq 'failed')
 {
     exit 1
 }

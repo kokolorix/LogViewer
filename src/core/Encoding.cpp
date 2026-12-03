@@ -1,3 +1,8 @@
+/**
+ * @file Encoding.cpp
+ * @brief Encoding detection, decoders for UTF-8, UTF-16 and Windows-1252, lower-casing.
+ */
+
 #include "Encoding.h"
 
 #include <algorithm>
@@ -7,6 +12,7 @@ namespace lv {
 
 namespace {
 
+/// Code points of the bytes 0x80..0x9F in Windows-1252 (above 0x9F it equals Latin-1).
 constexpr char32_t kCp1252High[32] = {
     0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
     0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
@@ -14,7 +20,7 @@ constexpr char32_t kCp1252High[32] = {
     0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
 };
 
-// Laenge einer UTF-8-Sequenz anhand des Lead-Bytes, 0 = ungueltig.
+/// Length of a UTF-8 sequence from its lead byte, 0 = invalid (also overlong C0/C1 and > U+10FFFF).
 int utf8SeqLen(unsigned char b) {
     if (b < 0x80) return 1;
     if ((b & 0xE0) == 0xC0) return b >= 0xC2 ? 2 : 0;
@@ -23,9 +29,10 @@ int utf8SeqLen(unsigned char b) {
     return 0;
 }
 
+/// Result of checkUtf8().
 enum class Utf8Check { Valid, Invalid, NoHighBytes };
 
-// Unvollstaendige Sequenz ganz am Ende gilt als gueltig (Stichprobe abgeschnitten).
+/// Validates UTF-8. An incomplete sequence at the very end counts as valid (the sample was cut there).
 Utf8Check checkUtf8(std::string_view s) {
     bool high = false;
     std::size_t i = 0;
@@ -44,6 +51,7 @@ Utf8Check checkUtf8(std::string_view s) {
     return high ? Utf8Check::Valid : Utf8Check::NoHighBytes;
 }
 
+/// Case-insensitive ASCII comparison, for encoding names.
 bool ieq(std::string_view a, std::string_view b) {
     return a.size() == b.size() &&
            std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
@@ -72,7 +80,9 @@ Encoding detectEncoding(std::string_view s) {
     if (s.size() >= 2 && u(0) == 0xFF && u(1) == 0xFE) return Encoding::Utf16LE;
     if (s.size() >= 2 && u(0) == 0xFE && u(1) == 0xFF) return Encoding::Utf16BE;
 
-    // UTF-16 ohne BOM: ASCII-lastiger Text hat jedes zweite Byte = 0.
+    // UTF-16 without BOM: ASCII-heavy text has a zero in every second byte. More
+    // than 40 % zeros on one side and almost none (< 5 %) on the other, so a
+    // binary blob with zeros everywhere does not count.
     if (s.size() >= 4) {
         std::size_t n = std::min<std::size_t>(s.size() & ~std::size_t(1), 4096);
         std::size_t zeroEven = 0, zeroOdd = 0;
@@ -131,7 +141,7 @@ void appendUtf8(char32_t cp, std::string& out) {
 void Decoder::decode(std::string_view bytes, std::string& out) {
     switch (enc_) {
     case Encoding::Ascii: {
-        // Erstes Byte > 0x7F entscheidet endgueltig zwischen UTF-8 und 1252.
+        // The first byte > 0x7F decides once and for all between UTF-8 and 1252.
         auto it = std::find_if(bytes.begin(), bytes.end(),
                                [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
         if (it == bytes.end()) { out.append(bytes); return; }
@@ -156,13 +166,13 @@ void Decoder::decodeUtf8(std::string_view in, std::string& out) {
         pending_.clear();
         in = buf;
     }
-    // Unvollstaendige Sequenz am Ende abschneiden und zurueckhalten.
+    // Cut off an incomplete sequence at the end and keep it for the next call.
     std::size_t keep = 0;
     for (std::size_t back = 1; back <= 3 && back <= in.size(); ++back) {
         auto b = static_cast<unsigned char>(in[in.size() - back]);
-        if ((b & 0xC0) == 0x80) continue;          // Folge-Byte, weiter zurueck
+        if ((b & 0xC0) == 0x80) continue;          // continuation byte, look further back
         int n = utf8SeqLen(b);
-        if (n > static_cast<int>(back)) keep = back; // Lead-Byte ohne alle Folge-Bytes
+        if (n > static_cast<int>(back)) keep = back; // lead byte without all its continuation bytes
         break;
     }
     out.append(in.substr(0, in.size() - keep));
@@ -186,7 +196,7 @@ void Decoder::decodeUtf16(std::string_view in, std::string& out, bool be) {
     while (i + 1 < in.size()) {
         char16_t c = unit(i);
         if (c >= 0xD800 && c <= 0xDBFF) {
-            if (i + 3 >= in.size()) break; // Low-Surrogate fehlt noch
+            if (i + 3 >= in.size()) break; // low surrogate still missing
             char16_t lo = unit(i + 2);
             if (lo >= 0xDC00 && lo <= 0xDFFF) {
                 appendUtf8(0x10000 + ((char32_t(c) - 0xD800) << 10) + (lo - 0xDC00), out);
@@ -220,7 +230,7 @@ void appendLowerUtf8(std::string_view in, std::string& out) {
         if (b >= 'A' && b <= 'Z') {
             out += static_cast<char>(b + 32);
         } else if (b == 0xC3 && i + 1 < in.size()) {
-            // U+00C0..U+00DE (ohne U+00D7 '×') -> +0x20
+            // U+00C0..U+00DE (except U+00D7 '×') -> +0x20
             auto c = static_cast<unsigned char>(in[i + 1]);
             out += static_cast<char>(b);
             out += static_cast<char>((c >= 0x80 && c <= 0x9E && c != 0x97) ? c + 0x20 : c);

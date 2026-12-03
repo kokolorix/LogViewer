@@ -1,3 +1,8 @@
+/**
+ * @file EfConnector.cpp
+ * @brief EfConnector log parsing, request/response mapping and pretty printers.
+ */
+
 #include "EfConnector.h"
 
 #include "Encoding.h"
@@ -10,29 +15,34 @@ namespace lv {
 
 namespace {
 
+/// XML whitespace.
 bool isSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
+/// Strips XML whitespace.
 std::string_view trim(std::string_view s) {
     while (!s.empty() && isSpace(s.front())) s.remove_prefix(1);
     while (!s.empty() && isSpace(s.back())) s.remove_suffix(1);
     return s;
 }
 
+/// Character of an XML name (lenient: every non-ASCII byte counts).
 bool isNameChar(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.' || c == ':' ||
            static_cast<unsigned char>(c) >= 0x80;
 }
 
+/// "soap:Body" -> "Body".
 std::string_view localName(std::string_view qname) {
     auto p = qname.find(':');
     return p == std::string_view::npos ? qname : qname.substr(p + 1);
 }
 
+/// Number of LFs, for the line numbers of the records.
 std::uint32_t countLines(std::string_view s) {
     return static_cast<std::uint32_t>(std::count(s.begin(), s.end(), '\n'));
 }
 
-// Ende eines Tags ab '<' (Position hinter '>'), Anfuehrungszeichen beachtet. npos = unvollstaendig.
+/// End of a tag starting at '<' (position after '>'), quotes respected. npos = incomplete.
 std::size_t tagEnd(std::string_view s, std::size_t lt) {
     char quote = 0;
     for (std::size_t i = lt + 1; i < s.size(); ++i) {
@@ -48,6 +58,7 @@ std::size_t tagEnd(std::string_view s, std::size_t lt) {
     return std::string_view::npos;
 }
 
+/// A parsed start tag: name and attributes (values unescaped).
 struct Tag {
     std::string_view name;
     std::vector<std::pair<std::string_view, std::string>> attrs;
@@ -59,7 +70,7 @@ struct Tag {
     }
 };
 
-// tag = "<name a="1" b='2'>" bzw. "<name/>"
+/// Parses a start tag or an empty-element tag: name and attributes (single or double quotes).
 Tag parseTag(std::string_view tag) {
     Tag t;
     std::size_t i = 1, n = tag.size();
@@ -92,7 +103,7 @@ Tag parseTag(std::string_view tag) {
     return t;
 }
 
-// Position des passenden End-Tags </name> ab `from` (gleichnamige Verschachtelung beachtet).
+/// Position of the matching end tag `</name>` from @p from (nesting of the same name respected).
 std::size_t findClose(std::string_view s, std::string_view name, std::size_t from, std::size_t& closeEnd) {
     std::size_t depth = 0, i = from;
     while ((i = s.find('<', i)) != std::string_view::npos) {
@@ -126,14 +137,16 @@ std::size_t findClose(std::string_view s, std::string_view name, std::size_t fro
     return std::string_view::npos;
 }
 
-// ---------------------------------------------------------- XML-Tokens --
+// ---------------------------------------------------------- XML tokens --
 
+/// A token of the lenient XML tokenizer used by the pretty printer.
 struct Token {
     enum Kind { Open, Close, Empty, Other, Text } kind;
     std::string_view text;
     std::string_view name; // Open/Close/Empty
 };
 
+/// Splits XML into tags and text; never fails (broken rest becomes text).
 std::vector<Token> tokenize(std::string_view s) {
     std::vector<Token> out;
     std::size_t i = 0;
@@ -157,7 +170,7 @@ std::vector<Token> tokenize(std::string_view s) {
             kind = Token::Text;
         } else {
             end = tagEnd(s, i);
-            if (end == std::string_view::npos) { // kaputt: Rest als Text
+            if (end == std::string_view::npos) { // broken: rest as text
                 out.push_back({Token::Text, s.substr(i), {}});
                 break;
             }
@@ -179,11 +192,13 @@ std::vector<Token> tokenize(std::string_view s) {
     return out;
 }
 
+/// Appends trimmed text content.
 void appendText(std::string_view text, std::string& out) {
-    // CDATA unveraendert, sonst Whitespace-Folgen (vom Logger aus Zeilenumbruechen gemacht) belassen
+    // CDATA unchanged; otherwise keep whitespace runs (the logger made them from line breaks)
     out += trim(text);
 }
 
+/// Content of a CDATA section, or unescaped text (in @p tmp).
 std::string_view cdataOrText(std::string_view t, std::string& tmp) {
     t = trim(t);
     if (t.size() >= 12 && t.substr(0, 9) == "<![CDATA[" && t.substr(t.size() - 3) == "]]>") return t.substr(9, t.size() - 12);
@@ -202,7 +217,7 @@ std::string_view formatName(LogFormat f) {
     return {};
 }
 
-// ------------------------------------------------------------ Textformat --
+// ------------------------------------------------------------ Text format --
 
 std::string xmlUnescape(std::string_view s) {
     std::string out;
@@ -253,7 +268,7 @@ std::string prettyXml(std::string_view xml) {
         switch (t.kind) {
         case Token::Open: {
             std::size_t j = i + 1;
-            // <a>text</a> bzw. <a></a> einzeilig
+            // <a>text</a> or <a></a> on one line
             if (j < toks.size() && toks[j].kind == Token::Text && j + 1 < toks.size() &&
                 toks[j + 1].kind == Token::Close && toks[j + 1].name == t.name) {
                 line(t.text, toks[j].text, toks[j + 1].text);
@@ -353,7 +368,7 @@ std::string xmlLeafValues(std::string_view xml, std::string_view after) {
     std::size_t i = 0;
     if (!after.empty()) {
         while (i < toks.size() && !(toks[i].kind == Token::Open && localName(toks[i].name) == after)) ++i;
-        if (i == toks.size()) i = 0; // nicht gefunden: alles
+        if (i == toks.size()) i = 0; // not found: everything
     }
     std::string out, tmp;
     for (; i < toks.size(); ++i) {
@@ -393,7 +408,7 @@ bool EfParser::next(std::string_view text, std::size_t& pos, EfRecord& out) {
     for (;;) {
         std::size_t s = text.find("<Log", pos);
         if (s == std::string_view::npos) {
-            // alles bis auf ein moeglicherweise angefangenes "<Log" verbrauchen
+            // consume everything except a "<Log" that may have only begun
             std::size_t safe = text.size() >= 3 ? text.size() - 3 : 0;
             if (safe > pos) {
                 line_ += countLines(text.substr(pos, safe - pos));
@@ -437,7 +452,7 @@ bool EfParser::next(std::string_view text, std::size_t& pos, EfRecord& out) {
         out.type = open.attr("Typ");
         out.request = out.type == "Abfrage" || out.type == "Request";
 
-        // Kindelemente
+        // child elements
         std::string_view content = text.substr(openEnd, contentEnd - openEnd);
         std::size_t i = 0;
         while ((i = content.find('<', i)) != std::string_view::npos) {
@@ -492,7 +507,7 @@ bool EfParser::next(std::string_view text, std::size_t& pos, EfRecord& out) {
     }
 }
 
-// ------------------------------------------------------------- Eintraege --
+// ---------------------------------------------------------------- Entries --
 
 std::optional<LogFormat> efFormatOf(const EfCall& c) {
     for (const auto* r : {c.request ? &*c.request : nullptr, c.response ? &*c.response : nullptr}) {
@@ -511,7 +526,8 @@ std::array<std::string, kFieldCount> efFields(const EfCall& c) {
     const EfRecord& first = rq ? *rq : *rs;
     const bool rest = efFormatOf(c) == LogFormat::EfRest;
 
-    // "2026-12-03T14:31:16.565+01:00" -> "2026-12-03 14:31:16.565" (Zeitzone weg, sortiert per timeKey)
+    // "2026-12-03T14:31:16.565+01:00" -> "2026-12-03 14:31:16.565" (time zone dropped:
+    // all entries of a log come from one machine, and the key sorts by timeKey)
     std::string t = first.time;
     if (t.size() > 19 && t[10] == 'T') {
         t[10] = ' ';
@@ -567,7 +583,7 @@ std::array<std::string, kFieldCount> efFields(const EfCall& c) {
     }
     at(Field::Level) = error ? "ERROR" : (rs ? "INFO" : "WARNING");
 
-    // Details: URL, Header, Zeilen der beiden <Log>-Elemente
+    // Details: URL, headers, lines of both <Log> elements
     std::string& d = at(Field::Detail);
     auto kv = [&](std::string_view k, std::string_view v) {
         if (v.empty()) return;

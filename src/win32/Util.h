@@ -1,5 +1,12 @@
+/**
+ * @file Util.h
+ * @brief Small Win32 helpers: UTF-8/UTF-16, DPI, GDI RAII, window base class.
+ *
+ * Header-only on purpose: everything here is a few lines, used everywhere
+ * in the UI, and has no state.
+ */
+
 #pragma once
-// Kleine Win32-Helfer: UTF-8/UTF-16, DPI, GDI-RAII, Fenster-Basisklasse.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -16,6 +23,7 @@
 
 namespace lvw {
 
+/// @brief UTF-8 -> UTF-16, at the boundary between the core and the Win32 API.
 inline std::wstring widen(std::string_view s) {
     if (s.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
@@ -24,6 +32,7 @@ inline std::wstring widen(std::string_view s) {
     return w;
 }
 
+/// @brief UTF-16 -> UTF-8, for text going from the UI into the core.
 inline std::string narrow(std::wstring_view w) {
     if (w.empty()) return {};
     int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
@@ -32,7 +41,7 @@ inline std::string narrow(std::wstring_view w) {
     return s;
 }
 
-// Fuer Tabellenzellen: Zeilenumbrueche/Tabs -> Leerzeichen.
+/// @brief For table cells: line breaks and tabs -> blanks, so a multi-line message stays on its row.
 inline std::wstring widenCell(std::string_view s) {
     std::wstring w = widen(s);
     for (auto& c : w)
@@ -40,7 +49,7 @@ inline std::wstring widenCell(std::string_view s) {
     return w;
 }
 
-// Fuer EDIT-Controls: CR, LF und CRLF -> CRLF.
+/// @brief For EDIT controls: CR, LF and CRLF -> CRLF (the only line break an EDIT control shows).
 inline std::wstring widenMultiline(std::string_view s) {
     std::wstring w = widen(s), out;
     out.reserve(w.size() + 16);
@@ -57,14 +66,16 @@ inline std::wstring widenMultiline(std::string_view s) {
     return out;
 }
 
+/// @brief 0xRRGGBB (as in CSS) -> COLORREF, so the colours can be copied from the HTML viewer.
 inline COLORREF hex(unsigned rgb) { return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF); }
 
+/// @brief DPI of a window (per-monitor aware), 96 if unknown.
 inline UINT dpiOf(HWND h) {
     UINT d = h ? GetDpiForWindow(h) : 0;
     return d ? d : 96;
 }
 
-// GDI-Objekt mit automatischem DeleteObject
+/// @brief GDI object with automatic DeleteObject.
 template <class H>
 class GdiObj {
 public:
@@ -84,7 +95,14 @@ private:
     H h_ = nullptr;
 };
 
-// Fensterbasisklasse: T muss `LRESULT handle(UINT, WPARAM, LPARAM)` implementieren.
+/**
+ * @brief Window base class (CRTP): routes the window procedure to a member function.
+ *
+ * T must implement `LRESULT handle(UINT, WPARAM, LPARAM)`. The object pointer
+ * comes in through @c lpCreateParams at @c WM_NCCREATE and is kept in
+ * @c GWLP_USERDATA. After @c WM_NCDESTROY, onFinalDestroy() is called, so a
+ * window can delete itself safely as the very last step.
+ */
 template <class T>
 class Window {
 public:
