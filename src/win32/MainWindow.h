@@ -1,12 +1,18 @@
 #pragma once
 // Hauptfenster: Header-Band (Titel, Zeitspanne, Level-Badges), Toolbar (Suche,
-// Regex, Quell-Chips, Zaehler, Live/Pause), virtuelle Tabelle, Detail-Pane.
+// Regex, Quell-Chips, Zaehler, Live/Pause), Seitenleiste mit den offenen Logs und
+// ihren Filtern, virtuelle Tabelle, Detail-Pane.
+//
+// Jedes offene Log (Doc) hat eigenes Modell, eigene Sicht, eigenen Watcher-Thread und
+// merkt sich Filter, Sortierung, Selektion und Scrollposition. Die Tabelle zeigt immer
+// das aktive Log; model_/view_ zeigen auf dessen Modell/Sicht.
 
 #include "DetailPane.h"
+#include "Sidebar.h"
 #include "Theme.h"
 #include "Util.h"
 #include "Watcher.h"
-#include "core/LogView.h"
+#include "core/Document.h"
 
 #include <shobjidl.h>
 
@@ -23,32 +29,56 @@ public:
     MainWindow();
     ~MainWindow() override;
 
-    bool create(std::vector<std::filesystem::path> files, std::optional<lv::Encoding> forced, int nCmdShow);
+    // merge: alle Dateien als ein zusammengefuehrtes Log oeffnen, sonst je Datei ein Log
+    bool create(std::vector<std::filesystem::path> files, std::optional<lv::Encoding> forced, bool merge, int nCmdShow);
     bool preTranslate(MSG& m);   // Accelerators, Tastaturnavigation im Filter-Popup
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
 
 private:
-    enum class ChipKind { Level, Regex, Source, Pause, Open };
+    enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar };
     struct Chip {
         RECT rc;
         ChipKind kind;
         int index;
     };
-    struct Snapshot {
-        std::optional<std::uint32_t> selected, top;
-        bool atTop = false, atBottom = false;
-    };
+    using Snapshot = lv::ViewAnchor;
     enum class Keep { Anchor, Selection };
+    enum class Open { Separate, Merge, AddToActive };
+    enum class Drag { None, Detail, Sidebar };
+
+    // Offenes Log mit Watcher-Thread
+    struct Doc : lv::LogDocument {
+        using LogDocument::LogDocument;
+        ~Doc() override { watcher.reset(); } // Thread vor dem Modell beenden
+        std::unique_ptr<Watcher> watcher;
+        unsigned generation = 0;
+        std::vector<char> sourceSeen;
+        std::size_t sourcesSeen = 0;
+        ULONGLONG lastFlush = 0, loadStart = 0;
+    };
 
     // Daten
-    void loadFiles(std::vector<std::filesystem::path> files, bool append);
+    Doc* doc() { return static_cast<Doc*>(ws_.active()); }
+    const Doc* doc() const { return static_cast<const Doc*>(ws_.active()); }
+    Doc* docByGeneration(unsigned gen);
+    void openFiles(std::vector<std::filesystem::path> files, Open mode);
+    void startWatcher(Doc& d);
+    void reloadDoc(Doc& d);
+    void closeDoc(unsigned id);
+    void activateDoc(unsigned id);
+    void showActiveDoc();                   // Tabelle, Kopf, Suchfeld auf das aktive Log umstellen
+    void bindActive();                      // model_/view_ setzen
     void onBatch(BatchMsg* msg);
-    void applyFilter(lv::FilterState f);
+    void applyFilter(lv::FilterState f, std::optional<SidebarRef> select = std::nullopt);
     void applySort(lv::SortState s);
     void setPaused(bool p);
     void flushView(const Snapshot& snap);   // gesammelte neue Eintraege in die Tabelle uebernehmen
     bool loading() const;
+    static bool loading(const Doc& d);
     void updateTaskbarProgress();
+    void syncSearchBox();
+    bool paused() const { return doc() && doc()->paused; }
+    const std::string& regexError() const { return doc() ? doc()->regexError() : kNoError; }
     void toggleLevel(lv::Level l);
     bool levelExcluded(lv::Level l) const;
 
@@ -65,6 +95,19 @@ private:
     void onListNotify(NMHDR* hdr, LRESULT& result);
     void contextMenu(POINT screenPt);
     void openFilterPopup(int listColumn);
+
+    // Seitenleiste
+    void setSidebarVisible(bool v);
+    void onSidebarNotify(NMHDR* hdr, LRESULT& result);
+    void sidebarMenu(POINT screenPt, bool fromKeyboard);
+    void onSidebarToggle(const SidebarRef& ref);
+    void deleteSidebarNode(const SidebarRef& ref);
+    void copyFilter(const SidebarRef& ref);
+    void pasteFilter(std::optional<SidebarRef> ref, std::optional<lv::Combine> op);
+    std::optional<lv::FilterNode> clipboardFilter(bool explain);
+    // Filter eines Logs bearbeiten; edit liefert false, wenn sich nichts geaendert hat
+    template <class F> void editFilter(const SidebarRef& ref, F edit, std::optional<SidebarRef> select = std::nullopt);
+    void paintSidebarCaption(HDC dc);
 
     // Detail
     void openDetail();
@@ -83,28 +126,21 @@ private:
 
     // Aktionen
     void copySelection();
-    void openFileDialog();
+    void openFileDialog(Open mode = Open::Separate);
     void openLocation(const std::string& file, int line);
     void openSourceOf(std::uint32_t entry);
     void loadSettings();
     void saveSettings();
 
     // Daten
-    std::vector<std::filesystem::path> files_;
     std::optional<lv::Encoding> forced_;
-    std::unique_ptr<lv::LogModel> model_;
-    std::unique_ptr<lv::LogView> view_;
-    std::unique_ptr<Watcher> watcher_;
+    lv::Workspace ws_;
+    lv::LogModel* model_ = nullptr;   // des aktiven Logs
+    lv::LogView* view_ = nullptr;
     unsigned generation_ = 0;
-    std::size_t sourcesSeen_ = 0;
-    std::vector<char> sourceSeen_;
-    bool paused_ = false;
-    std::optional<std::size_t> pendingFirst_;   // erster Eintrag, der noch nicht in der View ist
-    ULONGLONG lastFlush_ = 0;                    // Drosselung der Tabellen-Updates beim Laden
-    ULONGLONG loadStart_ = 0;
     ITaskbarList3* taskbar_ = nullptr;
     UINT msgTaskbarCreated_ = 0;
-    std::string regexError_;
+    static const std::string kNoError;
 
     // UI
     UINT dpi_ = 96;
@@ -113,6 +149,12 @@ private:
     HWND search_ = nullptr;
     HWND popup_ = nullptr;
     HWND lastFocus_ = nullptr;
+    Sidebar sidebar_;
+    bool sidebarVisible_ = true;
+    int sidebarWidth96_ = 260;
+    bool suppressSearch_ = false;
+    std::optional<SidebarRef> pendingToggle_;      // Checkbox geklickt, wird per Nachricht ausgewertet
+    std::optional<SidebarRef> pendingDelete_;
     DetailPane detail_;
     bool detailOpen_ = false;
     bool detailMax_ = false;                      // Detailbereich ueber die ganze Breite
@@ -122,9 +164,9 @@ private:
     std::vector<lv::Column> listColumns_;                  // ListView-Spalte -> Column
     std::array<int, lv::kColumnCount> colWidth96_{};       // Breiten bei 96 DPI
     std::vector<Chip> chips_;
-    RECT headerRc_{}, toolbarRc_{}, splitRc_{}, countRc_{}, totalRc_{};
+    RECT headerRc_{}, toolbarRc_{}, splitRc_{}, countRc_{}, totalRc_{}, sideCapRc_{}, sideSplitRc_{};
     int hotChip_ = -1;
-    bool dragSplit_ = false;
+    Drag drag_ = Drag::None;
     int dragOffset_ = 0;
     bool suppressSel_ = false;
 };

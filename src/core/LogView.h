@@ -2,6 +2,7 @@
 // Gefilterte + sortierte Sicht auf ein LogModel: liefert die Index-Liste fuer
 // eine virtuelle Tabelle (Win32 LVS_OWNERDATA / QAbstractTableModel / ImGuiListClipper).
 
+#include "Filter.h"
 #include "LogModel.h"
 
 #include <array>
@@ -36,6 +37,9 @@ struct FilterState {
     // Ausgeschlossene Werte je Filterspalte. Bewusst "ausgeschlossen" statt
     // "erlaubt": neue Werte, die beim Tailing auftauchen, sind sichtbar.
     std::array<std::set<std::string>, kFilterColumnCount> excluded;
+    // Zusaetzliche Filterregeln (Seitenleiste: einfuegen, kombinieren), UND-verknuepft
+    // mit Suche und Ausschlusslisten.
+    std::vector<FilterNode> rules;
 
     static FilterState defaults() {   // wie im HTML-Viewer: TRACE ausgeblendet
         FilterState f;
@@ -43,6 +47,21 @@ struct FilterState {
         return f;
     }
 };
+
+// Ein aktiver Teil des Schnellfilters (Suchfeld bzw. Ausschlussliste einer Spalte),
+// damit die Seitenleiste ihn als eigenen Filterknoten zeigen kann.
+struct QuickPart {
+    bool search = false;                       // true: Suchfeld, sonst Spalte `column`
+    FilterColumn column = FilterColumn::Level;
+    friend bool operator==(const QuickPart&, const QuickPart&) = default;
+};
+std::vector<QuickPart> quickParts(const FilterState& f);
+FilterNode quickPartNode(const FilterState& f, QuickPart p);
+void clearQuickPart(FilterState& f, QuickPart p);
+// Schnellfilter als erste Regel uebernehmen (z.B. vor dem Kombinieren); liefert den Index in f.rules.
+std::size_t pinQuickPart(FilterState& f, QuickPart p);
+// Alle aktiven Filter (Schnellfilter + Regeln) als eine AND-Gruppe, z.B. zum Kopieren.
+FilterNode combinedFilter(const FilterState& f);
 
 struct SortState {
     Column column = Column::Time;
@@ -79,6 +98,21 @@ public:
     std::vector<ValueCount> distinctValues(FilterColumn c) const;
 
 private:
+    // Kompilierte Regel: Matcher bzw. Wert-IDs aufgeloest, deaktivierte Knoten entfernt.
+    struct Compiled {
+        FilterNode::Kind kind = FilterNode::Kind::Text;
+        bool negate = false;
+        Combine op = Combine::And;
+        std::unique_ptr<TextMatcher> matcher;
+        FilterColumn column = FilterColumn::Level;
+        const std::set<std::string>* values = nullptr;   // zeigt in filter_.rules
+        std::vector<char> ids;
+        std::vector<Compiled> children;
+    };
+    std::optional<Compiled> compile(const FilterNode& n, std::string& error) const;
+    void resolve(Compiled& c) const;
+    static bool eval(const Compiled& c, const LogEntry& e);
+
     bool accept(const LogEntry& e) const;
     bool less(std::uint32_t a, std::uint32_t b) const;
     void resolveExcluded();
@@ -87,6 +121,7 @@ private:
     FilterState filter_ = FilterState::defaults();
     SortState sort_;
     std::unique_ptr<TextMatcher> matcher_;
+    std::vector<Compiled> rules_;
     std::array<std::vector<char>, kFilterColumnCount> excludedIds_;
     std::vector<std::uint32_t> rows_;
 };

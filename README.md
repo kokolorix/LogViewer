@@ -40,8 +40,10 @@ Der Zielordner lässt sich mit der MSBuild-Eigenschaft `LvDeployDir` überschrei
 ## LogViewer.exe
 
 ```
-LogViewer.exe [-e utf-8|1252|utf-16le] [datei1.log datei2.log ...]
+LogViewer.exe [-e utf-8|1252|utf-16le] [-m|--merge] [datei1.log datei2.log ...]
 ```
+
+Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dateien zu einem Log zusammengeführt (nach Zeit sortiert).
 
 | Taste / Aktion | Wirkung |
 |---|---|
@@ -54,9 +56,35 @@ LogViewer.exe [-e utf-8|1252|utf-16le] [datei1.log datei2.log ...]
 | Rechtsklick | Zeile/Zelle kopieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
 | Level-Badges im Kopf, Quell-Chips | Level bzw. Datei ein-/ausblenden |
 | Live/Pause (Strg+P) | Tabelle einfrieren, neue Einträge sammeln |
-| F5, Strg+O, Drag & Drop (Strg = hinzufügen) | neu laden, öffnen |
+| F5, Strg+O, Drag & Drop | aktives Log neu laden, öffnen (jede Datei als eigenes Log) |
+| Drag & Drop mit Strg, Kontextmenü „Add files to this log…" | Dateien in das aktive Log einmischen |
+| ☰ in der Toolbar, « in der Seitenleiste, Strg+B | Seitenleiste ein-/ausklappen |
+| Klick auf ein Log, Strg+Tab / Strg+Umschalt+Tab | zwischen offenen Logs wechseln |
+| Strg+W | aktives Log schließen |
 
-Spaltenbreiten, Fensterposition und Breite des Detailbereichs liegen unter `HKCU\Software\LogViewer`.
+### Seitenleiste: offene Logs und Filter
+
+Jedes offene Log behält seinen eigenen Zustand: Filter, Suche, Sortierung, Pause, Selektion und Scrollposition. Logs im Hintergrund werden weiter live nachgeladen, der Wechsel ist sofort da.
+
+Unter jedem Log stehen seine aktiven Filter als Kindknoten: die Schnellfilter (Suchfeld, Spaltenfilter, Level-Badges) und zusätzliche Filterregeln, die per Einfügen und Kombinieren entstehen.
+
+| Aktion im Baum | Wirkung |
+|---|---|
+| Checkbox / Leertaste | Filter aus-/einschalten |
+| Entf | Filter entfernen (auf einem Log: Log schließen) |
+| Strg+C | Filter kopieren (auf einem Log: alle Filter als AND-Gruppe) |
+| Strg+V | Filter aus der Zwischenablage zum Log hinzufügen – auch in ein anderes Log |
+| Rechtsklick | Negieren (NOT), „Paste and combine with AND/OR", „Combine with next filter (AND/OR)", AND↔OR umschalten, Gruppe auflösen |
+
+Kombinieren macht aus dem Knoten eine Gruppe (`and(…)` / `or(…)`), Gruppen lassen sich beliebig verschachteln. Ein Schnellfilter wird dabei automatisch zur Regel. Filter landen als lesbarer Text in der Zwischenablage und können auch von Hand geschrieben werden, z. B.:
+
+```
+and(level not in ["TRACE", "DEBUG"], or(text "hotkey", regex "clip(board)?"), not thread in ["19972 (MainThread)"])
+```
+
+Spalten: `level`, `process`, `thread`, `function`, `file`; Blätter: `text "…"` (Volltext wie das Suchfeld), `regex "…"`, `<spalte> in [...]` / `<spalte> not in [...]`; Präfixe `not` und `disabled`.
+
+Spaltenbreiten, Fensterposition, Breite des Detailbereichs sowie Breite und Sichtbarkeit der Seitenleiste liegen unter `HKCU\Software\LogViewer`.
 
 ## lvdump (CLI zum Kern)
 
