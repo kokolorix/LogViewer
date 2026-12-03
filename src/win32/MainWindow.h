@@ -10,6 +10,7 @@
 #include "DetailPane.h"
 #include "Sidebar.h"
 #include "Theme.h"
+#include "Toolbar.h"
 #include "Util.h"
 #include "Watcher.h"
 #include "core/Document.h"
@@ -36,7 +37,7 @@ public:
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
 
 private:
-    enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update, CellMode, CopyHeader };
+    enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update };
     struct Chip {
         RECT rc;
         ChipKind kind;
@@ -121,6 +122,8 @@ private:
     void selectionChanged();
     std::wstring statusText() const;
     void paintStatus(HDC dc);
+    void syncToolbar();                  // Ein/Aus- und Aktiv-Zustand der Knoepfe
+    void toolbarMenu(POINT screenPt);    // Rechtsklick: Beschriftungen ein/aus
 
     // Seitenleiste
     void setSidebarVisible(bool v);
@@ -163,7 +166,7 @@ private:
     std::vector<std::wstring> restartArguments() const; // offene Logs fuer den Neustart nach einem Update
 
     // Aktionen
-    void copySelection(bool invertHeader = false);   // Ctrl+C bzw. Ctrl+Shift+C
+    void copySelection(bool invertHeader = false, bool table = false);   // Ctrl+C bzw. Ctrl+Shift+C
     void openFileDialog(Open mode = Open::Separate);
     void openLocation(const std::string& file, int line);
     void openSourceOf(std::uint32_t entry);
@@ -225,6 +228,8 @@ private:
     bool cellMode_ = false;              // Einstellung: Zellen statt Zeilen selektieren
     bool copyHeader_ = false;            // Einstellung: Spaltenkoepfe mitkopieren
     RECT statusRc_{};
+    Toolbar toolbar_;
+    bool toolbarLabels_ = true;          // Einstellung: Beschriftung neben den Symbolen
 };
 
 } // namespace lvw

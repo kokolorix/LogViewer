@@ -31,6 +31,7 @@ constexpr wchar_t kRegKey[] = L"Software\\LogViewer";
 constexpr int kIdList = 1;
 constexpr int kIdSearch = 2;
 constexpr int kIdSidebar = 3;
+constexpr int kIdToolbar = 4;
 // Aktionen aus Benachrichtigungen des TreeViews: erst danach ausfuehren, weil sie den Baum neu aufbauen
 constexpr UINT kMsgSidebarToggle = WM_APP + 2;   // Checkbox umgeschaltet
 constexpr UINT kMsgSidebarDelete = WM_APP + 3;   // Entf
@@ -514,6 +515,7 @@ void MainWindow::applyFilter(lv::FilterState f, std::optional<SidebarRef> select
     updateHeaderMarkers();
     syncSearchBox();
     sidebar_.rebuild(ws_, select);
+    syncToolbar();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -532,6 +534,7 @@ void MainWindow::setPaused(bool p) {
     d->paused = p;
     if (!p && d->hasPending()) flushView(snapshot());
     sidebar_.updateDoc(*d, true);
+    syncToolbar();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -1187,12 +1190,39 @@ void MainWindow::setCellMode(bool on) {
         const auto cols = displayColumns();
         if (!cols.empty() && std::find(cols.begin(), cols.end(), caretCol_) == cols.end()) caretCol_ = cols.front();
     }
+    syncToolbar();
     selectionChanged();
 }
 
 void MainWindow::setCopyHeader(bool on) {
     copyHeader_ = on;
-    InvalidateRect(hwnd_, &statusRc_, FALSE);
+    syncToolbar();
+}
+
+void MainWindow::syncToolbar() {
+    if (!toolbar_.hwnd()) return;
+    toolbar_.setChecked(IDM_SIDEBAR, sidebarVisible_);
+    toolbar_.setChecked(IDM_DETAIL, detailOpen_);
+    toolbar_.setChecked(IDM_PAUSE, paused());
+    toolbar_.setChecked(IDM_REGEX, view_ && view_->filter().regex);
+    toolbar_.setChecked(IDM_COPY_HEADER, copyHeader_);
+    toolbar_.setChecked(IDM_CELLS, cellMode_);
+    const bool has = doc() != nullptr;
+    for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_DETAIL, IDM_PAUSE, IDM_REGEX, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
+        toolbar_.setEnabled(cmd, has);
+}
+
+void MainWindow::toolbarMenu(POINT pt) {
+    enum { Labels = 1 };
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING | (toolbarLabels_ ? MF_CHECKED : 0), Labels, L"Show labels");
+    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
+    DestroyMenu(m);
+    if (cmd == Labels) {
+        toolbarLabels_ = !toolbarLabels_;
+        toolbar_.setLabels(toolbarLabels_);
+        layout();
+    }
 }
 
 void MainWindow::selectionChanged() {
@@ -1255,24 +1285,7 @@ void MainWindow::paintStatus(HDC target) {
     theme::fillRect(dc, line, theme::kBorder);
     SetBkMode(dc, TRANSPARENT);
 
-    int textRight = statusRc_.right - s(8);
-    for (std::size_t i = 0; i < chips_.size(); ++i) {
-        const Chip& c = chips_[i];
-        if (c.kind != ChipKind::CellMode && c.kind != ChipKind::CopyHeader) continue;
-        textRight = std::min<int>(textRight, c.rc.left - s(8));
-        const bool on = c.kind == ChipKind::CellMode ? cellMode_ : copyHeader_;
-        const bool hot = static_cast<int>(i) == hotChip_;
-        COLORREF fg = theme::kText2, bg = hot ? hex(0xf0f4f8) : theme::kCard, br = theme::kBorder;
-        if (on) { fg = theme::kAccent; bg = theme::kAccentL; br = theme::kAccent; }
-        theme::fillRound(dc, c.rc, bg, br, s(5));
-        SelectObject(dc, fonts_.uiSmallBold);
-        SetTextColor(dc, fg);
-        RECT r = c.rc;
-        const wchar_t* text = c.kind == ChipKind::CellMode ? (on ? L"✓ Cell selection" : L"Cell selection")
-                                                           : (on ? L"✓ Copy with header" : L"Copy with header");
-        DrawTextW(dc, text, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
-    }
-
+    const int textRight = statusRc_.right - s(12);
     SelectObject(dc, fonts_.uiSmall);
     SetTextColor(dc, theme::kText2);
     RECT tr{statusRc_.left + s(12), statusRc_.top + 1, textRight, statusRc_.bottom};
@@ -1355,13 +1368,7 @@ void MainWindow::contextMenu(POINT pt) {
         applyFilter(std::move(f));
         break;
     }
-    case ResetFilters: {
-        lv::FilterState f;
-        f.search = view_->filter().search;
-        f.regex = view_->filter().regex;
-        applyFilter(std::move(f));
-        break;
-    }
+    case ResetFilters: SendMessageW(hwnd_, WM_COMMAND, IDM_RESET_FILTERS, 0); break;
     case OpenSource: openSourceOf(entry); break;
     }
 }
@@ -1783,7 +1790,11 @@ void MainWindow::layout() {
     if (!list_) return;
     RECT rc;
     GetClientRect(hwnd_, &rc);
-    headerRc_ = {0, 0, rc.right, s(54)};
+    // Werkzeugleiste ganz oben, darunter Kopfband und Suchleiste
+    toolbar_.layout(rc.right);
+    syncToolbar();
+    const int tbH = toolbar_.height();
+    headerRc_ = {0, tbH, rc.right, tbH + s(54)};
     toolbarRc_ = {0, headerRc_.bottom, rc.right, headerRc_.bottom + s(44)};
     const int top = toolbarRc_.bottom + 1;
     // Statuszeile unten ueber die ganze Breite
@@ -1792,21 +1803,6 @@ void MainWindow::layout() {
 
     HDC dc = GetDC(hwnd_);
     layoutChips(dc);
-    // Einstellungen als Schalter rechts in der Statuszeile
-    {
-        auto of = SelectObject(dc, fonts_.uiSmallBold);
-        int x = statusRc_.right - s(8);
-        const int ch = s(18), cy = statusRc_.top + 1 + (statusRc_.bottom - statusRc_.top - 1 - ch) / 2;
-        for (auto [kind, text] : {std::pair{ChipKind::CopyHeader, L"\u2713 Copy with header"},
-                                  std::pair{ChipKind::CellMode, L"\u2713 Cell selection"}}) {
-            SIZE sz{};
-            GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &sz);
-            const int w = sz.cx + s(16);
-            chips_.push_back({{x - w, cy, x, cy + ch}, kind, 0});
-            x -= w + s(6);
-        }
-        SelectObject(dc, of);
-    }
     ReleaseDC(hwnd_, dc);
 
     // Suchfeld fuellt den Platz zwischen Seitenleisten-Knopf und den Chips
@@ -1815,8 +1811,7 @@ void MainWindow::layout() {
     for (auto& c : chips_) {
         if (c.kind == ChipKind::Sidebar && c.rc.top >= toolbarRc_.top && c.rc.bottom <= toolbarRc_.bottom)
             searchLeft = c.rc.right + s(8);
-        else if (c.kind != ChipKind::Level && c.kind != ChipKind::Sidebar && c.kind != ChipKind::CellMode &&
-                 c.kind != ChipKind::CopyHeader)
+        else if (c.kind != ChipKind::Level && c.kind != ChipKind::Sidebar)
             chipsLeft = std::min<int>(chipsLeft, c.rc.left);
     }
     chipsLeft = std::min<int>(chipsLeft, countRc_.left);
@@ -1929,15 +1924,12 @@ void MainWindow::layoutChips(HDC dc) {
 
     // --- Toolbar von rechts: Oeffnen, Live/Pause, Zaehler, Quell-Chips, Regex
     const int th = s(28), ty = toolbarRc_.top + (s(44) - th) / 2;
-    // links: Seitenleiste ein-/ausblenden
-    chips_.push_back({{s(14), ty, s(14) + s(34), ty + th}, ChipKind::Sidebar, 0});
     x = rc.right - s(14);
     auto add = [&](ChipKind k, int idx, const std::wstring& t, HFONT f) {
         int w = textW(f, t) + s(24);
         chips_.push_back({{x - w, ty, x, ty + th}, k, idx});
         x -= w + s(8);
     };
-    add(ChipKind::Open, 0, L"Open\u2026", fonts_.uiBold);
     if (updater::updateAvailable()) add(ChipKind::Update, 0, L"\u2B06 Update", fonts_.uiBold);
     std::wstring pauseText = paused() ? L"\u25B6 Resume" : L"\u23F8 Live";
     add(ChipKind::Pause, 0, pauseText, fonts_.uiBold);
@@ -2036,7 +2028,6 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     for (std::size_t i = 0; i < chips_.size(); ++i) {
         const Chip& c = chips_[i];
         if (c.kind == ChipKind::Sidebar && c.index == 1) continue; // in paintSidebarCaption
-        if (c.kind == ChipKind::CellMode || c.kind == ChipKind::CopyHeader) continue; // in paintStatus
         const bool hot = static_cast<int>(i) == hotChip_;
         std::wstring text;
         COLORREF fg = theme::kText2, bg = theme::kCard, br = theme::kBorder;
@@ -2089,9 +2080,6 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             bg = hex(0xe6f4ea);
             br = theme::kGreen;
             break;
-        case ChipKind::CellMode:
-        case ChipKind::CopyHeader:
-            break;
         }
         if (hot && c.kind != ChipKind::Level && bg == theme::kCard) bg = hex(0xf0f4f8);
         theme::fillRound(dc, c.rc, bg, br, s(c.kind == ChipKind::Level ? 18 : 6));
@@ -2112,9 +2100,7 @@ int MainWindow::chipAt(POINT p) const {
 }
 
 void MainWindow::onChip(const Chip& c) {
-    if (!view_ && c.kind != ChipKind::Open && c.kind != ChipKind::Sidebar && c.kind != ChipKind::Update &&
-        c.kind != ChipKind::CellMode && c.kind != ChipKind::CopyHeader)
-        return;
+    if (!view_ && c.kind != ChipKind::Open && c.kind != ChipKind::Sidebar && c.kind != ChipKind::Update) return;
     switch (c.kind) {
     case ChipKind::Level: toggleLevel(static_cast<Level>(c.index)); break;
     case ChipKind::Regex: {
@@ -2140,8 +2126,6 @@ void MainWindow::onChip(const Chip& c) {
     }
     case ChipKind::Sidebar: setSidebarVisible(!sidebarVisible_); break;
     case ChipKind::Update: updater::showDialog(hwnd_); break;
-    case ChipKind::CellMode: setCellMode(!cellMode_); break;
-    case ChipKind::CopyHeader: setCopyHeader(!copyHeader_); break;
     }
 }
 
@@ -2211,6 +2195,7 @@ void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
     SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
     detail_.applyFonts();
     sidebar_.setFont(fonts_.ui);
+    toolbar_.onDpiChanged(fonts_.ui);
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
         ListView_SetColumnWidth(list_, static_cast<int>(i), s(widths96()[static_cast<std::size_t>(listColumns_[i])]));
     if (suggested)
@@ -2225,8 +2210,8 @@ void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
 
 // ============================================================ Aktionen ==
 
-void MainWindow::copySelection(bool invertHeader) {
-    HWND focus = GetFocus();
+void MainWindow::copySelection(bool invertHeader, bool table) {
+    HWND focus = table ? list_ : GetFocus();
     if (isEdit(focus)) {
         SendMessageW(focus, WM_COPY, 0, 0);
         return;
@@ -2339,6 +2324,9 @@ void MainWindow::loadSettings() {
     sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"CellSelection", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         cellMode_ = dw != 0;
+    sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"ToolbarLabels", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
+        toolbarLabels_ = dw != 0;
 }
 
 void MainWindow::saveSettings() {
@@ -2362,6 +2350,8 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"CopyHeader", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = cellMode_ ? 1 : 0;
     RegSetValueExW(key, L"CellSelection", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = toolbarLabels_ ? 1 : 0;
+    RegSetValueExW(key, L"ToolbarLabels", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     WINDOWPLACEMENT wp{sizeof(wp)};
     if (GetWindowPlacement(hwnd_, &wp))
         RegSetValueExW(key, L"Placement", 0, REG_BINARY, reinterpret_cast<const BYTE*>(&wp), sizeof(wp));
@@ -2390,6 +2380,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
         SendMessageW(search_, EM_SETCUEBANNER, TRUE,
                      reinterpret_cast<LPARAM>(L"Search log\u2026 (Ctrl+F, Ctrl+R = regex)"));
+        toolbar_.create(hwnd_, kIdToolbar, fonts_.ui, toolbarLabels_);
         createList();
         sidebar_.create(hwnd_, kIdSidebar, fonts_.ui);
         loadRecent();
@@ -2473,6 +2464,23 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             onSidebarNotify(hdr, r);
             return r;
         }
+        if (toolbar_.hwnd() && hdr->hwndFrom == toolbar_.hwnd()) {
+            if (hdr->code == TBN_DROPDOWN) {
+                // Pfeil neben "Open": zuletzt geoeffnete Logs
+                RECT r = toolbar_.buttonRect(static_cast<WORD>(reinterpret_cast<NMTOOLBARW*>(hdr)->iItem));
+                openMenu({r.left, r.bottom});
+                return TBDDRET_DEFAULT;
+            }
+            if (hdr->code == NM_RCLICK) {
+                POINT p;
+                GetCursorPos(&p);
+                toolbarMenu(p);
+                return TRUE;
+            }
+            LRESULT r = 0;
+            if (toolbar_.onNotify(hdr, r)) return r;
+            break;
+        }
         if (list_ && hdr->hwndFrom == ListView_GetHeader(list_) && hdr->code == HDN_ENDTRACKW)
             InvalidateRect(list_, nullptr, FALSE);
         break;
@@ -2495,6 +2503,16 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         }
         break;
     case WM_COMMAND:
+        if (l && toolbar_.hwnd() && reinterpret_cast<HWND>(l) == toolbar_.hwnd()) {
+            // Knopf der Werkzeugleiste: wie das Tastenkuerzel, aber Kopieren/Alles waehlen immer fuer die Tabelle
+            switch (LOWORD(w)) {
+            case IDM_COPY: copySelection(false, true); break;
+            case IDM_SELECT_ALL: selectAll(); break;
+            default: handle(WM_COMMAND, MAKEWPARAM(LOWORD(w), 0), 0); break;
+            }
+            syncToolbar();   // Ein/Aus-Knoepfe zeigen den tatsaechlichen Zustand
+            return 0;
+        }
         if (LOWORD(w) == kIdSearch && HIWORD(w) == EN_CHANGE) {
             if (suppressSearch_) return 0;
             SetTimer(hwnd_, kTimerSearch, 200, nullptr); // Debounce wie im HTML-Viewer
@@ -2518,6 +2536,15 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         case IDM_CELLS: setCellMode(!cellMode_); return 0;
+        case IDM_COPY_HEADER: setCopyHeader(!copyHeader_); return 0;
+        case IDM_RESET_FILTERS:
+            if (view_) {
+                lv::FilterState f;
+                f.search = view_->filter().search;
+                f.regex = view_->filter().regex;
+                applyFilter(std::move(f));
+            }
+            return 0;
         case IDM_REGEX:
             if (view_) {
                 auto f = view_->filter();

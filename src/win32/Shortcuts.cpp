@@ -23,6 +23,7 @@ constexpr Command kCommands[] = {
     {IDM_COPY_ALT, ShortcutGroup::Table, L"Copy selection with / without header (the other way round)"},
     {IDM_SELECT_ALL, ShortcutGroup::Table, L"Select all rows (cells)"},
     {IDM_CELLS, ShortcutGroup::Table, L"Cell selection on / off"},
+    {IDM_COPY_HEADER, ShortcutGroup::Table, L"Copy with header on / off"},
     {IDM_DETAIL, ShortcutGroup::Detail, L"Show / hide details"},
 };
 
@@ -36,7 +37,7 @@ constexpr KeyBinding kBindings[] = {
     {FVIRTKEY | FCONTROL, 'W', IDM_CLOSE},    {FVIRTKEY | FCONTROL, VK_F4, IDM_CLOSE},
     {FVIRTKEY | FCONTROL, VK_TAB, IDM_NEXT},  {FVIRTKEY | FCONTROL | FSHIFT, VK_TAB, IDM_PREV},
     {FVIRTKEY | FCONTROL | FSHIFT, 'C', IDM_COPY_ALT}, {FVIRTKEY | FCONTROL, 'A', IDM_SELECT_ALL},
-    {FVIRTKEY | FCONTROL | FSHIFT, 'X', IDM_CELLS},
+    {FVIRTKEY | FCONTROL | FSHIFT, 'X', IDM_CELLS},    {FVIRTKEY | FCONTROL | FSHIFT, 'H', IDM_COPY_HEADER},
 };
 
 constexpr OtherKey kOther[] = {
@@ -59,6 +60,7 @@ constexpr OtherKey kOther[] = {
     {ShortcutGroup::Sidebar, L"Right-click", L"Negate, combine, copy, delete"},
     {ShortcutGroup::Detail, L"Double-click on title", L"Maximize / restore"},
     {ShortcutGroup::Detail, L"Double-click on frame", L"Open the source location"},
+    {ShortcutGroup::Mouse, L"Right-click on the toolbar", L"Show / hide the button labels"},
     {ShortcutGroup::Mouse, L"Drop files", L"Open each file as a log"},
     {ShortcutGroup::Mouse, L"Ctrl+Drop files", L"Merge into the current log"},
     {ShortcutGroup::Mouse, L"Double-click on value", L"Column filter: only this value"},
