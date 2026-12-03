@@ -31,7 +31,16 @@ template <class T> int cmp3(T a, T b) { return a < b ? -1 : (b < a ? 1 : 0); }
 
 } // namespace
 
-std::string_view columnTitle(Column c) {
+std::string_view columnTitle(Column c, LogFormat f) {
+    if (isEfConnector(f)) {
+        const bool rest = f == LogFormat::EfRest;
+        switch (c) {
+        case Column::Duration: return "Duration (s)";
+        case Column::Function: return rest ? "Resource" : "Operation";
+        case Column::Message:  return rest ? "Query args" : "Arguments";
+        default: break;
+        }
+    }
     switch (c) {
     case Column::Line:      return "Line";
     case Column::Time:      return "Time";
@@ -44,8 +53,29 @@ std::string_view columnTitle(Column c) {
     case Column::Detail:    return "Details";
     case Column::LogSource: return "Source";
     case Column::File:      return "File";
+    case Column::Status:    return "HTTP status";
+    case Column::Method:    return "Method";
     default:                return "";
     }
+}
+
+std::vector<Column> columnsFor(LogFormat f, bool multiFile) {
+    using C = Column;
+    std::vector<Column> v;
+    switch (f) {
+    case LogFormat::Tsv:
+        v = {C::Line, C::Time, C::Level, C::Process, C::Thread, C::Duration, C::Function, C::Message,
+             C::Detail, C::LogSource};
+        break;
+    case LogFormat::EfSoap:  // wie der HTML-Viewer: Zeile, Thread, Dauer, Operation, Argumente (+ Zeit)
+        v = {C::Line, C::Time, C::Thread, C::Duration, C::Function, C::Message};
+        break;
+    case LogFormat::EfRest:  // Zeile, Thread, Dauer, HTTP-Status, Methode, Ressource, Query (+ Zeit)
+        v = {C::Line, C::Time, C::Thread, C::Duration, C::Status, C::Method, C::Function, C::Message};
+        break;
+    }
+    if (multiFile) v.push_back(C::File);
+    return v;
 }
 
 std::optional<FilterColumn> filterColumnOf(Column c) {
@@ -55,6 +85,8 @@ std::optional<FilterColumn> filterColumnOf(Column c) {
     case Column::Thread:   return FilterColumn::Thread;
     case Column::Function: return FilterColumn::Function;
     case Column::File:     return FilterColumn::Source;
+    case Column::Status:   return FilterColumn::Status;
+    case Column::Method:   return FilterColumn::Method;
     default:               return std::nullopt;
     }
 }
@@ -209,6 +241,8 @@ bool LogView::less(std::uint32_t ia, std::uint32_t ib) const {
     case Column::Detail:    r = cmp(a.field(Field::Detail), b.field(Field::Detail)); break;
     case Column::LogSource: r = cmp(a.field(Field::LogSource), b.field(Field::LogSource)); break;
     case Column::File:      r = cmp(model_.source(a.source).tag, model_.source(b.source).tag); break;
+    case Column::Status:    r = cmp(a.field(Field::Status), b.field(Field::Status)); break;
+    case Column::Method:    r = cmp(a.field(Field::Method), b.field(Field::Method)); break;
     default: break;
     }
     if (r) return r < 0;
@@ -250,8 +284,9 @@ std::optional<std::size_t> LogView::rowOf(std::uint32_t entryIndex) const {
     return std::nullopt;
 }
 
-std::string LogView::cellText(std::size_t row, Column c) const {
-    const LogEntry& e = (*this)[row];
+std::string LogView::cellText(std::size_t row, Column c) const { return cellText((*this)[row], c); }
+
+std::string LogView::cellText(const LogEntry& e, Column c) const {
     switch (c) {
     case Column::Line:      return std::to_string(e.line);
     case Column::Time:      return std::string(e.field(Field::Time));
@@ -264,6 +299,8 @@ std::string LogView::cellText(std::size_t row, Column c) const {
     case Column::Detail:    return std::string(e.field(Field::Detail));
     case Column::LogSource: return std::string(e.field(Field::LogSource));
     case Column::File:      return model_.source(e.source).tag;
+    case Column::Status:    return std::string(e.field(Field::Status));
+    case Column::Method:    return std::string(e.field(Field::Method));
     default:                return {};
     }
 }

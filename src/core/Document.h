@@ -54,7 +54,7 @@ public:
     // Drosselung beim Laden); bei invalidated wird die Sicht sofort neu aufgebaut und
     // der gemerkte Anker verworfen.
     LogModel::ApplyResult apply(std::uint16_t source, SourceReader::Batch&& batch);
-    bool hasPending() const { return pendingFirst_.has_value(); }
+    bool hasPending() const { return pendingFirst_.has_value() || dirty_; }
     std::size_t pendingCount() const { return pendingFirst_ ? model_->size() - *pendingFirst_ : 0; }
     void flush();
 
@@ -73,6 +73,7 @@ private:
     std::unique_ptr<LogModel> model_;
     std::unique_ptr<LogView> view_;
     std::optional<std::size_t> pendingFirst_;
+    bool dirty_ = false;            // Eintraege ersetzt (ApplyResult::updated) -> beim flush() neu aufbauen
     std::string regexError_;
 };
 

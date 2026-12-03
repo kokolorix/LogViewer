@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="EfConnectorLog-html.xslt"?>
+<EfConnectorLog>
+<Log Zeit="2026-12-03T14:31:21.112+01:00" Prozess="6712" Thread="2484" Typ="Antwort">
+  <Dauer>0,14</Dauer>    <RawHeaders Name="Content-Length" Value="309"></RawHeaders>    <RawHeaders Name="Content-Type" Value="application/json"></RawHeaders>    <JSON ResponseCode="200" ResponseText="HTTP/1.1 200 OK">[      {          "Code": 60,          "Bezeichnung": "Anschluss",          "Kurzbezeichnung": null,          "Param2Bezeichnung": "Schlüssel/Hinweis suchen",          "IstGueltig": true      },      {          "Code": 18,          "Bezeichnung": "Bergwerk",          "Tags": [],          "Leer": {}      }  ]</JSON>  
+</Log>
+<Log Zeit="2026-12-03T14:31:21.190+01:00" Prozess="6712" Thread="2484" Typ="Abfrage">
+  <Aufruf Method="GET">helper/range/objekt.objekttyp</Aufruf>    <URL>https://api.example.invalid:8095/connect/api/helper/range/objekt.objekttyp</URL>    <RawHeaders Name="Host" Value="api.example.invalid:8095"></RawHeaders>    <RawHeaders Name="Accept" Value="application/json"></RawHeaders>    <RawHeaders Name="Authorization" Value="Basic dXNlcjpwYXNzd29yZA=="></RawHeaders>  
+</Log>
+<Log Zeit="2026-12-03T14:31:21.331+01:00" Prozess="6712" Thread="2484" Typ="Antwort">
+  <Dauer>0,14</Dauer>    <RawHeaders Name="Content-Length" Value="309"></RawHeaders>    <RawHeaders Name="Content-Type" Value="application/json"></RawHeaders>    <JSON ResponseCode="200" ResponseText="HTTP/1.1 200 OK">[      {          "Code": 60,          "Bezeichnung": "Anschluss",          "Kurzbezeichnung": null,          "Param2Bezeichnung": "Schlüssel/Hinweis suchen",          "IstGueltig": true      },      {          "Code": 18,          "Bezeichnung": "Bergwerk",          "Tags": [],          "Leer": {}      }  ]</JSON>  
+</Log>
+<Log Zeit="2026-12-03T14:31:32.580+01:00" Prozess="6712" Thread="2484" Typ="Abfrage">
+  <Aufruf Method="GET">techanl/zaehlerobjektprojekt?Objekthierarchie=2&amp;ID_Objekt=70&amp;ID_Standort=4</Aufruf>    <URL>https://api.example.invalid:8095/connect/api/techanl/zaehlerobjektprojekt?Objekthierarchie=2&amp;ID_Objekt=70&amp;ID_Standort=4</URL>    <RawHeaders Name="Host" Value="api.example.invalid:8095"></RawHeaders>    <RawHeaders Name="Accept" Value="application/json"></RawHeaders>    <RawHeaders Name="Authorization" Value="Basic dXNlcjpwYXNzd29yZA=="></RawHeaders>  
+</Log>
+<Log Zeit="2026-12-03T14:31:32.736+01:00" Prozess="6712" Thread="2484" Typ="Antwort">
+  <Dauer>0,08</Dauer>    <RawHeaders Name="Content-Length" Value="147"></RawHeaders>    <RawHeaders Name="Content-Type" Value="application/json"></RawHeaders>    <JSON ResponseCode="200" ResponseText="HTTP/1.1 200 OK">[  {      "ID_Objekt": 70,      "ObjektArt": "MFH (Mehrfamilienhaus)",      "Name": "Muster \"Haus\" &lt;A&gt;",      "Werte": [1, 2.5, -3e2]  }  ]</JSON>  
+</Log>
+<Log Zeit="2026-12-03T14:31:33.000+01:00" Prozess="6712" Thread="2484" Typ="Abfrage">
+  <Aufruf Method="GET">basis/subjekt?AI=1&amp;Name=Muster%20Elektro</Aufruf>    <URL>https://api.example.invalid:8095/connect/api/basis/subjekt?AI=1&amp;Name=Muster%20Elektro</URL>    <RawHeaders Name="Host" Value="api.example.invalid:8095"></RawHeaders>    <RawHeaders Name="Accept" Value="application/json"></RawHeaders>    <RawHeaders Name="Authorization" Value="Basic dXNlcjpwYXNzd29yZA=="></RawHeaders>  
+</Log>
+<Log Zeit="2026-12-03T14:31:33.050+01:00" Prozess="6712" Thread="2484" Typ="Antwort">
+  <Dauer>0,05</Dauer>    <RawHeaders Name="Content-Length" Value="36"></RawHeaders>    <RawHeaders Name="Content-Type" Value="application/json"></RawHeaders>    <JSON ResponseCode="404" ResponseText="HTTP/1.1 404 Not Found">{"Message": "Kein Subjekt gefunden"}</JSON>  
+</Log>

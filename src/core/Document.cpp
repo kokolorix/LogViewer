@@ -66,6 +66,7 @@ void LogDocument::reset() {
     setFilter(std::move(filter));
     view_->setSort(sort);
     pendingFirst_.reset();
+    dirty_ = false;
     anchor = {};
 }
 
@@ -75,18 +76,26 @@ LogModel::ApplyResult LogDocument::apply(std::uint16_t source, SourceReader::Bat
         // Eintraege entfernt -> Indizes ungueltig, auch im Pause-Modus neu aufbauen
         view_->rebuild();
         pendingFirst_.reset();
+        dirty_ = false;
         anchor.selected.reset();
         anchor.top.reset();
-    } else if (r.added && !pendingFirst_) {
-        pendingFirst_ = r.firstNew;
+    } else {
+        if (r.added && !pendingFirst_) pendingFirst_ = r.firstNew;
+        if (r.updated) dirty_ = true;
     }
     return r;
 }
 
 void LogDocument::flush() {
-    if (!pendingFirst_) return;
-    view_->appendFrom(*pendingFirst_);
+    if (dirty_) {
+        // Eintraege in place ersetzt: Filter/Sortierung koennen sich geaendert haben.
+        // Eintragsindizes bleiben gueltig, Selektion und Anker also auch.
+        view_->rebuild();
+    } else if (pendingFirst_) {
+        view_->appendFrom(*pendingFirst_);
+    }
     pendingFirst_.reset();
+    dirty_ = false;
 }
 
 bool LogDocument::setFilter(FilterState f) {
@@ -95,6 +104,7 @@ bool LogDocument::setFilter(FilterState f) {
     bool ok = view_->setFilter(std::move(f), &err);
     if (!ok) regexError_ = err.empty() ? "Invalid regex" : err;
     pendingFirst_.reset(); // setFilter baut aus allen Eintraegen neu auf
+    dirty_ = false;
     return ok;
 }
 

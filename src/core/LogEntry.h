@@ -10,20 +10,40 @@ namespace lv {
 // Spalten der Log-Datei (Header: Zeit Prozess Thread LogLevel Duration(ms)
 // Message Function LogSource Detail Callstack). Zuordnung erfolgt ueber den
 // Header-Namen, die Reihenfolge in der Datei ist also egal.
+//
+// EfConnector-Logs (ein Eintrag = Abfrage + Antwort) belegen dieselben Felder:
+// Function = Operation (SOAP) bzw. Ressource (REST), Message = Argumente bzw.
+// Query, Detail = URL und HTTP-Header, Duration = Dauer in Sekunden. Dazu
+// kommen die Felder ab Status, die bei TSV-Logs leer bleiben.
 enum class Field : std::uint8_t {
     Time, Process, Thread, Level, Duration, Message, Function, LogSource, Detail, Callstack,
+    Status,     // REST: "200 OK", SOAP: "Fault"
+    Method,     // REST: GET/POST/...
+    Url,
+    Request,    // Nutzlast der Abfrage (SOAP-Envelope bzw. "GET pfad?query" + Body), unformatiert
+    Response,   // Nutzlast der Antwort (SOAP-Envelope bzw. JSON), unformatiert
     Count
 };
+constexpr std::size_t kTsvFieldCount = static_cast<std::size_t>(Field::Status); // Felder aus TSV-Dateien
 constexpr std::size_t kFieldCount = static_cast<std::size_t>(Field::Count);
 
 enum class Level : std::uint8_t { Unknown, Trace, Debug, Info, Warning, Error, Fatal };
 constexpr std::size_t kLevelCount = 7;
 
 std::string_view levelName(Level l);
+
+// Dateiformat einer Quelle (wird beim Lesen erkannt).
+enum class LogFormat : std::uint8_t {
+    Tsv,      // Tab-separiertes Debug-Log (ClipWatch & Co.)
+    EfSoap,   // EfConnector-Log, SOAP-Variante
+    EfRest,   // EfConnector-Log, REST-Variante
+};
+std::string_view formatName(LogFormat f);
+constexpr bool isEfConnector(LogFormat f) { return f != LogFormat::Tsv; }
 Level parseLevel(std::string_view s);
 
 // Spalten mit Excel-artigem Wertefilter (wie FCOLS im HTML-Viewer).
-enum class FilterColumn : std::uint8_t { Level, Process, Thread, Function, Source, Count };
+enum class FilterColumn : std::uint8_t { Level, Process, Thread, Function, Source, Status, Method, Count };
 constexpr std::size_t kFilterColumnCount = static_cast<std::size_t>(FilterColumn::Count);
 
 struct LogEntry {

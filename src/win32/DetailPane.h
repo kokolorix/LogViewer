@@ -1,6 +1,7 @@
 #pragma once
 // Detailbereich rechts (wie #panel im HTML-Viewer): Titelzeile mit Maximieren/Schliessen,
-// darunter scrollbarer Inhalt mit klappbaren Abschnitten Overview, Message, Detail, Callstack.
+// darunter scrollbarer Inhalt mit klappbaren Abschnitten Overview, Message, Detail, Callstack
+// bzw. bei EfConnector-Logs Overview, Arguments, Details (anfangs zugeklappt), Results.
 // Der Inhalt wird komplett selbst gezeichnet; Doppelklick auf einen Callstack-Frame oeffnet
 // Datei:Zeile im Editor, Rechtsklick bietet Kopieren an.
 
@@ -49,7 +50,7 @@ public:
 private:
     friend class DetailBody;
 
-    enum Section { Overview, Message, Detail, Callstack, SectionCount };
+    enum Section { Overview, Message, Detail, Callstack, Arguments, EfDetails, Results, SectionCount };
     struct Field {
         std::wstring label, value;
         bool badge = false;
@@ -65,6 +66,7 @@ private:
     bool hasSection(int sec) const;
     std::wstring sectionTitle(int sec) const;
     std::wstring sectionText(int sec) const;
+    const std::wstring* textOf(int sec) const;   // reine Textabschnitte, sonst nullptr
     void relayout();
     void updateScroll();
     void scrollTo(int y);
@@ -87,8 +89,10 @@ private:
     std::wstring title_;
     std::vector<Field> overview_;
     std::wstring message_, detail_;
+    std::wstring arguments_, efDetails_, results_;   // EfConnector: formatiertes XML/JSON
     std::vector<lv::StackFrame> frames_;
-    std::array<bool, SectionCount> collapsed_{}; // bleibt beim Wechsel der Zeile erhalten
+    // bleibt beim Wechsel der Zeile erhalten; EfConnector-Details wie im HTML-Viewer anfangs zu
+    std::array<bool, SectionCount> collapsed_{false, false, false, false, false, true, false};
 
     std::vector<Item> items_;
     int contentHeight_ = 0;
