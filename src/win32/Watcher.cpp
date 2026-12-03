@@ -50,10 +50,10 @@ void Watcher::run() {
             msg->source = i;
             msg->batch = model_.reader(i).readNew();
             if (msg->batch.more()) anyMore = true;
-            // Leere Batches nur senden, wenn sie etwas mitteilen (Fehler, Encoding, Reset).
+            // Leere Batches nur senden, wenn sie etwas mitteilen (Fehler, Encoding).
             const bool errorChanged = msg->batch.error != lastError[i];
             lastError[i] = msg->batch.error;
-            if (msg->batch.entries.empty() && !msg->batch.reset && !errorChanged &&
+            if (!msg->batch.hasChanges() && !errorChanged &&
                 (announced[i] || !msg->batch.encoding))
                 continue;
             if (msg->batch.encoding) announced[i] = 1;

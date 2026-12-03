@@ -69,6 +69,7 @@
     <ClCompile Include="..\src\core\LogModel.cpp" />
     <ClCompile Include="..\src\core\LogView.cpp" />
     <ClCompile Include="..\src\core\Callstack.cpp" />
+    <ClCompile Include="..\src\core\EfConnector.cpp" />
     <ClCompile Include="..\src\core\Filter.cpp" />
     <ClCompile Include="..\src\core\Document.cpp" />
     <ClCompile Include="..\src\core\RecentFiles.cpp" />
@@ -79,6 +80,7 @@
     <ClInclude Include="..\src\core\LogModel.h" />
     <ClInclude Include="..\src\core\LogView.h" />
     <ClInclude Include="..\src\core\Callstack.h" />
+    <ClInclude Include="..\src\core\EfConnector.h" />
     <ClInclude Include="..\src\core\Filter.h" />
     <ClInclude Include="..\src\core\Document.h" />
     <ClInclude Include="..\src\core\RecentFiles.h" />

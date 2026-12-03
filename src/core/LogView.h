@@ -14,15 +14,20 @@
 
 namespace lv {
 
-// Anzeigespalten (Reihenfolge wie im HTML-Viewer).
+// Anzeigespalten. Welche davon in welcher Reihenfolge erscheinen, haengt vom Format ab
+// (columnsFor); neue Spalten nur hinten anfuegen (Indizes fuer gespeicherte Breiten).
 enum class Column : std::uint8_t {
     Line, Time, Level, Process, Thread, Duration, Function, Message, Detail, LogSource, File,
+    Status, Method,
     Count
 };
 constexpr std::size_t kColumnCount = static_cast<std::size_t>(Column::Count);
 
-std::string_view columnTitle(Column c);
+// Spaltentitel je Format: bei EfConnector-Logs heisst Function z.B. "Operation" bzw. "Resource".
+std::string_view columnTitle(Column c, LogFormat f = LogFormat::Tsv);
 std::optional<FilterColumn> filterColumnOf(Column c);
+// Sichtbare Spalten in Anzeigereihenfolge; File nur bei zusammengefuehrten Logs.
+std::vector<Column> columnsFor(LogFormat f, bool multiFile);
 
 // Austauschbarer Matcher (std::regex ist langsam; PCRE2/RE2/Hyperscan koennen spaeter hier rein).
 class TextMatcher {
@@ -92,6 +97,7 @@ public:
 
     // Anzeigetext einer Zelle (UTF-8). Line/Duration werden formatiert.
     std::string cellText(std::size_t row, Column c) const;
+    std::string cellText(const LogEntry& e, Column c) const;
 
     // Fuer Filter-Popups: alle Werte einer Spalte (sortiert) mit Haeufigkeit.
     struct ValueCount { std::string value; std::size_t count; bool excluded; };

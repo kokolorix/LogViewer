@@ -26,6 +26,7 @@ add_library(lvcore STATIC
     src/core/LogModel.cpp
     src/core/LogView.cpp
     src/core/Callstack.cpp
+    src/core/EfConnector.cpp
     src/core/Filter.cpp
     src/core/Document.cpp
     src/core/RecentFiles.cpp

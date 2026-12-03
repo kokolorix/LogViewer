@@ -1,6 +1,21 @@
 # LogViewer
 
-Nativer Viewer für Tab-separierte Debug-Logs (Spalten `Zeit Prozess Thread LogLevel Duration(ms) Message Function LogSource Detail Callstack`).
+Nativer Viewer für Tab-separierte Debug-Logs (Spalten `Zeit Prozess Thread LogLevel Duration(ms) Message Function LogSource Detail Callstack`)
+und für EfConnector-Logs (XML, SOAP- und REST-Variante).
+
+## EfConnector-Logs
+
+Das Format wird am Dateiinhalt erkannt (beginnt die Datei mit `<`, ist es ein EfConnector-Log), die Endung ist egal.
+Abfrage und Antwort desselben Threads werden zu einer Zeile zusammengefasst; **Line** ist die Zeile der Abfrage.
+
+| Variante | Spalten | Detailbereich |
+|---|---|---|
+| SOAP | Line, Time, Thread, Duration (s), Operation, Arguments (Blattwerte des Request-Body) | Arguments (Envelope eingerückt), Details (URL, Zeiten), Results (Antwort eingerückt) |
+| REST | Line, Time, Thread, Duration (s), HTTP status, Method, Resource, Query args | Arguments (`GET pfad?query` + Body), Details (URL, Header), Results (JSON eingerückt) |
+
+HTTP-Status ≥ 400 und SOAP-Faults zählen als ERROR, eine Abfrage ohne Antwort als WARNING („No response“).
+Beim Tailing erscheint ein laufender Aufruf sofort als „No response“ und wird ersetzt, sobald die Antwort im Log steht.
+Die Suche durchsucht auch Request- und Response-Inhalte; Status und Methode haben einen Wertefilter im Spaltenkopf.
 
 Architektur und Plan: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md)
 
@@ -52,7 +67,7 @@ Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dat
 | F1 / Systemmenü „About LogViewer" | Version, Branch, Commit, Build-Zeit |
 | ↑ / ↓ | navigieren, Detail folgt |
 | Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen (`LOGVIEWER_EDITOR`, Standard `code -g "{file}:{line}"`) |
-| Spaltenkopf / ▼ im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion, Datei) |
+| Spaltenkopf / ▼ im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
 | Rechtsklick | Zeile/Zelle kopieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
 | Level-Badges im Kopf, Quell-Chips | Level bzw. Datei ein-/ausblenden |
 | Live/Pause (Strg+P) | Tabelle einfrieren, neue Einträge sammeln |
