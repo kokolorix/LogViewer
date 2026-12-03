@@ -43,16 +43,22 @@ LRESULT DetailBody::handle(UINT m, WPARAM w, LPARAM l) {
 
 // ================================================================ Pane ==
 
-HWND DetailPane::create(HWND parent, const theme::Fonts* fonts, OpenLocation open, Action onClose,
-                        Action onMaximize) {
+HWND DetailPane::create(HWND parent, const theme::Fonts* fonts, const theme::Fonts* bodyFonts, OpenLocation open,
+                        Action onClose, Action onMaximize) {
     registerClass(kPaneClass, CS_HREDRAW | CS_VREDRAW, nullptr);
     fonts_ = fonts;
+    bodyFonts_ = bodyFonts;
     open_ = std::move(open);
     onClose_ = std::move(onClose);
     onMaximize_ = std::move(onMaximize);
     CreateWindowExW(0, kPaneClass, L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0, parent, nullptr,
                     GetModuleHandleW(nullptr), this);
     return hwnd_;
+}
+
+void DetailPane::setZoom(int percent) {
+    zoom_ = percent;
+    applyFonts();
 }
 
 void DetailPane::applyFonts() {
@@ -256,11 +262,11 @@ void DetailPane::relayout() {
     items_.clear();
     contentHeight_ = 0;
     HWND b = body();
-    if (!b || !fonts_) return;
+    if (!b || !bodyFonts_) return;
     RECT rc;
     GetClientRect(b, &rc);
-    const int width = std::max<int>(rc.right, s(120));
-    const int pad = s(14), headerH = s(26), rowH = s(19), labelW = s(110);
+    const int width = std::max<int>(rc.right, zs(120));
+    const int pad = zs(14), headerH = zs(26), rowH = zs(19), labelW = zs(110);
 
     HDC dc = GetDC(b);
     auto measure = [&](HFONT f, const std::wstring& text, int w) {
@@ -279,11 +285,11 @@ void DetailPane::relayout() {
         y += headerH;
         if (collapsed_[sec]) { y += 1; continue; }
         int top = y;
-        y += s(8);
+        y += zs(8);
         switch (sec) {
         case Overview:
             for (auto& f : overview_) {
-                int h = f.badge ? rowH : std::max(rowH, measure(fonts_->mono, f.value, width - pad * 2 - labelW) + s(3));
+                int h = f.badge ? rowH : std::max(rowH, measure(bodyFonts_->mono, f.value, width - pad * 2 - labelW) + zs(3));
                 y += h;
             }
             break;
@@ -292,7 +298,7 @@ void DetailPane::relayout() {
         case Arguments:
         case EfDetails:
         case Results:
-            y += measure(fonts_->mono, *textOf(sec), width - pad * 2);
+            y += measure(bodyFonts_->mono, *textOf(sec), width - pad * 2);
             break;
         case Callstack:
             for (std::size_t i = 0; i < frames_.size(); ++i) {
@@ -301,7 +307,7 @@ void DetailPane::relayout() {
             }
             break;
         }
-        y += s(8);
+        y += zs(8);
         items_.push_back({Item::Body, sec, {0, top, width, y}});
         y += 1; // Trennlinie
     }
@@ -364,7 +370,7 @@ void DetailPane::paintTitle(HDC dc) {
 void DetailPane::paintBody(HDC dc, const RECT& client) {
     theme::fillRect(dc, client, theme::kCard);
     SetBkMode(dc, TRANSPARENT);
-    const int pad = s(14), labelW = s(110);
+    const int pad = zs(14), labelW = zs(110);
     const int dy = -scrollY_;
     auto shifted = [&](RECT r) {
         OffsetRect(&r, 0, dy);
@@ -379,11 +385,11 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
         case Item::Header: {
             theme::fillRect(dc, r, static_cast<int>(i) == hotItem_ ? hex(0xcfe0fb) : theme::kAccentL);
             SetTextColor(dc, theme::kAccent);
-            SelectObject(dc, fonts_->uiSmallBold);
+            SelectObject(dc, bodyFonts_->uiSmallBold);
             RECT tr = r;
-            tr.left += s(10);
+            tr.left += zs(10);
             DrawTextW(dc, collapsed_[it.index] ? L"▶" : L"▼", -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-            tr.left += s(16);
+            tr.left += zs(16);
             std::wstring t = sectionTitle(it.index);
             DrawTextW(dc, t.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
             break;
@@ -391,37 +397,37 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
         case Item::Body: {
             RECT line{r.left, r.bottom, r.right, r.bottom + 1};
             theme::fillRect(dc, line, hex(0xe2e8f0));
-            RECT tr{r.left + pad, r.top + s(8), r.right - pad, r.bottom - s(8)};
+            RECT tr{r.left + pad, r.top + zs(8), r.right - pad, r.bottom - zs(8)};
             if (it.index == Overview) {
                 int y = tr.top;
-                const int rowH = s(19);
+                const int rowH = zs(19);
                 for (auto& f : overview_) {
                     RECT lr{tr.left, y, tr.left + labelW, y + rowH};
-                    SelectObject(dc, fonts_->uiSmallBold);
+                    SelectObject(dc, bodyFonts_->uiSmallBold);
                     SetTextColor(dc, theme::kText2);
                     DrawTextW(dc, f.label.c_str(), -1, &lr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
                     if (f.badge) {
                         SIZE sz{};
                         GetTextExtentPoint32W(dc, f.value.c_str(), static_cast<int>(f.value.size()), &sz);
-                        int bh = s(16), bw = std::max<int>(sz.cx + s(14), s(48));
+                        int bh = zs(16), bw = std::max<int>(sz.cx + zs(14), zs(48));
                         RECT b{tr.left + labelW, y + (rowH - bh) / 2, tr.left + labelW + bw, y + (rowH - bh) / 2 + bh};
-                        theme::fillRound(dc, b, f.colors.bg, f.colors.bg, s(6));
+                        theme::fillRound(dc, b, f.colors.bg, f.colors.bg, zs(6));
                         SetTextColor(dc, f.colors.fg);
                         DrawTextW(dc, f.value.c_str(), -1, &b, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
                         y += rowH;
                     } else {
-                        SelectObject(dc, fonts_->mono);
+                        SelectObject(dc, bodyFonts_->mono);
                         SetTextColor(dc, theme::kText1);
-                        RECT vr{tr.left + labelW, y + s(2), tr.right, tr.bottom};
+                        RECT vr{tr.left + labelW, y + zs(2), tr.right, tr.bottom};
                         RECT calc = vr;
                         DrawTextW(dc, f.value.c_str(), -1, &calc,
                                   DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
                         DrawTextW(dc, f.value.c_str(), -1, &vr, DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
-                        y += std::max<int>(rowH, calc.bottom - calc.top + s(3));
+                        y += std::max<int>(rowH, calc.bottom - calc.top + zs(3));
                     }
                 }
             } else if (const std::wstring* text = textOf(it.index)) {
-                SelectObject(dc, fonts_->mono);
+                SelectObject(dc, bodyFonts_->mono);
                 SetTextColor(dc, theme::kText1);
                 const std::wstring& t = *text;
                 DrawTextW(dc, t.c_str(), -1, &tr, DT_WORDBREAK | DT_EDITCONTROL | DT_EXPANDTABS | DT_NOPREFIX);
@@ -431,10 +437,10 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
         case Item::StackRow: {
             const auto& f = frames_[static_cast<std::size_t>(it.index)];
             if (static_cast<int>(i) == hotItem_) theme::fillRect(dc, r, hex(0xf0f4f8));
-            SelectObject(dc, fonts_->mono);
-            RECT nr{r.left + pad, r.top, r.left + pad + s(26), r.bottom};
-            RECT mr{nr.right + s(8), r.top, nr.right + s(8) + s(150), r.bottom};
-            RECT fr{mr.right + s(8), r.top, r.right - pad, r.bottom};
+            SelectObject(dc, bodyFonts_->mono);
+            RECT nr{r.left + pad, r.top, r.left + pad + zs(26), r.bottom};
+            RECT mr{nr.right + zs(8), r.top, nr.right + zs(8) + zs(150), r.bottom};
+            RECT fr{mr.right + zs(8), r.top, r.right - pad, r.bottom};
             const UINT fmt = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
             if (f.number.empty()) {
                 SetTextColor(dc, theme::kText1);
@@ -454,8 +460,8 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
             RECT fnr = fr;
             fnr.right = std::min<LONG>(fr.right, fr.left + sz.cx);
             DrawTextW(dc, fn.c_str(), -1, &fnr, fmt);
-            if (!f.location.empty() && fnr.right + s(12) < fr.right) {
-                RECT lr{fnr.right + s(12), r.top, fr.right, r.bottom};
+            if (!f.location.empty() && fnr.right + zs(12) < fr.right) {
+                RECT lr{fnr.right + zs(12), r.top, fr.right, r.bottom};
                 std::wstring loc = widen(f.location);
                 SetTextColor(dc, f.file.empty() ? theme::kText2 : hex(0x2b6cb0));
                 DrawTextW(dc, loc.c_str(), -1, &lr, (fmt & ~DT_END_ELLIPSIS) | DT_PATH_ELLIPSIS);
@@ -538,7 +544,7 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
         HDC mem = CreateCompatibleDC(dc);
         HBITMAP bmp = CreateCompatibleBitmap(dc, std::max<LONG>(1, rc.right), std::max<LONG>(1, rc.bottom));
         auto ob = SelectObject(mem, bmp);
-        auto of = SelectObject(mem, fonts_->mono);
+        auto of = SelectObject(mem, bodyFonts_->mono);
         paintBody(mem, rc);
         BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
         SelectObject(mem, of);
@@ -554,8 +560,8 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
         GetScrollInfo(b, SB_VERT, &si);
         int y = scrollY_;
         switch (LOWORD(w)) {
-        case SB_LINEUP: y -= s(19); break;
-        case SB_LINEDOWN: y += s(19); break;
+        case SB_LINEUP: y -= zs(19); break;
+        case SB_LINEDOWN: y += zs(19); break;
         case SB_PAGEUP: y -= static_cast<int>(si.nPage); break;
         case SB_PAGEDOWN: y += static_cast<int>(si.nPage); break;
         case SB_THUMBTRACK:
@@ -567,10 +573,12 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSEWHEEL: {
+        // Ctrl+Mausrad: Zoom, behandelt das Hauptfenster
+        if (GET_KEYSTATE_WPARAM(w) & MK_CONTROL) return SendMessageW(GetAncestor(b, GA_ROOT), m, w, l);
         UINT lines = 3;
         SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
         int delta = GET_WHEEL_DELTA_WPARAM(w);
-        scrollTo(scrollY_ - MulDiv(delta, static_cast<int>(lines) * s(19), WHEEL_DELTA));
+        scrollTo(scrollY_ - MulDiv(delta, static_cast<int>(lines) * zs(19), WHEEL_DELTA));
         return 0;
     }
     case WM_SETCURSOR:

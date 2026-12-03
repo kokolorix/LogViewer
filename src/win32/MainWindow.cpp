@@ -14,6 +14,7 @@
 #include <bit>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <thread>
 #include <utility>
 
@@ -577,7 +578,7 @@ void MainWindow::createList() {
                             0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdList)), GetModuleHandleW(nullptr), nullptr);
     SetWindowTheme(list_, L"Explorer", nullptr);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP);
-    SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
+    SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(zoomFonts_.ui.get()), FALSE);
     // Maus und Tastatur fuer die Mehrfachselektion selbst behandeln (Ziehen, Umschalt, Strg, Zellen)
     SetWindowSubclass(list_, &MainWindow::listProc, kListSubclass, reinterpret_cast<DWORD_PTR>(this));
     setupColumns();
@@ -587,8 +588,7 @@ void MainWindow::setupColumns() {
     if (!list_) return;
     // Breiten der aktuellen Spalten sichern
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
-        widths96()[static_cast<std::size_t>(listColumns_[i])] =
-            MulDiv(ListView_GetColumnWidth(list_, static_cast<int>(i)), 96, static_cast<int>(dpi_));
+        widths96()[static_cast<std::size_t>(listColumns_[i])] = unzs(ListView_GetColumnWidth(list_, static_cast<int>(i)));
 
     SendMessageW(list_, WM_SETREDRAW, FALSE, 0);
     while (ListView_DeleteColumn(list_, 0)) {}
@@ -602,7 +602,7 @@ void MainWindow::setupColumns() {
         col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
         col.fmt = (c == Column::Duration ? LVCFMT_RIGHT : LVCFMT_LEFT) |
                   (lv::filterColumnOf(c) ? LVCFMT_SPLITBUTTON : 0);
-        col.cx = s(widths96()[i]);
+        col.cx = zs(widths96()[i]);
         col.pszText = title.data();
         ListView_InsertColumn(list_, static_cast<int>(listColumns_.size()), &col);
         listColumns_.push_back(c);
@@ -722,7 +722,7 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
 
     // ERROR/WARNING: farbiger linker Rand (wie .vr.le / .vr.lw)
     if (e.level == Level::Error || e.level == Level::Fatal || e.level == Level::Warning) {
-        RECT bar{rc.left, rc.top, rc.left + s(3), rc.bottom};
+        RECT bar{rc.left, rc.top, rc.left + zs(3), rc.bottom};
         theme::fillRect(dc, bar, theme::levelColors(e.level).fg);
     }
     // Schreibmarke: Zeile bzw. Zelle
@@ -731,20 +731,20 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
 }
 
 void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) const {
-    const int pad = s(6);
+    const int pad = zs(6);
     RECT tr{cell.left + pad, cell.top, cell.right - pad, cell.bottom};
     if (tr.right <= tr.left) return;
     UINT fmt = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
 
     auto badge = [&](const std::wstring& text, theme::Pair colors, int minW) {
-        SelectObject(dc, fonts_.uiSmallBold);
+        SelectObject(dc, zoomFonts_.uiSmallBold);
         SIZE sz{};
         GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &sz);
-        int w = std::min<int>(std::max<int>(sz.cx + s(12), s(minW)), tr.right - tr.left);
-        int h = s(16);
+        int w = std::min<int>(std::max<int>(sz.cx + zs(12), zs(minW)), tr.right - tr.left);
+        int h = zs(16);
         int top = (cell.top + cell.bottom - h) / 2;
         RECT b{tr.left, top, tr.left + w, top + h};
-        theme::fillRound(dc, b, colors.bg, colors.bg, s(6));
+        theme::fillRound(dc, b, colors.bg, colors.bg, zs(6));
         SetTextColor(dc, colors.fg);
         DrawTextW(dc, text.c_str(), -1, &b, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     };
@@ -773,25 +773,25 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
         return;
     }
     case Column::Line:
-        SelectObject(dc, fonts_.mono);
+        SelectObject(dc, zoomFonts_.mono);
         SetTextColor(dc, theme::kText2);
         break;
     case Column::Time:
-        SelectObject(dc, fonts_.mono);
+        SelectObject(dc, zoomFonts_.mono);
         SetTextColor(dc, theme::kText1);
         break;
     case Column::Duration:
-        SelectObject(dc, fonts_.mono);
+        SelectObject(dc, zoomFonts_.mono);
         SetTextColor(dc, theme::kText1);
         fmt |= DT_RIGHT;
         break;
     case Column::LogSource:
-        SelectObject(dc, fonts_.uiSmall);
+        SelectObject(dc, zoomFonts_.uiSmall);
         SetTextColor(dc, theme::kText2);
         fmt = (fmt & ~DT_END_ELLIPSIS) | DT_PATH_ELLIPSIS;
         break;
     default:
-        SelectObject(dc, fonts_.ui);
+        SelectObject(dc, zoomFonts_.ui);
         SetTextColor(dc, theme::kText1);
         break;
     }
@@ -861,6 +861,11 @@ LRESULT CALLBACK MainWindow::listProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_P
 
 LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
     switch (m) {
+    case WM_MOUSEWHEEL:
+        // Ctrl+Mausrad: Zoom statt Scrollen
+        if (!(GET_KEYSTATE_WPARAM(w) & MK_CONTROL)) return 0;
+        handled = true;
+        return SendMessageW(hwnd_, m, w, l);
     case WM_LBUTTONDOWN: {
         handled = true;
         SetFocus(list_);
@@ -1288,8 +1293,16 @@ void MainWindow::paintStatus(HDC target) {
     theme::fillRect(dc, line, theme::kBorder);
     SetBkMode(dc, TRANSPARENT);
 
-    const int textRight = statusRc_.right - s(12);
+    // rechts: Zoom (Klick: zuruecksetzen)
     SelectObject(dc, fonts_.uiSmall);
+    const std::wstring zoomText = L"Zoom " + std::to_wstring(zoom_) + L"%";
+    SIZE zsz{};
+    GetTextExtentPoint32W(dc, zoomText.c_str(), static_cast<int>(zoomText.size()), &zsz);
+    zoomRc_ = {statusRc_.right - s(12) - zsz.cx, statusRc_.top + 1, statusRc_.right - s(12), statusRc_.bottom};
+    SetTextColor(dc, zoom_ == 100 ? theme::kText2 : theme::kText1);
+    DrawTextW(dc, zoomText.c_str(), -1, &zoomRc_, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+
+    const int textRight = zoomRc_.left - s(24);
     SetTextColor(dc, theme::kText2);
     RECT tr{statusRc_.left + s(12), statusRc_.top + 1, textRight, statusRc_.bottom};
     const std::wstring text = statusText();
@@ -2217,25 +2230,71 @@ void MainWindow::updateTitle() {
 void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
     // Spaltenbreiten in 96-DPI-Einheiten sichern, bevor dpi_ wechselt
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
-        widths96()[static_cast<std::size_t>(listColumns_[i])] =
-            MulDiv(ListView_GetColumnWidth(list_, static_cast<int>(i)), 96, static_cast<int>(dpi_));
+        widths96()[static_cast<std::size_t>(listColumns_[i])] = unzs(ListView_GetColumnWidth(list_, static_cast<int>(i)));
     dpi_ = dpi;
     fonts_.create(dpi_);
-    SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
+    zoomFonts_.create(zoomDpi());
+    SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(zoomFonts_.ui.get()), TRUE);
     SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
     detail_.applyFonts();
     sidebar_.setFont(fonts_.ui);
     toolbar_.onDpiChanged(fonts_.ui);
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
-        ListView_SetColumnWidth(list_, static_cast<int>(i), s(widths96()[static_cast<std::size_t>(listColumns_[i])]));
+        ListView_SetColumnWidth(list_, static_cast<int>(i), zs(widths96()[static_cast<std::size_t>(listColumns_[i])]));
     if (suggested)
         SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
                      suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+    remeasureRows();
+}
+
+void MainWindow::remeasureRows() {
     // Owner-Draw-ListView fragt WM_MEASUREITEM nur bei Groessenaenderung neu ab
     RECT r;
     GetWindowRect(list_, &r);
     SetWindowPos(list_, nullptr, 0, 0, r.right - r.left, r.bottom - r.top + 1, SWP_NOMOVE | SWP_NOZORDER);
     layout();
+}
+
+// ================================================================ Zoom ==
+
+namespace {
+// Stufen wie im Browser; der Zoom ist immer eine davon
+constexpr int kZoomSteps[] = {50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300};
+
+int snapZoom(int percent) {
+    for (int z : kZoomSteps)
+        if (z >= percent) return z;
+    return kZoomSteps[std::size(kZoomSteps) - 1];
+}
+} // namespace
+
+void MainWindow::zoomStep(int steps) {
+    const auto* it = std::find(std::begin(kZoomSteps), std::end(kZoomSteps), zoom_);
+    const int i = static_cast<int>(it - std::begin(kZoomSteps)) + steps;
+    const int last = static_cast<int>(std::size(kZoomSteps)) - 1;
+    setZoom(kZoomSteps[std::clamp(i, 0, last)]);
+}
+
+void MainWindow::setZoom(int percent) {
+    percent = snapZoom(percent);
+    if (percent == zoom_) return;
+    // Spaltenbreiten mit dem alten Zoom in 96-DPI-Einheiten (bei 100 %) sichern
+    for (std::size_t i = 0; i < listColumns_.size(); ++i)
+        widths96()[static_cast<std::size_t>(listColumns_[i])] = unzs(ListView_GetColumnWidth(list_, static_cast<int>(i)));
+    zoom_ = percent;
+    zoomFonts_.create(zoomDpi());
+
+    SendMessageW(list_, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(zoomFonts_.ui.get()), FALSE);
+    for (std::size_t i = 0; i < listColumns_.size(); ++i)
+        ListView_SetColumnWidth(list_, static_cast<int>(i), zs(widths96()[static_cast<std::size_t>(listColumns_[i])]));
+    remeasureRows();
+    if (const int caret = caretRow(); caret >= 0) ListView_EnsureVisible(list_, caret, FALSE);
+    SendMessageW(list_, WM_SETREDRAW, TRUE, 0);
+    RedrawWindow(list_, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+
+    detail_.setZoom(zoom_);
+    InvalidateRect(hwnd_, &statusRc_, FALSE);
 }
 
 // ============================================================ Aktionen ==
@@ -2357,12 +2416,15 @@ void MainWindow::loadSettings() {
     sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"ToolbarLabels", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         toolbarLabels_ = dw != 0;
+    sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"Zoom", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
+        dw >= 25 && dw <= 500)
+        zoom_ = snapZoom(static_cast<int>(dw));
 }
 
 void MainWindow::saveSettings() {
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
-        widths96()[static_cast<std::size_t>(listColumns_[i])] =
-            MulDiv(ListView_GetColumnWidth(list_, static_cast<int>(i)), 96, static_cast<int>(dpi_));
+        widths96()[static_cast<std::size_t>(listColumns_[i])] = unzs(ListView_GetColumnWidth(list_, static_cast<int>(i)));
     HKEY key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegKey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
@@ -2382,6 +2444,8 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"CellSelection", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = toolbarLabels_ ? 1 : 0;
     RegSetValueExW(key, L"ToolbarLabels", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = static_cast<DWORD>(zoom_);
+    RegSetValueExW(key, L"Zoom", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     WINDOWPLACEMENT wp{sizeof(wp)};
     if (GetWindowPlacement(hwnd_, &wp))
         RegSetValueExW(key, L"Placement", 0, REG_BINARY, reinterpret_cast<const BYTE*>(&wp), sizeof(wp));
@@ -2404,6 +2468,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         dpi_ = dpiOf(hwnd_);
         fonts_.create(dpi_);
         loadSettings();
+        zoomFonts_.create(zoomDpi());
         search_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
                                   0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdSearch)), GetModuleHandleW(nullptr),
                                   nullptr);
@@ -2421,12 +2486,14 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             AppendMenuW(sys, MF_STRING, kSysAbout, L"&About LogViewer\tF1");
         }
         detail_.create(
-            hwnd_, &fonts_, [this](const std::string& f, int ln) { openLocation(f, ln); }, [this] { closeDetail(); },
+            hwnd_, &fonts_, &zoomFonts_, [this](const std::string& f, int ln) { openLocation(f, ln); },
+            [this] { closeDetail(); },
             [this] {
                 detailMax_ = !detailMax_;
                 detail_.setMaximized(detailMax_);
                 layout();
             });
+        detail_.setZoom(zoom_);
         layout();
         return 0;
     }
@@ -2469,7 +2536,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_MEASUREITEM: {
         auto* mi = reinterpret_cast<MEASUREITEMSTRUCT*>(l);
         if (mi->CtlType == ODT_LISTVIEW) {
-            mi->itemHeight = static_cast<UINT>(s(26));
+            mi->itemHeight = static_cast<UINT>(zs(26));
             return TRUE;
         }
         break;
@@ -2585,6 +2652,9 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         case IDM_PAUSE: setPaused(!paused()); return 0;
         case IDM_DETAIL: detailOpen_ ? closeDetail() : openDetail(); return 0;
         case IDM_ABOUT: showAbout(); return 0;
+        case IDM_ZOOM_IN: zoomStep(1); return 0;
+        case IDM_ZOOM_OUT: zoomStep(-1); return 0;
+        case IDM_ZOOM_RESET: setZoom(100); return 0;
         case IDM_PASTE: {
             HWND focus = GetFocus();
             if (isEdit(focus)) SendMessageW(focus, WM_PASTE, 0, 0);
@@ -2656,7 +2726,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
                 return TRUE;
             }
-            if (chipAt(p) >= 0) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
+            if (chipAt(p) >= 0 || PtInRect(&zoomRc_, p)) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
         }
         break;
     case WM_MOUSEMOVE: {
@@ -2693,8 +2763,22 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             InvalidateRect(hwnd_, &statusRc_, FALSE);
         }
         return 0;
+    case WM_MOUSEWHEEL:
+        if (GET_KEYSTATE_WPARAM(w) & MK_CONTROL) {
+            // Touchpads liefern Bruchteile von WHEEL_DELTA: sammeln
+            wheelZoom_ += GET_WHEEL_DELTA_WPARAM(w);
+            const int steps = wheelZoom_ / WHEEL_DELTA;
+            wheelZoom_ -= steps * WHEEL_DELTA;
+            if (steps) zoomStep(steps);
+            return 0;
+        }
+        break;
     case WM_LBUTTONDOWN: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (PtInRect(&zoomRc_, p)) {
+            setZoom(100);
+            return 0;
+        }
         if (detailOpen_ && PtInRect(&splitRc_, p)) {
             drag_ = Drag::Detail;
             dragOffset_ = p.x - splitRc_.left;

@@ -25,6 +25,9 @@ constexpr Command kCommands[] = {
     {IDM_CELLS, ShortcutGroup::Table, L"Cell selection on / off"},
     {IDM_COPY_HEADER, ShortcutGroup::Table, L"Copy with header on / off"},
     {IDM_DETAIL, ShortcutGroup::Detail, L"Show / hide details"},
+    {IDM_ZOOM_IN, ShortcutGroup::View, L"Zoom in (table and details)"},
+    {IDM_ZOOM_OUT, ShortcutGroup::View, L"Zoom out"},
+    {IDM_ZOOM_RESET, ShortcutGroup::View, L"Reset zoom to 100%"},
 };
 
 constexpr KeyBinding kBindings[] = {
@@ -38,6 +41,9 @@ constexpr KeyBinding kBindings[] = {
     {FVIRTKEY | FCONTROL, VK_TAB, IDM_NEXT},  {FVIRTKEY | FCONTROL | FSHIFT, VK_TAB, IDM_PREV},
     {FVIRTKEY | FCONTROL | FSHIFT, 'C', IDM_COPY_ALT}, {FVIRTKEY | FCONTROL, 'A', IDM_SELECT_ALL},
     {FVIRTKEY | FCONTROL | FSHIFT, 'X', IDM_CELLS},    {FVIRTKEY | FCONTROL | FSHIFT, 'H', IDM_COPY_HEADER},
+    {FVIRTKEY | FCONTROL, VK_OEM_PLUS, IDM_ZOOM_IN},   {FVIRTKEY | FCONTROL, VK_ADD, IDM_ZOOM_IN},
+    {FVIRTKEY | FCONTROL, VK_OEM_MINUS, IDM_ZOOM_OUT}, {FVIRTKEY | FCONTROL, VK_SUBTRACT, IDM_ZOOM_OUT},
+    {FVIRTKEY | FCONTROL, '0', IDM_ZOOM_RESET},        {FVIRTKEY | FCONTROL, VK_NUMPAD0, IDM_ZOOM_RESET},
 };
 
 constexpr OtherKey kOther[] = {
@@ -60,6 +66,8 @@ constexpr OtherKey kOther[] = {
     {ShortcutGroup::Sidebar, L"Right-click", L"Negate, combine, copy, delete"},
     {ShortcutGroup::Detail, L"Double-click on title", L"Maximize / restore"},
     {ShortcutGroup::Detail, L"Double-click on frame", L"Open the source location"},
+    {ShortcutGroup::View, L"Ctrl+Mouse wheel", L"Zoom in / out"},
+    {ShortcutGroup::View, L"Click on zoom in the status bar", L"Reset zoom to 100%"},
     {ShortcutGroup::Mouse, L"Right-click on the toolbar", L"Show / hide the button labels"},
     {ShortcutGroup::Mouse, L"Drop files", L"Open each file as a log"},
     {ShortcutGroup::Mouse, L"Ctrl+Drop files", L"Merge into the current log"},
@@ -79,6 +87,7 @@ const wchar_t* groupName(ShortcutGroup g) {
     case ShortcutGroup::Table: return L"Table";
     case ShortcutGroup::Sidebar: return L"Sidebar";
     case ShortcutGroup::Detail: return L"Details";
+    case ShortcutGroup::View: return L"View";
     case ShortcutGroup::Mouse: return L"Mouse";
     }
     return L"";
@@ -110,6 +119,11 @@ std::wstring shortcutText(BYTE virt, WORD key) {
         case VK_TAB: t += L"Tab"; break;
         case VK_SPACE: t += L"Space"; break;
         case VK_PAUSE: t += L"Pause"; break;
+        case VK_OEM_PLUS: t += L"+"; break;
+        case VK_OEM_MINUS: t += L"-"; break;
+        case VK_ADD: t += L"Num +"; break;
+        case VK_SUBTRACT: t += L"Num -"; break;
+        case VK_NUMPAD0: t += L"Num 0"; break;
         default: t += L"#" + std::to_wstring(key); break;
         }
     }
