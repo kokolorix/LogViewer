@@ -1,8 +1,9 @@
 // LogViewer – Win32-Einstiegspunkt
 //
-//   LogViewer.exe [-e <encoding>] [datei1.log datei2.log ...]
+//   LogViewer.exe [-e <encoding>] [-m] [datei1.log datei2.log ...]
 //
-// Mehrere Dateien werden nach Zeit zusammengefuehrt; neue Eintraege laufen live ein.
+// Jede Datei wird als eigenes Log in der Seitenleiste geoeffnet; mit -m/--merge
+// werden alle Dateien nach Zeit zu einem Log zusammengefuehrt. Neue Eintraege laufen live ein.
 
 #include "MainWindow.h"
 
@@ -15,11 +16,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
     // COM fuer ITaskbarList3 (Fortschritt im Taskleisten-Icon)
     const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
 
-    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
+    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
 
     std::vector<std::filesystem::path> files;
     std::optional<lv::Encoding> forced;
+    bool merge = false;
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
         for (int i = 1; i < argc; ++i) {
@@ -27,6 +29,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
             if ((a == L"-e" || a == L"--encoding") && i + 1 < argc) {
                 lv::Encoding e;
                 if (lv::parseEncodingName(lvw::narrow(argv[++i]), e)) forced = e;
+                continue;
+            }
+            if (a == L"-m" || a == L"--merge") {
+                merge = true;
                 continue;
             }
             files.emplace_back(a);
@@ -37,7 +43,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
     int rc = 1;
     {
         lvw::MainWindow win;
-        if (win.create(std::move(files), forced, nCmdShow)) {
+        if (win.create(std::move(files), forced, merge, nCmdShow)) {
             MSG msg;
             while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
                 if (win.preTranslate(msg)) continue;

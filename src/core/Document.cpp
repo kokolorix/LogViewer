@@ -1,0 +1,152 @@
+#include "Document.h"
+
+#include <algorithm>
+
+namespace lv {
+
+unsigned LogDocument::nextId_ = 1;
+
+bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
+    std::error_code ec;
+    if (std::filesystem::equivalent(a, b, ec)) return true;
+    if (ec) {
+        // Datei (noch) nicht vorhanden: normalisierte Pfade vergleichen
+        auto na = std::filesystem::absolute(a, ec).lexically_normal();
+        auto nb = std::filesystem::absolute(b, ec).lexically_normal();
+        return na == nb;
+    }
+    return false;
+}
+
+LogDocument::LogDocument(std::vector<std::filesystem::path> files, std::optional<Encoding> forced, FilterState filter,
+                         SortState sort)
+    : id_(nextId_++), forced_(forced) {
+    addFiles(files);
+    model_ = std::make_unique<LogModel>();
+    for (const auto& f : files_) model_->addFile(f, forced_);
+    view_ = std::make_unique<LogView>(*model_);
+    setFilter(std::move(filter));
+    view_->setSort(sort);
+}
+
+std::string LogDocument::title() const {
+    std::string t;
+    for (const auto& f : files_) {
+        if (!t.empty()) t += " + ";
+        auto u8 = f.filename().u8string();
+        t.append(u8.begin(), u8.end());
+    }
+    return t;
+}
+
+bool LogDocument::contains(const std::filesystem::path& file) const {
+    return std::any_of(files_.begin(), files_.end(), [&](const auto& f) { return sameFile(f, file); });
+}
+
+bool LogDocument::addFiles(const std::vector<std::filesystem::path>& files) {
+    bool changed = false;
+    for (const auto& f : files) {
+        std::error_code ec;
+        auto abs = std::filesystem::absolute(f, ec);
+        if (ec) abs = f;
+        if (contains(abs)) continue;
+        files_.push_back(abs);
+        changed = true;
+    }
+    return changed;
+}
+
+void LogDocument::reset() {
+    FilterState filter = view_ ? view_->filter() : FilterState::defaults();
+    SortState sort = view_ ? view_->sort() : SortState{};
+    view_.reset();
+    model_ = std::make_unique<LogModel>();
+    for (const auto& f : files_) model_->addFile(f, forced_);
+    view_ = std::make_unique<LogView>(*model_);
+    setFilter(std::move(filter));
+    view_->setSort(sort);
+    pendingFirst_.reset();
+    anchor = {};
+}
+
+LogModel::ApplyResult LogDocument::apply(std::uint16_t source, SourceReader::Batch&& batch) {
+    auto r = model_->apply(source, std::move(batch));
+    if (r.invalidated) {
+        // Eintraege entfernt -> Indizes ungueltig, auch im Pause-Modus neu aufbauen
+        view_->rebuild();
+        pendingFirst_.reset();
+        anchor.selected.reset();
+        anchor.top.reset();
+    } else if (r.added && !pendingFirst_) {
+        pendingFirst_ = r.firstNew;
+    }
+    return r;
+}
+
+void LogDocument::flush() {
+    if (!pendingFirst_) return;
+    view_->appendFrom(*pendingFirst_);
+    pendingFirst_.reset();
+}
+
+bool LogDocument::setFilter(FilterState f) {
+    regexError_.clear();
+    std::string err;
+    bool ok = view_->setFilter(std::move(f), &err);
+    if (!ok) regexError_ = err.empty() ? "Invalid regex" : err;
+    pendingFirst_.reset(); // setFilter baut aus allen Eintraegen neu auf
+    return ok;
+}
+
+// ---------------------------------------------------------------- Workspace --
+
+LogDocument& Workspace::add(std::unique_ptr<LogDocument> doc, bool activate) {
+    docs_.push_back(std::move(doc));
+    if (activate || !activeIndex_) activeIndex_ = docs_.size() - 1;
+    return *docs_.back();
+}
+
+bool Workspace::close(unsigned id) {
+    auto i = indexOf(id);
+    if (!i) return false;
+    docs_.erase(docs_.begin() + static_cast<std::ptrdiff_t>(*i));
+    if (docs_.empty()) {
+        activeIndex_.reset();
+    } else if (activeIndex_) {
+        if (*activeIndex_ > *i || *activeIndex_ == docs_.size()) --*activeIndex_;
+    }
+    return true;
+}
+
+LogDocument* Workspace::find(unsigned id) {
+    auto i = indexOf(id);
+    return i ? docs_[*i].get() : nullptr;
+}
+
+std::optional<std::size_t> Workspace::indexOf(unsigned id) const {
+    for (std::size_t i = 0; i < docs_.size(); ++i)
+        if (docs_[i]->id() == id) return i;
+    return std::nullopt;
+}
+
+LogDocument* Workspace::findSingleFile(const std::filesystem::path& file) {
+    for (auto& d : docs_)
+        if (d->files().size() == 1 && sameFile(d->files().front(), file)) return d.get();
+    return nullptr;
+}
+
+bool Workspace::activate(unsigned id) {
+    auto i = indexOf(id);
+    if (!i) return false;
+    activeIndex_ = *i;
+    return true;
+}
+
+void Workspace::activateNext(int delta) {
+    if (docs_.empty()) return;
+    const auto n = static_cast<long long>(docs_.size());
+    long long cur = activeIndex_ ? static_cast<long long>(*activeIndex_) : 0;
+    activeIndex_ = static_cast<std::size_t>(((cur + delta) % n + n) % n);
+}
+
+} // namespace lv

@@ -1,5 +1,7 @@
 // Minimal-Tests ohne Framework (laesst sich spaeter 1:1 nach GoogleTest/Catch2 portieren).
 #include "../src/core/Callstack.h"
+#include "../src/core/Document.h"
+#include "../src/core/Filter.h"
 #include "../src/core/LogView.h"
 
 #include <filesystem>
@@ -408,6 +410,306 @@ static void testMisc() {
     CHECK_EQ(es[0].timeKey, std::int64_t(36'000'000));
 }
 
+// ------------------------------------------------------------- Filterbaum --
+
+static std::size_t countWith(LogView& v, std::vector<FilterNode> rules, FilterState base = FilterState::defaults()) {
+    base.rules = std::move(rules);
+    v.setFilter(base);
+    return v.size();
+}
+
+static void testFilterRules() {
+    LogModel m;
+    m.addFile(g_data / "ClipWatch.exe-Debug.log");
+    m.poll();
+    LogView v(m);
+    using N = FilterNode;
+    auto level = [](std::set<std::string> s, bool neg = false) { return N::valuesIn(FilterColumn::Level, std::move(s), neg); };
+
+    CHECK_EQ(countWith(v, {}), std::size_t(14));
+    CHECK_EQ(countWith(v, {level({"INFO"})}), std::size_t(7));
+    CHECK_EQ(countWith(v, {level({"DEBUG"}, true)}), std::size_t(7));
+    CHECK_EQ(countWith(v, {N::text("HOTKEY")}), std::size_t(1));
+    CHECK_EQ(countWith(v, {N::text("hotkey", false, true)}), std::size_t(13));
+    CHECK_EQ(countWith(v, {N::text("clipboard (formats|image)", true)}), std::size_t(3));
+
+    // AND / OR / NOT
+    CHECK_EQ(countWith(v, {N::group(Combine::Or, {level({"DEBUG"}), N::text("hotkey")})}), std::size_t(8));
+    CHECK_EQ(countWith(v, {N::group(Combine::And, {level({"INFO"}), N::text("hotkey")})}), std::size_t(1));
+    CHECK_EQ(countWith(v, {N::group(Combine::Or, {level({"DEBUG"}), N::text("hotkey")}, true)}), std::size_t(6));
+    // mehrere Regeln sind UND-verknuepft
+    CHECK_EQ(countWith(v, {level({"INFO"}), N::text("hotkey")}), std::size_t(1));
+
+    // deaktiviert / leer -> keine Einschraenkung (auch nicht negiert)
+    auto off = level({"INFO"});
+    off.enabled = false;
+    CHECK_EQ(countWith(v, {off}), std::size_t(14));
+    CHECK_EQ(countWith(v, {N::group(Combine::Or, {}, true)}), std::size_t(14));
+    CHECK_EQ(countWith(v, {N::group(Combine::Or, {off, N::text("hotkey")})}), std::size_t(1));
+
+    // ungueltige Regex in einer Regel: Fehler melden, Regel ignorieren
+    auto f = FilterState::defaults();
+    f.rules = {N::text("(", true)};
+    std::string err;
+    CHECK(!v.setFilter(f, &err));
+    CHECK(err.rfind("Filter: ", 0) == 0);
+    CHECK_EQ(v.size(), std::size_t(14));
+
+    // Regeln + Schnellfilter == gleichwertiger Schnellfilter
+    f = FilterState::defaults();
+    f.search = "clipboard";
+    f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
+    v.setFilter(f);
+    const std::size_t expected = v.size();
+    CHECK(expected > 0);
+    f = FilterState::defaults();
+    f.search = "clipboard";
+    CHECK_EQ(countWith(v, {level({"INFO"})}, f), expected);
+
+    // Wert, der erst beim Tailing im Pool auftaucht, wird von einer Regel erkannt
+    fs::path dir = fs::temp_directory_path() / "lv_tests_rules";
+    fs::create_directories(dir);
+    fs::path p = dir / "Rules.exe-Debug.log";
+    const std::string hdr = "Zeit\tProzess\tThread\tLogLevel\tDuration(ms)\tMessage\tFunction\tLogSource\tDetail\tCallstack\r\n";
+    writeAll(p, hdr + "10:00:00.000\t1 (S)\t1\tINFO\t\ta\tf\tx\t\t\r\n");
+    LogModel m2;
+    m2.addFile(p);
+    m2.poll();
+    LogView v2(m2);
+    f = FilterState::defaults();
+    f.rules = {N::valuesIn(FilterColumn::Level, {"WARNING"})};
+    v2.setFilter(f);
+    CHECK_EQ(v2.size(), std::size_t(0));
+    writeAll(p, "10:00:01.000\t1 (S)\t1\tWARNING\t\tb\tf\tx\t\t\r\n", true);
+    auto r = m2.poll();
+    v2.appendFrom(r.firstNew);
+    CHECK_EQ(v2.size(), std::size_t(1));
+    fs::remove_all(dir);
+}
+
+static void testFilterSerialize() {
+    using N = FilterNode;
+    N n = N::group(Combine::And,
+                   {N::valuesIn(FilterColumn::Level, {"TRACE", "DEBUG"}, true),
+                    N::group(Combine::Or, {N::text("hot\"key\\"), N::text("clip(board)?", true, true)}),
+                    N::valuesIn(FilterColumn::Source, {""})});
+    n.children[2].enabled = false;
+    std::string s = serialize(n);
+    CHECK_EQ(s, std::string("and(level not in [\"DEBUG\", \"TRACE\"], or(text \"hot\\\"key\\\\\", not regex "
+                            "\"clip(board)?\"), disabled file in [\"\"])"));
+    auto back = parseFilter(s);
+    CHECK(back.has_value());
+    CHECK(back && *back == n);
+
+    // Leerraum, Grossschreibung, "not" vor der Spalte, Steuerzeichen
+    auto p = parseFilter("  OR ( not thread in [ \"1\" ,\"2\" ] , text \"a\\tb\" )  ");
+    CHECK(p.has_value());
+    if (p) {
+        CHECK(p->op == Combine::Or);
+        CHECK_EQ(p->children.size(), std::size_t(2));
+        CHECK(p->children[0].negate);
+        CHECK(p->children[0].column == FilterColumn::Thread);
+        CHECK_EQ(p->children[1].pattern, std::string("a\tb"));
+    }
+    CHECK(parseFilter("and()").has_value());
+
+    std::string err;
+    CHECK(!parseFilter("", &err));
+    CHECK(!err.empty());
+    CHECK(!parseFilter("and(text \"x\"", &err));
+    CHECK(!parseFilter("colour in [\"x\"]", &err));
+    CHECK(err.find("colour") != std::string::npos);
+    CHECK(!parseFilter("text \"x\" trailing", &err));
+    CHECK(!parseFilter("text \"unterminated", &err));
+    CHECK(!parseFilter("12:00 ERROR something", &err)); // normaler Text in der Zwischenablage
+
+    // Anzeigetexte
+    CHECK_EQ(describe(N::valuesIn(FilterColumn::Level, {"TRACE"}, true)), std::string("Level \xE2\x88\x89 {TRACE}"));
+    CHECK_EQ(describe(N::valuesIn(FilterColumn::Thread, {"a", "b", "c", "d", "e"})),
+             std::string("Thread \xE2\x88\x88 {a, b, c, +2}"));
+    CHECK_EQ(describe(N::text("x")), std::string("Text contains \xE2\x80\x9Cx\xE2\x80\x9D"));
+    CHECK_EQ(describe(N::text("a.b", true, true)), std::string("Not regex /a.b/"));
+    CHECK_EQ(describe(N::group(Combine::Or, {}, true)), std::string("NOT OR"));
+}
+
+static void testFilterEditing() {
+    using N = FilterNode;
+    auto t = [](const char* s) { return N::text(s); };
+    std::vector<N> rules{t("a"), t("b"), t("c")};
+
+    // a AND-kombiniert mit x -> and(a, x); nochmal AND -> angehaengt; OR -> neue Gruppe
+    auto p = combineAt(rules, {0}, t("x"), Combine::And);
+    CHECK(p && *p == FilterPath{0});
+    CHECK_EQ(serialize(rules[0]), std::string("and(text \"a\", text \"x\")"));
+    combineAt(rules, {0}, t("y"), Combine::And);
+    CHECK_EQ(rules[0].children.size(), std::size_t(3));
+    combineAt(rules, {0, 1}, t("z"), Combine::Or);
+    CHECK_EQ(serialize(rules[0]), std::string("and(text \"a\", or(text \"x\", text \"z\"), text \"y\")"));
+
+    // b mit naechstem (c) per OR
+    CHECK(combineWithNext(rules, {1}, Combine::Or));
+    CHECK_EQ(rules.size(), std::size_t(2));
+    CHECK_EQ(serialize(rules[1]), std::string("or(text \"b\", text \"c\")"));
+    CHECK(!combineWithNext(rules, {1}, Combine::Or)); // kein Nachfolger
+
+    // Entfernen: Gruppe mit einem Kind wird aufgeloest, NOT wandert mit
+    rules[1].negate = true;
+    CHECK(removeAt(rules, {1, 0}));
+    CHECK_EQ(serialize(rules[1]), std::string("not text \"c\""));
+    CHECK(removeAt(rules, {0, 1, 1}));
+    CHECK_EQ(serialize(rules[0]), std::string("and(text \"a\", text \"x\", text \"y\")"));
+    CHECK(!removeAt(rules, {5}));
+    CHECK(!removeAt(rules, {1, 0})); // kein Gruppenknoten
+
+    // Gruppe aufloesen: AND in der (AND-)Wurzel ja, OR nein
+    CHECK(ungroupAt(rules, {0}));
+    CHECK_EQ(rules.size(), std::size_t(4));
+    rules = {N::group(Combine::Or, {t("a"), t("b")})};
+    CHECK(!ungroupAt(rules, {0}));
+    rules[0].negate = true;
+    CHECK(!ungroupAt(rules, {0}));
+
+    // Leere Gruppe nach dem Entfernen wird mit entfernt
+    rules = {N::group(Combine::Or, {N::group(Combine::And, {t("a")})})};
+    CHECK(removeAt(rules, {0, 0, 0}));
+    CHECK(rules.empty());
+
+    // Einfuegen: AND-Gruppe wird aufgeloest, OR bleibt
+    rules.clear();
+    appendRule(rules, N::group(Combine::And, {t("a"), t("b")}));
+    appendRule(rules, N::group(Combine::Or, {t("c"), t("d")}));
+    CHECK_EQ(rules.size(), std::size_t(3));
+    CHECK(nodeAt(rules, {2, 1}) && nodeAt(rules, {2, 1})->pattern == "d");
+    CHECK(nodeAt(rules, {0, 0}) == nullptr);
+}
+
+static void testQuickParts() {
+    auto f = FilterState::defaults();
+    auto parts = quickParts(f);
+    CHECK_EQ(parts.size(), std::size_t(1)); // TRACE ausgeblendet
+    CHECK(!parts[0].search && parts[0].column == FilterColumn::Level);
+    CHECK_EQ(serialize(quickPartNode(f, parts[0])), std::string("level not in [\"TRACE\"]"));
+
+    f.search = "hot";
+    f.regex = true;
+    f.excluded[static_cast<std::size_t>(FilterColumn::Thread)].insert("7");
+    f.rules.push_back(FilterNode::text("r"));
+    parts = quickParts(f);
+    CHECK_EQ(parts.size(), std::size_t(3));
+    CHECK(parts[0].search);
+    CHECK_EQ(serialize(combinedFilter(f)),
+             std::string("and(regex \"hot\", level not in [\"TRACE\"], thread not in [\"7\"], text \"r\")"));
+
+    // Pinnen: wird erste Regel, Schnellfilter ist danach leer
+    auto idx = pinQuickPart(f, parts[0]);
+    CHECK_EQ(idx, std::size_t(0));
+    CHECK(f.search.empty());
+    CHECK_EQ(f.rules.size(), std::size_t(2));
+    CHECK_EQ(serialize(f.rules[0]), std::string("regex \"hot\""));
+    clearQuickPart(f, parts[2]);
+    CHECK(f.excluded[static_cast<std::size_t>(FilterColumn::Thread)].empty());
+    CHECK_EQ(quickParts(f).size(), std::size_t(1));
+}
+
+// ---------------------------------------------------- Offene Logs / Workspace --
+
+static void testDocuments() {
+    fs::path dir = fs::temp_directory_path() / "lv_tests_docs";
+    fs::create_directories(dir);
+    const std::string hdr = "Zeit\tProzess\tThread\tLogLevel\tDuration(ms)\tMessage\tFunction\tLogSource\tDetail\tCallstack\r\n";
+    writeAll(dir / "A.exe-Debug.log", hdr + "10:00:00.000\t1 (A)\t1\tINFO\t\ta1\tf\tx\t\t\r\n" +
+                                          "10:00:01.000\t1 (A)\t1\tERROR\t\ta2\tf\tx\t\t\r\n");
+    writeAll(dir / "B.exe-Debug.log", hdr + "10:00:00.500\t2 (B)\t2\tDEBUG\t\tb1\tg\ty\t\t\r\n");
+
+    Workspace ws;
+    auto& a = ws.add(std::make_unique<LogDocument>(std::vector<fs::path>{dir / "A.exe-Debug.log"}));
+    a.model().poll();
+    a.view().rebuild();
+    CHECK_EQ(a.view().size(), std::size_t(2));
+    CHECK_EQ(a.title(), std::string("A.exe-Debug.log"));
+
+    // Filter, Sortierung, Position von A setzen
+    auto f = a.view().filter();
+    f.rules.push_back(FilterNode::valuesIn(FilterColumn::Level, {"ERROR"}));
+    CHECK(a.setFilter(f));
+    a.view().setSort({Column::Message, false});
+    a.anchor.selected = 1u;
+    a.anchor.atTop = false;
+    CHECK_EQ(a.view().size(), std::size_t(1));
+
+    auto& b = ws.add(std::make_unique<LogDocument>(std::vector<fs::path>{dir / "B.exe-Debug.log"}));
+    CHECK(ws.active() == &b);
+    b.model().poll();
+    b.view().rebuild();
+    CHECK_EQ(b.view().size(), std::size_t(1));
+    CHECK(b.view().filter().rules.empty());   // neues Log: Standardfilter
+
+    // Zurueck zu A: Zustand unveraendert
+    CHECK(ws.activate(a.id()));
+    CHECK(ws.active() == &a);
+    CHECK_EQ(a.view().size(), std::size_t(1));
+    CHECK(a.view().sort().column == Column::Message);
+    CHECK(a.anchor.selected && *a.anchor.selected == 1u);
+
+    // Neu laden behaelt Filter + Sortierung, setzt die Position zurueck
+    a.reset();
+    a.model().poll();
+    a.view().rebuild();
+    CHECK_EQ(a.view().size(), std::size_t(1));
+    CHECK(a.view().sort().column == Column::Message);
+    CHECK(!a.anchor.selected);
+
+    // Dateien hinzufuegen (zusammenfuehren), Duplikate ignorieren
+    CHECK(!a.addFiles({dir / "A.exe-Debug.log"}));
+    CHECK(!a.addFiles({dir / "." / "A.exe-Debug.log"}));
+    CHECK(a.addFiles({dir / "B.exe-Debug.log"}));
+    a.reset();
+    a.model().poll();
+    CHECK(a.model().multiFile());
+    CHECK_EQ(a.title(), std::string("A.exe-Debug.log + B.exe-Debug.log"));
+
+    // Erneutes Oeffnen findet nur Logs, die genau aus dieser Datei bestehen
+    CHECK(ws.findSingleFile(dir / "B.exe-Debug.log") == &b);
+    CHECK(ws.findSingleFile(dir / "A.exe-Debug.log") == nullptr);
+
+    // Pause / Batches: neue Eintraege erst mit flush() in der Sicht
+    LogDocument c({dir / "A.exe-Debug.log"});
+    c.paused = true;
+    auto batch = c.model().reader(0).readNew();
+    auto r = c.apply(0, std::move(batch));
+    CHECK_EQ(r.added, std::size_t(2));
+    CHECK(c.hasPending());
+    CHECK_EQ(c.pendingCount(), std::size_t(2));
+    CHECK_EQ(c.view().size(), std::size_t(0));
+    c.flush();
+    CHECK(!c.hasPending());
+    CHECK_EQ(c.view().size(), std::size_t(2));
+    // ungueltige Regex wird gemerkt
+    auto cf = c.view().filter();
+    cf.search = "(";
+    cf.regex = true;
+    CHECK(!c.setFilter(cf));
+    CHECK(!c.regexError().empty());
+
+    // Schliessen: Nachbar wird aktiv, zyklisches Weiterschalten
+    auto& d = ws.add(std::make_unique<LogDocument>(std::vector<fs::path>{dir / "A.exe-Debug.log"}), false);
+    CHECK(ws.active() == &a);
+    CHECK(ws.activate(b.id()));
+    const unsigned bId = b.id(), dId = d.id(), aId = a.id();
+    CHECK(ws.close(bId));                         // b war in der Mitte -> d (rechts davon)
+    CHECK(ws.active() && ws.active()->id() == dId);
+    ws.activateNext(1);
+    CHECK(ws.active()->id() == aId);
+    ws.activateNext(-1);
+    CHECK(ws.active()->id() == dId);
+    CHECK(ws.close(dId));                         // letztes -> linker Nachbar
+    CHECK(ws.active()->id() == aId);
+    CHECK(!ws.close(12345));
+    CHECK(ws.close(aId));
+    CHECK(ws.empty() && !ws.active());
+    fs::remove_all(dir);
+}
+
 int main(int argc, char** argv) {
     // Testdaten: Argument, sonst LV_TEST_DATA (CMake), sonst "data" neben der EXE (VS-Projekt kopiert sie dorthin)
     if (argc > 1) g_data = argv[1];
@@ -424,6 +726,11 @@ int main(int argc, char** argv) {
     testMultiFileMerge();
     testChunkedReadProgress();
     testMisc();
+    testFilterRules();
+    testFilterSerialize();
+    testFilterEditing();
+    testQuickParts();
+    testDocuments();
     std::cout << g_ok << " ok, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

@@ -33,6 +33,8 @@ Der Kern (`src/core`, `lvcore`) ist reines C++20 ohne Plattformabhängigkeit und
 | `LogModel.*` | Quellen + Tags (`ClipWatch.exe-Debug.log` → `ClipWatch`), Header-Mapping per Name (DE/EN), Interning der Filterspalten, Level-Counts, Zeitspanne, Rotation/Truncate-Erkennung | `MakeFileTag`, `$levelCounts`, `-Update` |
 | `LogView.*` | Filter (Ausschlusslisten je Spalte, Default TRACE aus), Volltext/Regex über die sichtbaren Spalten, Sortierung mit Totalordnung (Zeit → Quelle → Zeile), `appendFrom()` per `inplace_merge`, `rowOf()` für Selektion | `applyF`, `doSort`, `_cf` |
 | `Callstack.*` | Frames → Nr / Modul / Funktion / Datei / Zeile | `fCS` |
+| `Filter.*` | Zusammengesetzte Filter (Text/Regex, Spalte ∈ Werte, AND/OR-Gruppen, NOT, deaktiviert), Text-Serialisierung für die Zwischenablage, Baum-Operationen (kombinieren, entfernen, auflösen) | – |
+| `Document.*` | `LogDocument`: ein offenes Log mit eigenem Modell, eigener Sicht, Pause und gemerkter Position (`ViewAnchor`); `Workspace`: offene Logs der Seitenleiste, aktives Log | – |
 | `tools/lvdump` | CLI-Frontend (Suche, Filter, Sortierung, `--detail`, `-f` Follow) | – |
 
 Messung (Release, Linux): 127 MB / 210.000 Einträge laden + sortieren in 0,74 s; Regex-Filter über alles ca. 0,5 s zusätzlich.

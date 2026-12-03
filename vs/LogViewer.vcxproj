@@ -112,12 +112,14 @@ if errorlevel 1 exit /b 1
     <ClCompile Include="..\src\win32\DetailPane.cpp" />
     <ClCompile Include="..\src\win32\FilterPopup.cpp" />
     <ClCompile Include="..\src\win32\Watcher.cpp" />
+    <ClCompile Include="..\src\win32\Sidebar.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\win32\MainWindow.h" />
     <ClInclude Include="..\src\win32\DetailPane.h" />
     <ClInclude Include="..\src\win32\FilterPopup.h" />
     <ClInclude Include="..\src\win32\Watcher.h" />
+    <ClInclude Include="..\src\win32\Sidebar.h" />
     <ClInclude Include="..\src\win32\Theme.h" />
     <ClInclude Include="..\src\win32\Util.h" />
     <ClInclude Include="..\obj\generated\Version.h" />

@@ -26,6 +26,8 @@ add_library(lvcore STATIC
     src/core/LogModel.cpp
     src/core/LogView.cpp
     src/core/Callstack.cpp
+    src/core/Filter.cpp
+    src/core/Document.cpp
 )
 target_include_directories(lvcore PUBLIC src)
 
@@ -56,6 +58,7 @@ if(WIN32)
         src/win32/DetailPane.cpp
         src/win32/FilterPopup.cpp
         src/win32/Watcher.cpp
+        src/win32/Sidebar.cpp
         res/LogViewer.rc
     )
     add_dependencies(LogViewer lv_version)

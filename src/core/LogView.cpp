@@ -59,24 +59,102 @@ std::optional<FilterColumn> filterColumnOf(Column c) {
     }
 }
 
+namespace {
+
+std::unique_ptr<TextMatcher> makeMatcher(const std::string& pattern, bool regex, std::string& error) {
+    if (pattern.empty()) return nullptr;
+    if (!regex) return std::make_unique<PlainMatcher>(toLowerUtf8(pattern));
+    try {
+        return std::make_unique<StdRegexMatcher>(pattern);
+    } catch (const std::regex_error& e) {
+        error = e.what();
+        if (error.empty()) error = "Invalid regex";
+        return nullptr;
+    }
+}
+
+} // namespace
+
 bool LogView::setFilter(FilterState f, std::string* regexError) {
     filter_ = std::move(f);
     matcher_.reset();
-    bool ok = true;
-    if (!filter_.search.empty()) {
-        if (filter_.regex) {
-            try {
-                matcher_ = std::make_unique<StdRegexMatcher>(filter_.search);
-            } catch (const std::regex_error& e) {
-                ok = false;
-                if (regexError) *regexError = e.what();
-            }
-        } else {
-            matcher_ = std::make_unique<PlainMatcher>(toLowerUtf8(filter_.search));
-        }
+    rules_.clear();
+    std::string err;
+    matcher_ = makeMatcher(filter_.search, filter_.regex, err);
+    for (const auto& r : filter_.rules) {
+        std::string ruleErr;
+        if (auto c = compile(r, ruleErr)) rules_.push_back(std::move(*c));
+        if (err.empty() && !ruleErr.empty()) err = "Filter: " + ruleErr;
     }
     rebuild();
-    return ok;
+    if (!err.empty() && regexError) *regexError = err;
+    return err.empty();
+}
+
+std::optional<LogView::Compiled> LogView::compile(const FilterNode& n, std::string& error) const {
+    if (!n.enabled) return std::nullopt;
+    Compiled c;
+    c.kind = n.kind;
+    c.negate = n.negate;
+    switch (n.kind) {
+    case FilterNode::Kind::Text: {
+        std::string err;
+        c.matcher = makeMatcher(n.pattern, n.regex, err);
+        if (!err.empty()) {
+            if (error.empty()) error = err;
+            return std::nullopt;     // ungueltige Regex filtert nicht (wie das Suchfeld)
+        }
+        if (!c.matcher) return std::nullopt; // leerer Text
+        break;
+    }
+    case FilterNode::Kind::Values:
+        c.column = n.column;
+        c.values = &n.values;
+        break;
+    case FilterNode::Kind::Group:
+        c.op = n.op;
+        for (const auto& k : n.children)
+            if (auto ck = compile(k, error)) c.children.push_back(std::move(*ck));
+        if (c.children.empty()) return std::nullopt; // nichts Aktives -> keine Einschraenkung
+        break;
+    }
+    return c;
+}
+
+void LogView::resolve(Compiled& c) const {
+    if (c.kind == FilterNode::Kind::Values) {
+        const auto& pool = model_.pool(c.column);
+        c.ids.assign(pool.size(), 0);
+        for (const auto& s : *c.values)
+            if (auto id = pool.find(s)) c.ids[*id] = 1;
+    }
+    for (auto& k : c.children) resolve(k);
+}
+
+bool LogView::eval(const Compiled& c, const LogEntry& e) {
+    bool r = true;
+    switch (c.kind) {
+    case FilterNode::Kind::Text:
+        r = c.matcher->matches(e.search);
+        break;
+    case FilterNode::Kind::Values: {
+        auto id = e.ids[static_cast<std::size_t>(c.column)];
+        r = id < c.ids.size() && c.ids[id];
+        break;
+    }
+    case FilterNode::Kind::Group:
+        if (c.op == Combine::And) {
+            r = true;
+            for (const auto& k : c.children)
+                if (!eval(k, e)) { r = false; break; }
+        } else {
+            r = false;
+            for (const auto& k : c.children)
+                if (eval(k, e)) { r = true; break; }
+        }
+        break;
+    }
+    return r != c.negate;
 }
 
 void LogView::setSort(SortState s) {
@@ -92,6 +170,7 @@ void LogView::resolveExcluded() {
         for (const auto& s : filter_.excluded[c])
             if (auto id = pool.find(s)) v[*id] = 1;
     }
+    for (auto& r : rules_) resolve(r);
 }
 
 bool LogView::accept(const LogEntry& e) const {
@@ -100,7 +179,10 @@ bool LogView::accept(const LogEntry& e) const {
         auto id = e.ids[c];
         if (id < v.size() && v[id]) return false;
     }
-    return !matcher_ || matcher_->matches(e.search);
+    if (matcher_ && !matcher_->matches(e.search)) return false;
+    for (const auto& r : rules_)
+        if (!eval(r, e)) return false;
+    return true;
 }
 
 bool LogView::less(std::uint32_t ia, std::uint32_t ib) const {
@@ -197,6 +279,38 @@ std::vector<LogView::ValueCount> LogView::distinctValues(FilterColumn c) const {
             out.push_back({pool.value(id), counts[id], filter_.excluded[ci].count(pool.value(id)) > 0});
     std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.value < b.value; });
     return out;
+}
+
+std::vector<QuickPart> quickParts(const FilterState& f) {
+    std::vector<QuickPart> out;
+    if (!f.search.empty()) out.push_back({true, FilterColumn::Level});
+    for (std::size_t c = 0; c < kFilterColumnCount; ++c)
+        if (!f.excluded[c].empty()) out.push_back({false, static_cast<FilterColumn>(c)});
+    return out;
+}
+
+FilterNode quickPartNode(const FilterState& f, QuickPart p) {
+    if (p.search) return FilterNode::text(f.search, f.regex);
+    return FilterNode::valuesIn(p.column, f.excluded[static_cast<std::size_t>(p.column)], true);
+}
+
+void clearQuickPart(FilterState& f, QuickPart p) {
+    if (p.search) f.search.clear();
+    else f.excluded[static_cast<std::size_t>(p.column)].clear();
+}
+
+std::size_t pinQuickPart(FilterState& f, QuickPart p) {
+    // vorne einfuegen: in der Seitenleiste folgen die Regeln direkt auf die Schnellfilter
+    f.rules.insert(f.rules.begin(), quickPartNode(f, p));
+    clearQuickPart(f, p);
+    return 0;
+}
+
+FilterNode combinedFilter(const FilterState& f) {
+    std::vector<FilterNode> all;
+    for (auto p : quickParts(f)) all.push_back(quickPartNode(f, p));
+    for (const auto& r : f.rules) all.push_back(r);
+    return FilterNode::group(Combine::And, std::move(all));
 }
 
 } // namespace lv

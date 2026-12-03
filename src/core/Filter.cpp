@@ -1,0 +1,399 @@
+#include "Filter.h"
+
+#include <cctype>
+
+namespace lv {
+
+FilterNode FilterNode::text(std::string pattern, bool regex, bool negate) {
+    FilterNode n;
+    n.kind = Kind::Text;
+    n.pattern = std::move(pattern);
+    n.regex = regex;
+    n.negate = negate;
+    return n;
+}
+
+FilterNode FilterNode::valuesIn(FilterColumn c, std::set<std::string> values, bool negate) {
+    FilterNode n;
+    n.kind = Kind::Values;
+    n.column = c;
+    n.values = std::move(values);
+    n.negate = negate;
+    return n;
+}
+
+FilterNode FilterNode::group(Combine op, std::vector<FilterNode> children, bool negate) {
+    FilterNode n;
+    n.kind = Kind::Group;
+    n.op = op;
+    n.children = std::move(children);
+    n.negate = negate;
+    return n;
+}
+
+std::string_view combineName(Combine op) { return op == Combine::And ? "AND" : "OR"; }
+
+std::string_view filterColumnKey(FilterColumn c) {
+    switch (c) {
+    case FilterColumn::Level:    return "level";
+    case FilterColumn::Process:  return "process";
+    case FilterColumn::Thread:   return "thread";
+    case FilterColumn::Function: return "function";
+    case FilterColumn::Source:   return "file";
+    default:                     return "";
+    }
+}
+
+std::optional<FilterColumn> parseFilterColumnKey(std::string_view s) {
+    for (std::size_t i = 0; i < kFilterColumnCount; ++i)
+        if (filterColumnKey(static_cast<FilterColumn>(i)) == s) return static_cast<FilterColumn>(i);
+    return std::nullopt;
+}
+
+namespace {
+
+std::string_view columnLabel(FilterColumn c) {
+    switch (c) {
+    case FilterColumn::Level:    return "Level";
+    case FilterColumn::Process:  return "Process";
+    case FilterColumn::Thread:   return "Thread";
+    case FilterColumn::Function: return "Function";
+    case FilterColumn::Source:   return "File";
+    default:                     return "?";
+    }
+}
+
+// Kuerzt auf hoechstens max Bytes, ohne eine UTF-8-Sequenz zu zerschneiden.
+std::string clip(std::string_view s, std::size_t max) {
+    if (s.size() <= max) return std::string(s);
+    std::size_t n = max;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    return std::string(s.substr(0, n)) + "\xE2\x80\xA6"; // …
+}
+
+void quote(std::string& out, std::string_view s) {
+    out += '"';
+    for (char c : s) {
+        switch (c) {
+        case '"':  out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:   out += c; break;
+        }
+    }
+    out += '"';
+}
+
+void write(std::string& out, const FilterNode& n) {
+    if (!n.enabled) out += "disabled ";
+    switch (n.kind) {
+    case FilterNode::Kind::Text:
+        if (n.negate) out += "not ";
+        out += n.regex ? "regex " : "text ";
+        quote(out, n.pattern);
+        break;
+    case FilterNode::Kind::Values: {
+        out += filterColumnKey(n.column);
+        out += n.negate ? " not in [" : " in [";
+        bool first = true;
+        for (const auto& v : n.values) {
+            if (!first) out += ", ";
+            first = false;
+            quote(out, v);
+        }
+        out += ']';
+        break;
+    }
+    case FilterNode::Kind::Group:
+        if (n.negate) out += "not ";
+        out += n.op == Combine::And ? "and(" : "or(";
+        for (std::size_t i = 0; i < n.children.size(); ++i) {
+            if (i) out += ", ";
+            write(out, n.children[i]);
+        }
+        out += ')';
+        break;
+    }
+}
+
+class Parser {
+public:
+    explicit Parser(std::string_view s) : s_(s) {}
+
+    std::optional<FilterNode> parseAll(std::string* error) {
+        auto n = node();
+        if (n) {
+            ws();
+            if (p_ != s_.size()) fail("unexpected text");
+        }
+        if (!err_.empty()) {
+            if (error) *error = err_ + " at position " + std::to_string(errPos_ + 1);
+            return std::nullopt;
+        }
+        return n;
+    }
+
+private:
+    void ws() {
+        while (p_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[p_]))) ++p_;
+    }
+    void fail(const std::string& what) {
+        if (err_.empty()) {
+            err_ = what;
+            errPos_ = p_;
+        }
+    }
+    std::string ident() {
+        ws();
+        std::string id;
+        while (p_ < s_.size() && (std::isalpha(static_cast<unsigned char>(s_[p_])) || s_[p_] == '_'))
+            id += static_cast<char>(std::tolower(static_cast<unsigned char>(s_[p_++])));
+        return id;
+    }
+    // Nimmt das Schluesselwort nur, wenn es vollstaendig dasteht.
+    bool keyword(std::string_view kw) {
+        std::size_t save = p_;
+        if (ident() == kw) return true;
+        p_ = save;
+        return false;
+    }
+    bool expect(char c) {
+        ws();
+        if (p_ < s_.size() && s_[p_] == c) {
+            ++p_;
+            return true;
+        }
+        fail(std::string("expected '") + c + "'");
+        return false;
+    }
+    bool peek(char c) {
+        ws();
+        return p_ < s_.size() && s_[p_] == c;
+    }
+    std::optional<std::string> str() {
+        ws();
+        if (p_ >= s_.size() || s_[p_] != '"') {
+            fail("expected string");
+            return std::nullopt;
+        }
+        ++p_;
+        std::string out;
+        while (p_ < s_.size() && s_[p_] != '"') {
+            char c = s_[p_++];
+            if (c == '\\' && p_ < s_.size()) {
+                char e = s_[p_++];
+                switch (e) {
+                case 'n': out += '\n'; break;
+                case 'r': out += '\r'; break;
+                case 't': out += '\t'; break;
+                default:  out += e; break;
+                }
+            } else {
+                out += c;
+            }
+        }
+        if (p_ >= s_.size()) {
+            fail("unterminated string");
+            return std::nullopt;
+        }
+        ++p_;
+        return out;
+    }
+
+    std::optional<FilterNode> node() {
+        if (++depth_ > 64) {
+            fail("nesting too deep");
+            return std::nullopt;
+        }
+        bool enabled = true, negate = false;
+        if (keyword("disabled")) enabled = false;
+        if (keyword("not")) negate = true;
+        std::size_t start = p_;
+        std::string id = ident();
+        std::optional<FilterNode> n;
+        if (id == "text" || id == "regex") {
+            if (auto s = str()) n = FilterNode::text(std::move(*s), id == "regex", negate);
+        } else if (id == "and" || id == "or") {
+            if (expect('(')) {
+                std::vector<FilterNode> kids;
+                bool ok = true;
+                if (!peek(')')) {
+                    do {
+                        auto k = node();
+                        if (!k) { ok = false; break; }
+                        kids.push_back(std::move(*k));
+                        ws();
+                    } while (p_ < s_.size() && s_[p_] == ',' && ++p_);
+                }
+                if (ok && expect(')'))
+                    n = FilterNode::group(id == "and" ? Combine::And : Combine::Or, std::move(kids), negate);
+            }
+        } else if (auto col = parseFilterColumnKey(id)) {
+            bool neg = negate;
+            if (keyword("not")) neg = !neg;
+            if (!keyword("in")) {
+                fail("expected 'in'");
+            } else if (expect('[')) {
+                std::set<std::string> vals;
+                bool ok = true;
+                if (!peek(']')) {
+                    do {
+                        auto v = str();
+                        if (!v) { ok = false; break; }
+                        vals.insert(std::move(*v));
+                        ws();
+                    } while (p_ < s_.size() && s_[p_] == ',' && ++p_);
+                }
+                if (ok && expect(']')) n = FilterNode::valuesIn(*col, std::move(vals), neg);
+            }
+        } else {
+            p_ = start;
+            ws();
+            fail(id.empty() ? "expected filter" : "unknown filter '" + id + "'");
+        }
+        --depth_;
+        if (n) n->enabled = enabled;
+        return n;
+    }
+
+    std::string_view s_;
+    std::size_t p_ = 0;
+    int depth_ = 0;
+    std::string err_;
+    std::size_t errPos_ = 0;
+};
+
+// Liefert die Geschwisterliste, in der der Knoten liegt, und (falls vorhanden) die Elterngruppe.
+std::vector<FilterNode>* siblingsOf(std::vector<FilterNode>& rules, const FilterPath& path, FilterNode** parent) {
+    *parent = nullptr;
+    if (path.empty()) return nullptr;
+    std::vector<FilterNode>* list = &rules;
+    for (std::size_t d = 0; d + 1 < path.size(); ++d) {
+        if (path[d] >= list->size()) return nullptr;
+        FilterNode& n = (*list)[path[d]];
+        if (!n.isGroup()) return nullptr;
+        *parent = &n;
+        list = &n.children;
+    }
+    return path.back() < list->size() ? list : nullptr;
+}
+
+} // namespace
+
+std::string describe(const FilterNode& n) {
+    switch (n.kind) {
+    case FilterNode::Kind::Text:
+        if (n.regex) return std::string(n.negate ? "Not regex /" : "Regex /") + clip(n.pattern, 60) + "/";
+        return std::string(n.negate ? "Text doesn't contain \xE2\x80\x9C" : "Text contains \xE2\x80\x9C") +
+               clip(n.pattern, 60) + "\xE2\x80\x9D";
+    case FilterNode::Kind::Values: {
+        std::string s(columnLabel(n.column));
+        s += n.negate ? " \xE2\x88\x89 {" : " \xE2\x88\x88 {"; // ∉ / ∈
+        std::size_t i = 0;
+        for (const auto& v : n.values) {
+            if (i == 3) {
+                s += ", +" + std::to_string(n.values.size() - 3);
+                break;
+            }
+            if (i++) s += ", ";
+            s += v.empty() ? "(empty)" : clip(v, 40);
+        }
+        return s + "}";
+    }
+    case FilterNode::Kind::Group:
+        return std::string(n.negate ? "NOT " : "") + std::string(combineName(n.op));
+    }
+    return {};
+}
+
+std::string serialize(const FilterNode& n) {
+    std::string out;
+    write(out, n);
+    return out;
+}
+
+std::optional<FilterNode> parseFilter(std::string_view text, std::string* error) {
+    return Parser(text).parseAll(error);
+}
+
+FilterNode* nodeAt(std::vector<FilterNode>& rules, const FilterPath& path) {
+    FilterNode* parent;
+    auto* list = siblingsOf(rules, path, &parent);
+    return list ? &(*list)[path.back()] : nullptr;
+}
+
+const FilterNode* nodeAt(const std::vector<FilterNode>& rules, const FilterPath& path) {
+    return nodeAt(const_cast<std::vector<FilterNode>&>(rules), path);
+}
+
+bool removeAt(std::vector<FilterNode>& rules, const FilterPath& path) {
+    FilterNode* parent;
+    auto* list = siblingsOf(rules, path, &parent);
+    if (!list) return false;
+    list->erase(list->begin() + static_cast<std::ptrdiff_t>(path.back()));
+    if (!parent) return true;
+
+    FilterPath parentPath(path.begin(), path.end() - 1);
+    if (parent->children.empty()) return removeAt(rules, parentPath);
+    if (parent->children.size() == 1) {
+        // op(x) == x; NOT op(x) == NOT x; eine deaktivierte Gruppe deaktiviert auch x
+        FilterNode only = std::move(parent->children.front());
+        only.negate = only.negate != parent->negate;
+        only.enabled = only.enabled && parent->enabled;
+        *parent = std::move(only);
+    }
+    return true;
+}
+
+std::optional<FilterPath> combineAt(std::vector<FilterNode>& rules, const FilterPath& path, FilterNode other,
+                                    Combine op) {
+    FilterNode* n = nodeAt(rules, path);
+    if (!n) return std::nullopt;
+    if (n->isGroup() && n->op == op && !n->negate && n->enabled) {
+        n->children.push_back(std::move(other));
+        return path;
+    }
+    std::vector<FilterNode> kids;
+    kids.push_back(std::move(*n));
+    kids.push_back(std::move(other));
+    *n = FilterNode::group(op, std::move(kids));
+    return path;
+}
+
+std::optional<FilterPath> combineWithNext(std::vector<FilterNode>& rules, const FilterPath& path, Combine op) {
+    FilterNode* parent;
+    auto* list = siblingsOf(rules, path, &parent);
+    if (!list || path.back() + 1 >= list->size()) return std::nullopt;
+    auto next = list->begin() + static_cast<std::ptrdiff_t>(path.back() + 1);
+    FilterNode b = std::move(*next);
+    list->erase(next);
+    return combineAt(rules, path, std::move(b), op);
+}
+
+bool ungroupAt(std::vector<FilterNode>& rules, const FilterPath& path) {
+    FilterNode* parent;
+    auto* list = siblingsOf(rules, path, &parent);
+    if (!list) return false;
+    FilterNode& g = (*list)[path.back()];
+    if (!g.isGroup() || g.negate) return false;
+    const Combine parentOp = parent ? parent->op : Combine::And;
+    if (g.op != parentOp && g.children.size() > 1) return false;
+    std::vector<FilterNode> kids = std::move(g.children);
+    if (!g.enabled)
+        for (auto& k : kids) k.enabled = false;
+    auto pos = list->erase(list->begin() + static_cast<std::ptrdiff_t>(path.back()));
+    list->insert(pos, std::make_move_iterator(kids.begin()), std::make_move_iterator(kids.end()));
+    return true;
+}
+
+void appendRule(std::vector<FilterNode>& rules, FilterNode n) {
+    if (n.isGroup() && n.op == Combine::And && !n.negate && n.enabled) {
+        for (auto& k : n.children) rules.push_back(std::move(k));
+        return;
+    }
+    rules.push_back(std::move(n));
+}
+
+} // namespace lv
