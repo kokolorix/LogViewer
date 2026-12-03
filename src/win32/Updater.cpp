@@ -1,8 +1,13 @@
+/**
+ * @file Updater.cpp
+ * @brief Update check (folder, pCloud link, URL), download, verification, swap and restart.
+ */
+
 #include "Updater.h"
 
 #include "Credentials.h"
 #include "Resource.h"
-#include "Version.h" // generiert: tools/GenerateVersion.ps1 bzw. cmake/GenerateVersion.cmake
+#include "Version.h" // generated: tools/GenerateVersion.ps1 or cmake/GenerateVersion.cmake
 #include "core/Json.h"
 
 #include <bcrypt.h>
@@ -26,17 +31,17 @@ namespace lvw {
 
 namespace {
 
-// Name der generischen Anmeldeinformation mit der Update-Quelle dieses Rechners
+/// Name of the generic credential holding the update source of this machine.
 constexpr wchar_t kCredentialName[] = L"LogViewer/Update source";
 constexpr wchar_t kWindowClass[] = L"LvUpdater";
 constexpr wchar_t kAppName[] = L"LogViewer";
 
-// An das Hilfsfenster gepostet; lParam ist ein CheckResult/InstallResult, das der Empfaenger loescht
+/// Posted to the helper window; lParam is a CheckResult/InstallResult the receiver deletes.
 constexpr UINT kMsgChecked = WM_APP + 70;
 constexpr UINT kMsgInstalled = WM_APP + 71;
-// An den offenen Dialog: Zustand geaendert
+/// To the open dialog: state changed.
 constexpr UINT kMsgChanged = WM_APP + 72;
-// An das Hilfsfenster: Neustart, sobald der Dialog zu ist; wParam = erwartete Link-Zeit
+/// To the helper window: restart as soon as the dialog is closed; wParam = expected link time.
 constexpr UINT kMsgRestart = WM_APP + 73;
 
 constexpr UINT_PTR kCheckTimer = 1;
@@ -44,11 +49,11 @@ constexpr UINT kFirstCheckDelayMs = 20 * 1000;
 constexpr UINT kFolderIntervalMs = 10 * 60 * 1000;
 constexpr UINT kLinkIntervalMs = 60 * 60 * 1000;
 
-// Obergrenzen beim Laden: eine Marke hat ein paar hundert Bytes, die EXE ein paar MB
+// Upper limits when downloading: a stamp has a few hundred bytes, the EXE a few MB
 constexpr std::size_t kMarkerLimit = 64 * 1024;
 constexpr std::size_t kExeLimit = 256 * 1024 * 1024;
 
-// Unterordner des Deploy-Ordners fuer diesen Build, wie $(Platform) ihn nennt
+/// Subfolder of the deploy folder for this build, as $(Platform) names it.
 constexpr wchar_t kPlatform[] =
 #if defined(_M_ARM64) || defined(__aarch64__)
     L"ARM64";
@@ -58,20 +63,20 @@ constexpr wchar_t kPlatform[] =
     L"Win32";
 #endif
 
-// Wo der neue Build liegt: von einer Pruefung aus der Quelle ermittelt, vom Update benutzt
+/// Where the new build is: determined by a check from the source, used by the update.
 struct Location {
     enum class Kind { None, Folder, PCloud, Url };
     Kind kind = Kind::None;
-    fs::path exePath;             // Folder: die EXE
-    std::wstring apiHost;         // PCloud: api.pcloud.com oder eapi.pcloud.com
-    std::wstring code;            // PCloud: Code des Links
-    std::uint64_t exeFileId = 0;  // PCloud: File-ID der EXE im Ordner-Link; 0 = keine
-    std::wstring exeUrl;          // Url: die EXE neben der Marke
+    fs::path exePath;             // Folder: the EXE
+    std::wstring apiHost;         // PCloud: api.pcloud.com or eapi.pcloud.com
+    std::wstring code;            // PCloud: code of the link
+    std::uint64_t exeFileId = 0;  // PCloud: file id of the EXE in the folder link; 0 = none
+    std::wstring exeUrl;          // Url: the EXE next to the stamp
 };
 
 struct CheckResult {
     std::wstring source;
-    bool interactive = false;     // im Dialog angestossen
+    bool interactive = false;     // started in the dialog
     bool ok = false;
     std::wstring error;
     BuildInfo info;
@@ -81,34 +86,34 @@ struct CheckResult {
 struct InstallResult {
     bool ok = false;
     std::wstring error;
-    std::uint32_t linkTime = 0;   // der Build, mit dem der Neustart hochkommen soll
+    std::uint32_t linkTime = 0;   // the build the restart should come up with
 };
 
 enum class Status { Idle, Checking, UpToDate, Available, Failed, Installing };
 
 struct State {
     Status status = Status::Idle;
-    BuildInfo available;          // Available: der neuere Build; UpToDate: was die Quelle hat
-    Location location;            // der letzten erfolgreichen Pruefung
-    std::wstring message;         // Failed: warum
+    BuildInfo available;          // Available: the newer build; UpToDate: what the source has
+    Location location;            // of the last successful check
+    std::wstring message;         // Failed: why
 };
 
 HWND g_window = nullptr;
 HWND g_dialog = nullptr;
 updater::Host g_host;
 State g_state;
-bool g_busy = false;              // eine Pruefung oder ein Update laeuft
+bool g_busy = false;              // a check or an update is running
 bool g_stopped = false;
 
 void debugLog(const std::wstring& what) { OutputDebugStringW((L"LogViewer update: " + what + L"\n").c_str()); }
 
-// --- Helfer -----------------------------------------------------------------
+// --- Helpers ----------------------------------------------------------------
 
 std::wstring trimmed(std::wstring text) {
     auto notSpace = [](wchar_t c) { return !std::iswspace(c); };
     text.erase(text.begin(), std::find_if(text.begin(), text.end(), notSpace));
     text.erase(std::find_if(text.rbegin(), text.rend(), notSpace).base(), text.end());
-    // Ein aus dem Explorer kopierter Pfad kommt in Anfuehrungszeichen
+    // A path copied from Explorer comes in quotes
     if (text.size() >= 2 && text.front() == L'"' && text.back() == L'"') text = text.substr(1, text.size() - 2);
     return text;
 }
@@ -145,7 +150,7 @@ fs::path ownExePath() {
     }
 }
 
-// TimeDateStamp des PE-Headers in data, oder 0
+/// TimeDateStamp of the PE header in data, or 0.
 std::uint32_t linkTimeOfImage(const BYTE* data, std::size_t size) {
     if (size < sizeof(IMAGE_DOS_HEADER)) return 0;
     IMAGE_DOS_HEADER dos;
@@ -162,10 +167,10 @@ std::uint32_t linkTimeOfImage(const BYTE* data, std::size_t size) {
     return header.TimeDateStamp;
 }
 
-// Link-Zeit des laufenden Images aus dem Speicher: was geladen wurde, egal was jetzt auf der Platte liegt
+/// Link time of the running image from memory: what was loaded, whatever is on disk now.
 std::uint32_t ownLinkTime() {
     auto* base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
-    return base ? linkTimeOfImage(base, 4096) : 0; // die Header eines Images sind mindestens eine Seite
+    return base ? linkTimeOfImage(base, 4096) : 0; // the headers of an image are at least one page
 }
 
 std::uint32_t linkTimeOfFile(const fs::path& path) {
@@ -179,7 +184,7 @@ std::uint32_t linkTimeOfFile(const fs::path& path) {
     return ok ? linkTimeOfImage(header, read) : 0;
 }
 
-// Build einer EXE ohne Marke: Link-Zeit, Version und FileDescription
+/// Build of an EXE without stamp: link time, version and FileDescription.
 std::optional<BuildInfo> buildInfoOfFile(const fs::path& path) {
     BuildInfo info;
     info.linkTime = linkTimeOfFile(path);
@@ -202,7 +207,7 @@ std::optional<BuildInfo> buildInfoOfFile(const fs::path& path) {
                            std::to_wstring(LOWORD(fixed->dwFileVersionLS));
             info.dirty = (fixed->dwFileFlags & VS_FF_PRIVATEBUILD) != 0;
         }
-        // "LogViewer - <branch>: <commit>[ (dirty)]", siehe res/LogViewer.rc
+        // "LogViewer - <branch>: <commit>[ (dirty)]", see res/LogViewer.rc
         wchar_t* text = nullptr;
         if (VerQueryValueW(data.data(), L"\\StringFileInfo\\040904b0\\FileDescription",
                            reinterpret_cast<void**>(&text), &length) &&
@@ -220,7 +225,7 @@ std::optional<BuildInfo> buildInfoOfFile(const fs::path& path) {
     return info;
 }
 
-// Liest LogViewer.version.json
+/// Reads LogViewer.version.json.
 std::optional<BuildInfo> parseMarker(std::string_view text, std::wstring& error) {
     std::string why;
     auto root = lv::json::parse(text, &why);
@@ -245,7 +250,7 @@ std::optional<BuildInfo> parseMarker(std::string_view text, std::wstring& error)
         error = L"The version marker has no link time.";
         return std::nullopt;
     }
-    // Nur ein Name: eine Marke darf das Update nicht anderswohin lenken
+    // Only a name: a stamp must not redirect the update elsewhere
     if (info.file.empty() || info.file.find_first_of(L"\\/:") != std::wstring::npos) info.file = L"LogViewer.exe";
     return info;
 }
@@ -292,7 +297,7 @@ private:
     HINTERNET h_;
 };
 
-// GET einer https-URL, folgt Umleitungen. false mit error bei Fehler oder Status != 200.
+/// GET of an https URL, follows redirects. false with error on failure or status != 200.
 bool httpGet(const std::wstring& url, std::string& body, std::size_t limit, std::wstring& error) {
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof(parts);
@@ -309,7 +314,7 @@ bool httpGet(const std::wstring& url, std::string& body, std::size_t limit, std:
 
     HINTERNET opened =
         WinHttpOpen(kAppName, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!opened) // vor Windows 8.1 gibt es keinen automatischen Proxy
+    if (!opened) // before Windows 8.1 there is no automatic proxy
         opened = WinHttpOpen(kAppName, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     HttpHandle session(opened);
     if (!session.get()) {
@@ -364,7 +369,7 @@ bool httpGet(const std::wstring& url, std::string& body, std::size_t limit, std:
 
 // --- pCloud -----------------------------------------------------------------
 
-// Wert von code in einem oeffentlichen pCloud-Link, z.B. https://u.pcloud.link/publink/show?code=XZ...
+/// Value of code in a public pCloud link, e.g. https://u.pcloud.link/publink/show?code=XZ...
 std::wstring pcloudCode(const std::wstring& url) {
     std::size_t start = url.find(L"?code=");
     if (start == std::wstring::npos) start = url.find(L"&code=");
@@ -372,13 +377,13 @@ std::wstring pcloudCode(const std::wstring& url) {
     start += 6;
     std::size_t end = url.find_first_of(L"&#", start);
     std::wstring code = url.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
-    // Ein Code besteht aus Buchstaben und Ziffern; alles andere gehoert nicht in eine Query
+    // A code consists of letters and digits; anything else does not belong into a query
     if (code.empty() || !std::all_of(code.begin(), code.end(), [](wchar_t c) { return std::iswalnum(c) != 0; }))
         return {};
     return code;
 }
 
-// Ruft eine Methode der pCloud-API auf; false mit error, ausser die Antwort hat result 0
+/// Calls a method of the pCloud API; false with error unless the answer has result 0.
 bool pcloudCall(const std::wstring& apiHost, const std::wstring& method, lv::json::Value& answer,
                 std::wstring& error) {
     std::string body;
@@ -396,7 +401,7 @@ bool pcloudCall(const std::wstring& apiHost, const std::wstring& method, lv::jso
     return true;
 }
 
-// Eintrag name (Datei oder Ordner) im Inhalt eines Ordners, oder nullptr
+/// Entry name (file or folder) in the content of a folder, or nullptr.
 const lv::json::Value* findEntry(const lv::json::Value& folder, std::wstring_view name, bool isFolder) {
     const lv::json::Value* contents = folder.find("contents");
     if (!contents) return nullptr;
@@ -412,7 +417,7 @@ std::uint64_t findFileId(const lv::json::Value& folder, std::wstring_view name) 
     return e ? static_cast<std::uint64_t>(e->getNumber("fileid")) : 0;
 }
 
-// Laedt eine Datei eines oeffentlichen Links: getpublinkdownload nennt Server und Pfad
+/// Downloads a file of a public link: getpublinkdownload names server and path.
 bool pcloudDownload(const Location& loc, std::uint64_t fileId, std::string& body, std::size_t limit,
                     std::wstring& error) {
     std::wstring method = L"getpublinkdownload?code=" + loc.code;
@@ -428,7 +433,7 @@ bool pcloudDownload(const Location& loc, std::uint64_t fileId, std::string& body
     return httpGet(L"https://" + host + path, body, limit, error);
 }
 
-// Loest einen oeffentlichen pCloud-Link auf und liest die Marke darin
+/// Resolves a public pCloud link and reads the stamp in it.
 void checkPCloud(const std::wstring& url, CheckResult& result) {
     Location loc;
     loc.kind = Location::Kind::PCloud;
@@ -437,7 +442,7 @@ void checkPCloud(const std::wstring& url, CheckResult& result) {
         result.error = L"The link has no code=..., copy it from \"Share link\" in pCloud.";
         return;
     }
-    // Ein Link der EU-Region (e.pcloud.link) ist nur eapi bekannt, einer der US-Region nur api
+    // A link of the EU region (e.pcloud.link) is known only to eapi, one of the US region only to api
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof(parts);
     parts.dwHostNameLength = static_cast<DWORD>(-1);
@@ -471,7 +476,7 @@ void checkPCloud(const std::wstring& url, CheckResult& result) {
 
     std::string marker;
     if (metadata->getBool("isfolder")) {
-        // Der Deploy-Ordner selbst oder der Ordner darueber mit einem Unterordner je Plattform
+        // The deploy folder itself or the folder above it with one subfolder per platform
         const lv::json::Value* folder = metadata;
         std::uint64_t markerId = findFileId(*folder, updater::kMarkerName);
         if (!markerId) {
@@ -494,7 +499,7 @@ void checkPCloud(const std::wstring& url, CheckResult& result) {
         result.ok = true;
         return;
     }
-    // Ein Link nur auf die Marke: genug zum Erkennen, nicht zum Aktualisieren
+    // A link to the stamp only: enough to detect, not to update
     if (!equalsNoCase(widen(metadata->getString("name")), updater::kMarkerName)) {
         result.error = std::wstring(L"The link is for a single file; share the folder with ") +
                        updater::kMarkerName + L" instead.";
@@ -508,13 +513,13 @@ void checkPCloud(const std::wstring& url, CheckResult& result) {
     result.ok = true;
 }
 
-// --- Pruefen ----------------------------------------------------------------
+// --- Check ------------------------------------------------------------------
 
-// Marke eines Ordners oder die EXE darin: erst der Ordner selbst, dann sein Plattform-Unterordner
+/// Stamp of a folder or the EXE in it: first the folder itself, then its platform subfolder.
 void checkFolder(fs::path folder, CheckResult& result) {
     std::error_code ec;
     if (!fs::is_directory(folder, ec)) {
-        if (fs::is_regular_file(folder, ec)) { // Pfad zur Marke oder zur EXE selbst
+        if (fs::is_regular_file(folder, ec)) { // path to the stamp or to the EXE itself
             folder = folder.parent_path();
         } else {
             result.error = L"Not found: " + folder.wstring();
@@ -562,7 +567,7 @@ void checkUrl(const std::wstring& url, CheckResult& result) {
     auto info = parseMarker(marker, result.error);
     if (!info) return;
     result.location.kind = Location::Kind::Url;
-    // Die EXE neben der Marke: letztes Pfadsegment ersetzen, Query weglassen
+    // The EXE next to the stamp: replace the last path segment, drop the query
     std::wstring base = url.substr(0, url.find_first_of(L"?#"));
     base.erase(base.rfind(L'/') + 1);
     result.location.exeUrl = base + info->file;
@@ -570,7 +575,7 @@ void checkUrl(const std::wstring& url, CheckResult& result) {
     result.ok = true;
 }
 
-// Eine Pruefung; laeuft im Worker-Thread
+/// One check; runs in the worker thread.
 void check(CheckResult& result) {
     const std::wstring source = trimmed(result.source);
     if (source.empty()) {
@@ -587,15 +592,15 @@ void check(CheckResult& result) {
     }
 }
 
-// --- Aktualisieren ----------------------------------------------------------
+// --- Update -----------------------------------------------------------------
 
-// Neue EXE nach LogViewer.exe.new holen, pruefen, austauschen; laeuft im Worker-Thread
+/// Gets the new EXE as LogViewer.exe.new, verifies it, swaps it in; runs in the worker thread.
 void install(const Location& loc, const BuildInfo& info, InstallResult& result) {
     const fs::path ownExe = ownExePath();
     result.linkTime = info.linkTime;
     std::error_code ec;
 
-    // Die Quelle ist die laufende Datei: sie ist schon die neue, oder pCloud macht sie gleich dazu
+    // The source is the running file: it already is the new one, or pCloud will make it so shortly
     if (loc.kind == Location::Kind::Folder && fs::equivalent(loc.exePath, ownExe, ec)) {
         result.ok = true;
         return;
@@ -626,7 +631,7 @@ void install(const Location& loc, const BuildInfo& info, InstallResult& result) 
         return;
     }
 
-    // Nur was die Marke angekuendigt hat: keine halb synchronisierte Datei, kein anderer Build
+    // Only what the stamp announced: no half-synced file, no other build
     auto* bytes = reinterpret_cast<const BYTE*>(data.data());
     if (info.size && data.size() != info.size) {
         result.error = L"The new executable has " + std::to_wstring(data.size()) + L" bytes instead of " +
@@ -656,7 +661,7 @@ void install(const Location& loc, const BuildInfo& info, InstallResult& result) 
             return;
         }
     }
-    // Ein laufendes Image laesst sich nicht ueberschreiben, aber umbenennen
+    // A running image cannot be overwritten, but it can be renamed
     DeleteFileW(oldExe.c_str());
     if (!MoveFileExW(ownExe.c_str(), oldExe.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         result.error = L"Cannot rename the running executable: " + systemErrorText(GetLastError());
@@ -680,7 +685,7 @@ std::wstring joinArguments(const std::vector<std::wstring>& args) {
     return line;
 }
 
-// Startet exe mit args. Leer, oder warum es nicht ging.
+/// Starts exe with args. Empty, or why it failed.
 std::wstring launch(const fs::path& exe, const std::vector<std::wstring>& args) {
     std::wstring commandLine = updater::quoteArgument(exe.wstring()) + joinArguments(args);
     STARTUPINFOW startup{};
@@ -695,7 +700,7 @@ std::wstring launch(const fs::path& exe, const std::vector<std::wstring>& args) 
     return {};
 }
 
-// Praefix der Kopien in %TEMP%, die auf eine noch nicht ersetzte Datei warten
+/// Prefix of the copies in %TEMP% that wait for a file not yet replaced.
 constexpr wchar_t kWaiterPrefix[] = L"LogViewer-update-";
 
 fs::path tempFolder() {
@@ -704,11 +709,11 @@ fs::path tempFolder() {
     return n > 0 && n <= MAX_PATH ? fs::path(temp) : fs::path();
 }
 
-// Startet den neuen Build mit --updated und den offenen Logs und schliesst das
-// Fenster; der neue Prozess wartet auf diesen. Ist die Datei noch nicht der neue
-// Build (Quelle ist der eigene Ordner auf pCloud Drive, und pCloud ersetzt eine
-// Datei erst, wenn kein Prozess sie mehr geladen hat), wird eine Kopie in %TEMP%
-// gestartet: sie wartet auf das Ende dieses Prozesses und die neue Datei.
+/// Starts the new build with --updated and the open logs and closes the
+/// window; the new process waits for this one. If the file is not the new build yet
+/// (the source is the own folder on pCloud Drive, and pCloud replaces a file only
+/// when no process has it loaded any more), a copy in %TEMP% is started: it waits
+/// for the end of this process and for the new file.
 void restart(std::uint32_t linkTime) {
     const fs::path exe = ownExePath();
     std::vector<std::wstring> args = {L"--updated", std::to_wstring(GetCurrentProcessId()), std::to_wstring(linkTime)};
@@ -737,7 +742,7 @@ void restart(std::uint32_t linkTime) {
     if (g_host.window) PostMessageW(g_host.window, WM_CLOSE, 0, 0);
 }
 
-// --- Zustand und Oberflaeche ------------------------------------------------
+// --- State and UI -----------------------------------------------------------
 
 void notifyChanged() {
     if (g_dialog) SendMessageW(g_dialog, kMsgChanged, 0, 0);
@@ -750,7 +755,7 @@ void scheduleNext(const std::wstring& source) {
     SetTimer(g_window, kCheckTimer, link ? kLinkIntervalMs : kFolderIntervalMs, nullptr);
 }
 
-// Startet eine Pruefung von source in einem eigenen Thread, ausser es laeuft schon eine
+/// Starts a check of source in a thread of its own, unless one is running already.
 void startCheck(const std::wstring& source, bool interactive) {
     if (g_busy || !g_window) return;
     g_busy = true;
@@ -771,8 +776,8 @@ void onChecked(std::unique_ptr<CheckResult> result) {
     scheduleNext(updater::storedSource());
     if (!result->ok) {
         debugLog(L"check failed: " + result->error);
-        // Eine fehlgeschlagene Hintergrundpruefung (offline, pCloud Drive nicht verbunden)
-        // behaelt, was vorher gefunden wurde
+        // A failed background check (offline, pCloud Drive not connected)
+        // keeps what was found before
         if (result->interactive || g_state.status != Status::Available) {
             g_state.status = Status::Failed;
             g_state.message = result->error;
@@ -809,7 +814,7 @@ void onInstalled(std::unique_ptr<InstallResult> result) {
     g_busy = false;
     if (!result->ok) {
         debugLog(L"update failed: " + result->error);
-        // Weiter verfuegbar: ein neuer Versuch klappt vielleicht, sobald pCloud synchronisiert hat
+        // Still available: a new attempt may work as soon as pCloud has synced
         g_state.status = Status::Available;
         g_state.message = result->error;
         notifyChanged();
@@ -818,7 +823,7 @@ void onInstalled(std::unique_ptr<InstallResult> result) {
                         MB_OK | MB_ICONWARNING);
         return;
     }
-    // Nicht aus der Nachrichtenschleife des Dialogs heraus: das Fenster zu schliessen zoege sie ihm weg
+    // Not from inside the message loop of the dialog: closing the window would pull it away under it
     if (g_dialog) EndDialog(g_dialog, IDOK);
     PostMessageW(g_window, kMsgRestart, result->linkTime, 0);
 }
@@ -873,7 +878,7 @@ INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM) {
                             reinterpret_cast<LPARAM>(L"Folder of the running LogViewer.exe"));
         SetDlgItemTextW(dlg, IDC_UPDATE_RUNNING, (L"Running: " + updater::running().describe()).c_str());
         showState(dlg);
-        // Mit gefundenem Build geoeffnet (Chip, Systemmenue): der Knopf ist, was gewollt ist
+        // Opened with a build found (chip, system menu): the button is what is wanted
         if (g_state.status == Status::Available) {
             SetFocus(GetDlgItem(dlg, IDC_UPDATE_INSTALL));
             return FALSE;
@@ -911,7 +916,7 @@ INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM) {
 
 std::wstring formatLinkTime(std::uint32_t linkTime) {
     if (linkTime == 0) return L"unknown";
-    // Sekunden seit 1970 -> 100 ns seit 1601
+    // seconds since 1970 -> 100 ns since 1601
     ULONGLONG ticks = (static_cast<ULONGLONG>(linkTime) + 11644473600ULL) * 10000000ULL;
     FILETIME utc{static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
     FILETIME local{};
@@ -943,7 +948,7 @@ std::wstring quoteArgument(const std::wstring& arg) {
             ++backslashes;
         }
         if (it == arg.end()) {
-            q.append(backslashes * 2, L'\\'); // vor dem schliessenden Anfuehrungszeichen verdoppeln
+            q.append(backslashes * 2, L'\\'); // double them before the closing quote
             break;
         }
         if (*it == L'"') {
@@ -969,14 +974,14 @@ bool handleStartup(std::vector<std::wstring>& args) {
     number(2, expected);
     args.erase(at, at + std::min<std::ptrdiff_t>(3, args.end() - at));
 
-    // Als Kopie in %TEMP% gestartet: die Datei, die zu starten ist, sobald sie der neue Build ist
+    // Started as a copy in %TEMP%: the file to start as soon as it is the new build
     fs::path target;
     if (auto l = std::find(args.begin(), args.end(), L"--launch"); l != args.end()) {
         if (l + 1 != args.end()) target = l[1];
         args.erase(l, l + std::min<std::ptrdiff_t>(2, args.end() - l));
     }
 
-    // Der alte Prozess speichert beim Schliessen seine Einstellungen: erst danach weiter
+    // The old process saves its settings while closing: continue only afterwards
     if (pid != 0) {
         if (HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid)) {
             if (WaitForSingleObject(process, 30000) == WAIT_TIMEOUT)
@@ -986,7 +991,7 @@ bool handleStartup(std::vector<std::wstring>& args) {
     }
 
     if (!target.empty()) {
-        // pCloud ersetzt die Datei jetzt, da niemand sie mehr geladen hat; zwei Minuten, dann was da ist
+        // pCloud replaces the file now that nobody has it loaded; two minutes, then whatever is there
         for (int attempt = 0; attempt < 240 && linkTimeOfFile(target) < expected; ++attempt) Sleep(500);
         std::vector<std::wstring> next = {L"--updated", L"0", std::to_wstring(expected)};
         next.insert(next.end(), args.begin(), args.end());
@@ -996,7 +1001,7 @@ bool handleStartup(std::vector<std::wstring>& args) {
         return false;
     }
 
-    // Was ein Update zuruecklaesst: die umbenannte alte EXE, die wartende Kopie
+    // What an update leaves behind: the renamed old EXE, the waiting copy
     fs::path oldExe = ownExePath();
     oldExe += L".old";
     for (int attempt = 0; attempt < 20 && GetFileAttributesW(oldExe.c_str()) != INVALID_FILE_ATTRIBUTES; ++attempt) {
@@ -1008,7 +1013,7 @@ bool handleStartup(std::vector<std::wstring>& args) {
         fs::path pattern = temp / (std::wstring(kWaiterPrefix) + L"*.exe");
         if (HANDLE search = FindFirstFileW(pattern.c_str(), &found); search != INVALID_HANDLE_VALUE) {
             do {
-                DeleteFileW((temp / found.cFileName).c_str()); // endet die Kopie noch, raeumt ein spaeteres Update auf
+                DeleteFileW((temp / found.cFileName).c_str()); // if the copy is still ending, a later update cleans up
             } while (FindNextFileW(search, &found));
             FindClose(search);
         }

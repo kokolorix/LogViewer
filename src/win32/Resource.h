@@ -1,6 +1,11 @@
+/**
+ * @file Resource.h
+ * @brief Ids of the dialog resources in res/LogViewer.rc.
+ *
+ * Also read by the resource compiler: only \#define, no C++ constructs.
+ */
+
 #pragma once
-// IDs der Dialog-Ressourcen in res/LogViewer.rc (wird auch vom Ressourcen-Compiler gelesen:
-// nur #define, keine C++-Konstrukte).
 
 #define IDI_LOGVIEWER          1
 

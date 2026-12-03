@@ -1,3 +1,8 @@
+/**
+ * @file Toolbar.cpp
+ * @brief Toolbar: buttons, icons from the symbol font, labels, custom draw.
+ */
+
 #include "Toolbar.h"
 
 #include "Shortcuts.h"
@@ -12,31 +17,33 @@ namespace lvw {
 
 namespace {
 
-// Symbole in der Reihenfolge der Bildliste
+/// Icons in the order of the image list.
 enum Image : int {
     ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgPause, ImgFind, ImgRegex, ImgReset, ImgCopy,
     ImgHeader, ImgSelectAll, ImgCells, ImgAbout, ImgCount
 };
 
+/// Code points in Segoe Fluent Icons / Segoe MDL2 Assets (both fonts use the same ones).
 constexpr wchar_t kGlyphs[ImgCount] = {
     L'\xE8E5',  // OpenFile
     L'\xE72C',  // Refresh
-    L'\xE711',  // Cancel: Log schliessen
-    L'\xE8A0',  // OpenPane: Seitenleiste
-    L'\xE90D',  // DockRight: Detailbereich
+    L'\xE711',  // Cancel: close log
+    L'\xE8A0',  // OpenPane: sidebar
+    L'\xE90D',  // DockRight: detail pane
     L'\xE769',  // Pause
     L'\xE721',  // Search
-    L'\xE943',  // Code: regulaerer Ausdruck
-    L'\xE894',  // Clear: Filter zuruecksetzen
+    L'\xE943',  // Code: regular expression
+    L'\xE894',  // Clear: reset filters
     L'\xE8C8',  // Copy
-    L'\xE8FD',  // BulletedList: Kopfzeile mitkopieren
+    L'\xE8FD',  // BulletedList: copy header too
     L'\xE8B3',  // SelectAll
-    L'\xE8A9',  // ViewAll (Raster): Zellen selektieren
+    L'\xE8A9',  // ViewAll (grid): select cells
     L'\xE946',  // Info: About
 };
 
+/// Definition of a toolbar button.
 struct Button {
-    WORD cmd;          // 0 = Trenner
+    WORD cmd;          // 0 = separator
     int image;
     BYTE style;
     const wchar_t* text;
@@ -67,7 +74,7 @@ constexpr Button kButtons[] = {
     {IDM_ABOUT, ImgAbout, kPush, L"About", L"About LogViewer, shortcuts, updates"},
 };
 
-// Tooltip mit Tastenkuerzel, z.B. "Copy the selection, tab-separated (Ctrl+C)"
+/// Tooltip with shortcut, e.g. "Copy the selection, tab-separated (Ctrl+C)".
 std::wstring tipOf(WORD cmd) {
     std::wstring t;
     for (const Button& b : kButtons)
@@ -80,7 +87,7 @@ std::wstring tipOf(WORD cmd) {
     return t;
 }
 
-// Symbol aus der Symbolschrift, weiss auf schwarz gezeichnet; die Helligkeit wird zum Alphakanal
+/// Icon from the symbol font, drawn white on black; the brightness becomes the alpha channel.
 HIMAGELIST glyphImages(UINT dpi, COLORREF colour) {
     const int size = MulDiv(16, static_cast<int>(dpi), 96);
     HDC dc = CreateCompatibleDC(nullptr);
@@ -93,7 +100,7 @@ HIMAGELIST glyphImages(UINT dpi, COLORREF colour) {
         lf.lfQuality = ANTIALIASED_QUALITY;
         wcscpy_s(lf.lfFaceName, face);
         HFONT f = CreateFontIndirectW(&lf);
-        // GDI ersetzt fehlende Schriften stillschweigend: Namen pruefen
+        // GDI silently substitutes missing fonts: check the name
         HGDIOBJ old = SelectObject(dc, f);
         wchar_t actual[LF_FACESIZE]{};
         GetTextFaceW(dc, LF_FACESIZE, actual);
@@ -131,7 +138,7 @@ HIMAGELIST glyphImages(UINT dpi, COLORREF colour) {
         RECT area{0, 0, size, size};
         DrawTextW(dc, &glyph, 1, &area, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         GdiFlush();
-        for (std::size_t i = 0; i < n; ++i) {   // vormultipliziertes Alpha, wie es Bildlisten erwarten
+        for (std::size_t i = 0; i < n; ++i) {   // premultiplied alpha, as image lists expect it
             const std::uint32_t p = px[i];
             const std::uint32_t a = std::max({(p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF});
             px[i] = (a << 24) | ((r * a / 255) << 16) | ((g * a / 255) << 8) | (b * a / 255);
@@ -193,14 +200,14 @@ void Toolbar::createImages() {
     if (!glyphs_) {
         if (img) ImageList_Destroy(img);
         if (dis) ImageList_Destroy(dis);
-        SendMessageW(hwnd_, TB_SETBITMAPSIZE, 0, MAKELPARAM(0, 0));   // ohne Symbole nur Text
+        SendMessageW(hwnd_, TB_SETBITMAPSIZE, 0, MAKELPARAM(0, 0));   // without icons only text
     }
     const DWORD ex = TBSTYLE_EX_DOUBLEBUFFER | TBSTYLE_EX_DRAWDDARROWS | (glyphs_ ? TBSTYLE_EX_MIXEDBUTTONS : 0);
     SendMessageW(hwnd_, TB_SETEXTENDEDSTYLE, 0, ex);
 }
 
 void Toolbar::applyLabels() {
-    // Gemischte Knoepfe: Text nur mit BTNS_SHOWTEXT. Ohne Symbole ist der Text alles, was es gibt.
+    // Mixed buttons: text only with BTNS_SHOWTEXT. Without icons the text is all there is.
     const int count = static_cast<int>(SendMessageW(hwnd_, TB_BUTTONCOUNT, 0, 0));
     for (int i = 0; i < count; ++i) {
         TBBUTTONINFOW info{};
@@ -223,7 +230,7 @@ void Toolbar::setLabels(bool on) {
 
 int Toolbar::height() const {
     if (!hwnd_) return 0;
-    // Hoehe einer Zeile Knoepfe plus etwas Rand
+    // Height of one row of buttons plus some margin
     const DWORD size = static_cast<DWORD>(SendMessageW(hwnd_, TB_GETBUTTONSIZE, 0, 0));
     return HIWORD(size) + MulDiv(4, static_cast<int>(dpiOf(hwnd_)), 96);
 }
@@ -264,7 +271,7 @@ bool Toolbar::onNotify(NMHDR* hdr, LRESULT& result) {
     case NM_CUSTOMDRAW: {
         auto* cd = reinterpret_cast<NMTBCUSTOMDRAW*>(hdr);
         if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
-            // Hintergrund wie die Suchleiste darunter, unten eine Linie
+            // Background like the search bar below, a line at the bottom
             RECT rc{};
             GetClientRect(hwnd_, &rc);
             theme::fillRect(cd->nmcd.hdc, rc, theme::kCard);
@@ -274,7 +281,7 @@ bool Toolbar::onNotify(NMHDR* hdr, LRESULT& result) {
             return true;
         }
         if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
-            // Eingeschaltete Knoepfe in der Akzentfarbe (wie die Chips), sonst wie gewohnt
+            // Buttons that are on in the accent colour (like the chips), otherwise as usual
             const UINT st = cd->nmcd.uItemState;
             COLORREF bg = theme::kCard;
             if (st & CDIS_CHECKED) bg = theme::kAccentL;

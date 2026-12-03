@@ -1,3 +1,8 @@
+/**
+ * @file Credentials.cpp
+ * @brief Credential Manager access (CredReadW/CredWriteW).
+ */
+
 #include "Credentials.h"
 
 #include "Util.h"
@@ -7,6 +12,7 @@
 namespace lvw::credentials {
 
 namespace {
+/// Failures go to the debugger output only: a missing credential is normal.
 void debugLog(const std::wstring& what) { OutputDebugStringW((L"LogViewer: " + what + L"\n").c_str()); }
 } // namespace
 
@@ -36,7 +42,7 @@ bool write(const wchar_t* target, const std::wstring& value) {
     cred.TargetName = const_cast<LPWSTR>(target);
     cred.CredentialBlobSize = static_cast<DWORD>(value.size() * sizeof(wchar_t));
     cred.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<wchar_t*>(value.data()));
-    // Pro Rechner: ein anderer Rechner synchronisiert vielleicht aus einem anderen Ordner oder Link.
+    // Per machine: another machine may sync from another folder or link.
     cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
     cred.UserName = const_cast<LPWSTR>(L"LogViewer");
     if (!CredWriteW(&cred, 0)) {

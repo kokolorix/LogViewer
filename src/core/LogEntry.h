@@ -1,3 +1,14 @@
+/**
+ * @file LogEntry.h
+ * @brief One log record and the enumerations every other part of the core uses.
+ *
+ * A LogEntry is the unit of the whole program: the parsers produce them, the
+ * LogModel stores them, the LogView sorts and filters indices into them and
+ * the UI paints their fields. It is kept deliberately flat and cheap, because
+ * large logs hold several hundred thousand of them (see LogEntry for the
+ * memory layout).
+ */
+
 #pragma once
 
 #include <array>
@@ -5,72 +16,141 @@
 #include <string>
 #include <string_view>
 
+/// Everything of the platform independent core (library @c lvcore).
 namespace lv {
 
-// Spalten der Log-Datei (Header: Zeit Prozess Thread LogLevel Duration(ms)
-// Message Function LogSource Detail Callstack). Zuordnung erfolgt ueber den
-// Header-Namen, die Reihenfolge in der Datei ist also egal.
-//
-// EfConnector-Logs (ein Eintrag = Abfrage + Antwort) belegen dieselben Felder:
-// Function = Operation (SOAP) bzw. Ressource (REST), Message = Argumente bzw.
-// Query, Detail = URL und HTTP-Header, Duration = Dauer in Sekunden. Dazu
-// kommen die Felder ab Status, die bei TSV-Logs leer bleiben.
+/**
+ * @brief The columns of a log entry.
+ *
+ * The first ten are the columns of the tab-separated debug log (header
+ * @c "Zeit Prozess Thread LogLevel Duration(ms) Message Function LogSource
+ * Detail Callstack"). They are mapped by the header name, not by position,
+ * because writers differ in column order and in the header language (German
+ * or English); see SourceReader.
+ *
+ * EfConnector logs (one entry = request + response) reuse the same fields, so
+ * that table, filters, search and detail pane work without a second code
+ * path: Function = operation (SOAP) or resource (REST), Message = arguments
+ * or query, Detail = URL and HTTP headers, Duration = seconds. The fields from
+ * Status on exist only for them and stay empty for TSV logs.
+ */
 enum class Field : std::uint8_t {
     Time, Process, Thread, Level, Duration, Message, Function, LogSource, Detail, Callstack,
-    Status,     // REST: "200 OK", SOAP: "Fault"
-    Method,     // REST: GET/POST/...
-    Url,
-    Request,    // Nutzlast der Abfrage (SOAP-Envelope bzw. "GET pfad?query" + Body), unformatiert
-    Response,   // Nutzlast der Antwort (SOAP-Envelope bzw. JSON), unformatiert
-    Count
+    Status,     ///< REST: "200 OK", SOAP: "Fault".
+    Method,     ///< REST: GET/POST/...
+    Url,        ///< Endpoint of the call.
+    Request,    ///< Request payload (SOAP envelope or "GET path?query" + body), unformatted.
+    Response,   ///< Response payload (SOAP envelope or JSON), unformatted.
+    Count       ///< Number of fields, not a field.
 };
-constexpr std::size_t kTsvFieldCount = static_cast<std::size_t>(Field::Status); // Felder aus TSV-Dateien
+/// Fields a TSV file can fill: all before Field::Status.
+constexpr std::size_t kTsvFieldCount = static_cast<std::size_t>(Field::Status);
+/// Number of fields of an entry.
 constexpr std::size_t kFieldCount = static_cast<std::size_t>(Field::Count);
 
+/**
+ * @brief Severity of an entry.
+ *
+ * Ordered by severity, so comparisons such as @c level>=Level::Warning work.
+ * Unknown is for empty or unrecognised level texts, which must stay visible
+ * instead of being dropped.
+ */
 enum class Level : std::uint8_t { Unknown, Trace, Debug, Info, Warning, Error, Fatal };
+/// Number of values of Level, for arrays indexed by level.
 constexpr std::size_t kLevelCount = 7;
 
+/// @brief Display name of a level ("TRACE", "ERROR", ...; empty for Unknown).
 std::string_view levelName(Level l);
 
-// Dateiformat einer Quelle (wird beim Lesen erkannt).
+/// @brief File format of a source, detected while reading (see SourceReader).
 enum class LogFormat : std::uint8_t {
-    Tsv,      // Tab-separiertes Debug-Log (ClipWatch & Co.)
-    EfSoap,   // EfConnector-Log, SOAP-Variante
-    EfRest,   // EfConnector-Log, REST-Variante
+    Tsv,      ///< Tab-separated debug log (ClipWatch and the other tools).
+    EfSoap,   ///< EfConnector log, SOAP flavour.
+    EfRest,   ///< EfConnector log, REST flavour.
 };
+/// @brief Display name of a format for the UI.
 std::string_view formatName(LogFormat f);
+/// @brief @c true for both EfConnector flavours, which share columns and detail pane.
 constexpr bool isEfConnector(LogFormat f) { return f != LogFormat::Tsv; }
+/**
+ * @brief Parses a level text, case insensitive.
+ *
+ * Accepts the spellings the writers use (e.g. "WARN" and "WARNING"); anything
+ * else is Level::Unknown.
+ */
 Level parseLevel(std::string_view s);
 
-// Spalten mit Excel-artigem Wertefilter (wie FCOLS im HTML-Viewer).
+/**
+ * @brief Columns with an Excel-like value filter (FCOLS in the HTML viewer).
+ *
+ * Only these columns are interned in a StringPool: few distinct values, many
+ * repetitions. That makes the value list of the filter popup cheap, and the
+ * filter itself a comparison of ids instead of strings.
+ */
 enum class FilterColumn : std::uint8_t { Level, Process, Thread, Function, Source, Status, Method, Count };
+/// Number of filter columns.
 constexpr std::size_t kFilterColumnCount = static_cast<std::size_t>(FilterColumn::Count);
 
+/**
+ * @brief One record of a log file.
+ *
+ * Memory layout is the main design point: all fields live one after the
+ * other in #text and are addressed by the offsets in #off. Ten separate
+ * @c std::string members would mean up to ten allocations per line; with one
+ * buffer it is one (plus #search). For 200,000 entries that is the difference
+ * between a noticeable pause and none.
+ *
+ * Values that sorting and filtering need over and over are precomputed once
+ * when the entry is created: #timeKey, #duration, #level and the interned ids
+ * of the filter columns.
+ */
 struct LogEntry {
-    // Alle Felder hintereinander in einem Puffer: eine Allokation pro Eintrag.
+    /// All fields one after the other: one allocation per entry.
     std::string text;
+    /// Start of field @c i in #text is @c off[i], its end @c off[i+1].
     std::array<std::uint32_t, kFieldCount + 1> off{};
 
-    // Kleingeschriebener Suchtext der sichtbaren Spalten (ohne Callstack),
-    // entspricht r[12] im HTML-Viewer.
+    /**
+     * @brief Lower-case search text of the visible columns (without callstack).
+     *
+     * Built once so the full-text search does not lower-case every field on
+     * every keystroke (r[12] in the HTML viewer).
+     */
     std::string search;
 
-    std::int64_t timeKey = -1;   // ms (Datum optional), -1 = nicht parsebar
-    double duration = 0.0;
-    bool hasDuration = false;
-    Level level = Level::Unknown;
-    std::uint16_t source = 0;    // Index in LogModel::sources()
-    std::uint32_t line = 0;      // Datensatznummer in der Quelldatei (Header = 1)
-    std::array<std::uint32_t, kFilterColumnCount> ids{}; // internierte Werte der Filterspalten
+    std::int64_t timeKey = -1;   ///< Milliseconds (date optional), -1 = not parsable; see parseTimeKey().
+    double duration = 0.0;       ///< Duration as number for sorting and the status bar sum.
+    bool hasDuration = false;    ///< Distinguishes "0" from "empty".
+    Level level = Level::Unknown;///< Parsed Field::Level.
+    std::uint16_t source = 0;    ///< Index into LogModel::source().
+    /**
+     * @brief Record number in its source file (header = 1).
+     *
+     * Per file rather than position after merging: it is what you need to
+     * jump to the line in an editor, and it stays stable while tailing.
+     * EfConnector entries carry the line of the request.
+     */
+    std::uint32_t line = 0;
+    std::array<std::uint32_t, kFilterColumnCount> ids{}; ///< Interned values of the filter columns, see LogModel::pool().
 
+    /// @brief View of one field inside #text.
     std::string_view field(Field f) const {
         auto i = static_cast<std::size_t>(f);
         return {text.data() + off[i], off[i + 1] - off[i]};
     }
 };
 
-// "HH:MM:SS[.fff]" optional mit Datum davor ("YYYY-MM-DD", "DD.MM.YYYY", Trenner ' ' oder 'T').
-// Ergebnis in ms; ohne Datum ms seit Mitternacht. -1 bei Fehler.
+/**
+ * @brief Parses a time stamp into a sortable key.
+ *
+ * Accepts "HH:MM:SS[.fff]", optionally preceded by a date ("YYYY-MM-DD" or
+ * "DD.MM.YYYY", separated by ' ' or 'T'). The debug logs usually write the
+ * time only; then the key is milliseconds since midnight, which is enough to
+ * merge several files of the same day (merges across midnight sort wrongly,
+ * as in the PowerShell script).
+ *
+ * @return Milliseconds, or -1 if the text is not a time.
+ */
 std::int64_t parseTimeKey(std::string_view s);
 
 } // namespace lv

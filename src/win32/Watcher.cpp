@@ -1,3 +1,8 @@
+/**
+ * @file Watcher.cpp
+ * @brief Reader thread with change notifications, polling and back pressure.
+ */
+
 #include "Watcher.h"
 
 #include <memory>
@@ -22,8 +27,8 @@ Watcher::~Watcher() {
 void Watcher::kick() { SetEvent(kick_); }
 
 void Watcher::run() {
-    // Verzeichnis-Benachrichtigungen beschleunigen die Reaktion; das Polling bleibt als
-    // Fallback, weil NTFS Groessenaenderungen offener Dateien nicht zuverlaessig meldet.
+    // Directory notifications speed up the reaction; polling stays as fallback,
+    // because NTFS does not reliably report size changes of open files.
     std::vector<HANDLE> waits{stop_, kick_};
     std::set<std::wstring> dirs;
     for (std::uint16_t i = 0; i < model_.sourceCount(); ++i) {
@@ -34,13 +39,13 @@ void Watcher::run() {
         if (h != INVALID_HANDLE_VALUE) waits.push_back(h);
     }
 
-    // Lokal gefuehrt: LogModel::source(i).encoding wird vom UI-Thread geschrieben.
+    // Kept locally: LogModel::source(i).encoding is written by the UI thread.
     std::vector<char> announced(model_.sourceCount(), 0);
     std::vector<std::string> lastError(model_.sourceCount());
-    constexpr int kMaxInFlight = 3;    // so viele Bloecke duerfen auf die UI warten
+    constexpr int kMaxInFlight = 3;    // this many blocks may wait for the UI
     for (;;) {
         bool anyMore = false;
-        // Reihum je ein Block pro Quelle, damit mehrere grosse Dateien parallel fortschreiten.
+        // Round robin, one block per source, so several large files progress in parallel.
         for (std::uint16_t i = 0; i < model_.sourceCount(); ++i) {
             if (WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) goto done;
             while (inFlight_ >= kMaxInFlight)
@@ -50,7 +55,7 @@ void Watcher::run() {
             msg->source = i;
             msg->batch = model_.reader(i).readNew();
             if (msg->batch.more()) anyMore = true;
-            // Leere Batches nur senden, wenn sie etwas mitteilen (Fehler, Encoding).
+            // Send empty batches only if they tell something (error, encoding).
             const bool errorChanged = msg->batch.error != lastError[i];
             lastError[i] = msg->batch.error;
             if (!msg->batch.hasChanges() && !errorChanged &&
@@ -61,12 +66,12 @@ void Watcher::run() {
             if (PostMessageW(target_, WM_APP_BATCH, 0, reinterpret_cast<LPARAM>(msg.get()))) msg.release();
             else --inFlight_;
         }
-        if (anyMore) continue; // Datei noch nicht fertig gelesen: ohne Pause weiter
+        if (anyMore) continue; // file not completely read yet: go on without pause
         DWORD r = WaitForMultipleObjects(static_cast<DWORD>(waits.size()), waits.data(), FALSE, interval_);
         if (r == WAIT_OBJECT_0) break;
         if (r >= WAIT_OBJECT_0 + 2 && r < WAIT_OBJECT_0 + waits.size()) {
             FindNextChangeNotification(waits[r - WAIT_OBJECT_0]);
-            Sleep(30); // kurze Entprellung: Schreiber flushen oft in mehreren Schritten
+            Sleep(30); // short debounce: writers often flush in several steps
         }
     }
 done:

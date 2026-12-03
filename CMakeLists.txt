@@ -15,11 +15,11 @@ if(MSVC)
 else()
     add_compile_options(-Wall -Wextra -Wpedantic)
     if(WIN32)
-        add_compile_options(-Wno-missing-field-initializers) # Win32-Structs {sizeof(x)}
+        add_compile_options(-Wno-missing-field-initializers) # Win32 structs {sizeof(x)}
     endif()
 endif()
 
-# Plattformunabhaengiger Kern (kein UI, keine Win32-Abhaengigkeit)
+# Platform independent core (no UI, no Win32 dependency)
 add_library(lvcore STATIC
     src/core/Encoding.cpp
     src/core/TsvParser.cpp
@@ -44,9 +44,9 @@ target_link_libraries(core_tests PRIVATE lvcore)
 target_compile_definitions(core_tests PRIVATE LV_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 add_test(NAME core_tests COMMAND core_tests)
 
-# Win32-UI
+# Win32 UI
 if(WIN32)
-    # Version.h aus Version.txt und git, bei jedem Build (Gegenstueck zu tools/GenerateVersion.ps1)
+    # Version.h from Version.txt and git, on every build (counterpart of tools/GenerateVersion.ps1)
     set(LV_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
     add_custom_target(lv_version
         COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
@@ -73,12 +73,29 @@ if(WIN32)
     add_dependencies(LogViewer lv_version)
     target_include_directories(LogViewer PRIVATE "${LV_GENERATED_DIR}")
     target_link_libraries(LogViewer PRIVATE lvcore comctl32 comdlg32 shell32 uxtheme advapi32 ole32 uuid
-        bcrypt winhttp version) # Updater: SHA-256, HTTPS, Versionsressource
+        bcrypt winhttp version) # Updater: SHA-256, HTTPS, version resource
     if(MSVC)
-        # Manifest kommt aus der .rc-Datei
+        # The manifest comes from the .rc file
         target_link_options(LogViewer PRIVATE /MANIFEST:NO)
     else()
-        # MinGW: eine EXE ohne libstdc++/winpthread-DLLs
+        # MinGW: one EXE without libstdc++/winpthread DLLs
         target_link_options(LogViewer PRIVATE -municode -static)
     endif()
+endif()
+
+# Doxygen documentation (target "docs", not part of ALL), counterpart of the
+# Docs project in LogViewer.sln. LogViewer.dox uses paths relative to the
+# source directory and writes to bin/docs; the version fragment goes to
+# obj/generated, where LogViewer.dox looks for it.
+find_package(Doxygen QUIET)
+if(DOXYGEN_FOUND)
+    add_custom_target(docs
+        COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h
+                -DDOXYFILE=${CMAKE_CURRENT_SOURCE_DIR}/obj/generated/Version.doxyfile
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateVersion.cmake
+        COMMAND "${DOXYGEN_EXECUTABLE}" LogViewer.dox
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Generating Doxygen documentation into bin/docs/html"
+        VERBATIM)
 endif()

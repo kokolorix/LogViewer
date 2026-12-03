@@ -1,52 +1,63 @@
+/**
+ * @file Updater.h
+ * @brief Notices a newer LogViewer build, reports it and replaces the running one on request.
+ *
+ * The same mechanism as in ClipWatch. LogViewer is a single EXE without an
+ * installer, deployed to a synced folder; this replaces "copy the new EXE by
+ * hand and hope it is not running".
+ *
+ * @par Version stamp
+ * The post-build step of a Release build writes LogViewer.version.json next
+ * to the EXE (tools/WriteBuildInfo.ps1) and deploys both (tools/Deploy.ps1).
+ * The stamp contains version, branch, commit and dirty state from Version.h,
+ * size and SHA-256 of the EXE and its link time (TimeDateStamp of the PE
+ * header). LogViewer reads the same stamp from its own image. The link time
+ * and not the version decides: a larger stamp is a newer build even with the
+ * same version (two builds of one commit, a dirty build after a clean one),
+ * and it cannot be forgotten to bump.
+ *
+ * @par Update source
+ * Set per machine in the update dialog (system menu "Check for updates...",
+ * About dialog "Updates...") and stored in the Windows Credential Manager
+ * (generic credential "LogViewer/Update source", see Credentials.h):
+ * - empty: the folder of the running LogViewer.exe. If it runs directly
+ *   from the synced pCloud Drive folder, that is enough;
+ * - a folder, e.g. `P:\Sachen\SW\Tools\LogViewer` or its subfolder x64;
+ * - a public pCloud link (share link) to such a folder, for machines without
+ *   pCloud Drive: read through the public pCloud API (showpublink,
+ *   getpublinkdownload), region US or EU;
+ * - any other https URL of a LogViewer.version.json; the EXE is expected next to it.
+ *
+ * A folder is first searched for the stamp itself, then its subfolder for
+ * the own platform (x64, ARM64, Win32), like the deploy folders. Without a
+ * stamp a local folder still works: version and link time then come from
+ * the LogViewer.exe there.
+ *
+ * @par Checks
+ * The first 20 s after the start, then every 10 min (folder) or hourly
+ * (link); the dialog checks right away. Every check runs in a thread of its
+ * own, so a slow network never blocks the UI. A newer build appears as chip
+ * "Update" in the toolbar and in the system menu; nothing is installed
+ * without being asked.
+ *
+ * @par Update and restart
+ * If the source is the folder of the running EXE, the file there already is
+ * the new one (or will be as soon as pCloud has synced): LogViewer only
+ * restarts. Otherwise the new EXE is copied or downloaded to LogViewer.exe.new
+ * next to the running one and verified (size, SHA-256, link time); the
+ * running file is renamed to LogViewer.exe.old (Windows allows that for a
+ * running image, but not deleting or overwriting it) and the new one gets
+ * its name.
+ *
+ * The restart starts the EXE with `--updated <pid> <linkTime>` and the open
+ * logs, and closes the window. The new process waits for the end of the old
+ * one (handleStartup()), deletes LogViewer.exe.old and, if its image is not
+ * yet the expected build (pCloud replaced the file only after the old
+ * process ended), waits for the file through a copy in %TEMP% and starts it
+ * once more.
+ */
+
 #pragma once
-// Bemerkt einen neueren LogViewer-Build, meldet ihn und ersetzt den laufenden auf
-// Wunsch -- derselbe Mechanismus wie in ClipWatch.
-//
-// Versionsmarke
-//   Der Post-Build-Schritt eines Release-Builds schreibt LogViewer.version.json
-//   neben die EXE (tools/WriteBuildInfo.ps1) und verteilt beide (tools/Deploy.ps1).
-//   Die Marke enthaelt Version, Branch, Commit und Dirty-Zustand aus Version.h,
-//   Groesse und SHA-256 der EXE und deren Link-Zeit (TimeDateStamp des PE-Headers).
-//   LogViewer liest denselben Stempel aus dem eigenen Image: ein groesserer Stempel
-//   ist ein neuerer Build, auch bei gleicher Version (zwei Builds eines Commits,
-//   ein Dirty-Build nach einem sauberen).
-//
-// Update-Quelle
-//   Pro Rechner einstellbar im Update-Dialog (Systemmenue "Check for updates...",
-//   About-Dialog "Updates...") und in der Windows-Anmeldeinformationsverwaltung
-//   abgelegt (generische Anmeldeinformation "LogViewer/Update source"):
-//   - leer: der Ordner der laufenden LogViewer.exe. Laeuft sie direkt aus dem
-//     synchronisierten pCloud-Drive-Ordner, genuegt das;
-//   - ein Ordner, z.B. P:\Sachen\SW\Tools\LogViewer oder dessen Unterordner x64;
-//   - ein oeffentlicher pCloud-Link (Freigabelink) auf einen solchen Ordner, fuer
-//     Rechner ohne pCloud Drive: gelesen ueber die oeffentliche pCloud-API
-//     (showpublink, getpublinkdownload), Region US oder EU;
-//   - jede andere https-URL einer LogViewer.version.json; die EXE wird daneben erwartet.
-//   Ein Ordner wird erst selbst nach der Marke durchsucht, dann sein Unterordner
-//   fuer die eigene Plattform (x64, ARM64, Win32), wie die Deploy-Ordner. Ohne
-//   Marke geht ein lokaler Ordner trotzdem: Version und Link-Zeit stammen dann aus
-//   der LogViewer.exe dort.
-//
-// Pruefungen
-//   Die erste 20 s nach dem Start, danach alle 10 min (Ordner) bzw. stuendlich
-//   (Link); der Dialog prueft sofort. Jede Pruefung laeuft in einem eigenen Thread.
-//   Ein neuerer Build erscheint als Chip "Update" in der Werkzeugleiste und im
-//   Systemmenue.
-//
-// Aktualisieren und Neustart
-//   Ist die Quelle der Ordner der laufenden EXE, ist die Datei dort schon die neue
-//   (oder wird es gleich, sobald pCloud synchronisiert): LogViewer startet nur neu.
-//   Sonst wird die neue EXE nach LogViewer.exe.new neben die laufende kopiert bzw.
-//   heruntergeladen und geprueft (Groesse, SHA-256, Link-Zeit); die laufende Datei
-//   wird in LogViewer.exe.old umbenannt (das erlaubt Windows fuer ein laufendes
-//   Image) und die neue bekommt ihren Namen.
-//
-//   Der Neustart startet die EXE mit --updated <pid> <linkTime> und den offenen
-//   Logs und schliesst das Fenster. Der neue Prozess wartet auf das Ende des alten
-//   (handleStartup), loescht LogViewer.exe.old und, falls sein Image noch nicht
-//   der erwartete Build ist (pCloud hat die Datei erst nach dem Ende des alten
-//   Prozesses ersetzt), wartet er ueber eine Kopie in %TEMP% auf die Datei und
-//   startet sie noch einmal.
 
 #include "Util.h"
 
@@ -57,54 +68,67 @@
 
 namespace lvw {
 
-// Was einen Build ausmacht: fuer den laufenden aus Version.h und dem Image, fuer
-// die Quelle aus der Marke.
+/**
+ * @brief What makes a build: for the running one from Version.h and the image,
+ *        for the source from the stamp.
+ */
 struct BuildInfo {
-    std::wstring version;         // "major.minor.patch.count"
-    std::wstring branch;          // Branch oder "detached"
-    std::wstring commit;          // abgekuerzter Commit-Hash
-    bool dirty = false;           // mit nicht eingecheckten Aenderungen gebaut
-    std::uint32_t linkTime = 0;   // TimeDateStamp des PE-Headers (s seit 1970, UTC); 0 = unbekannt
-    std::wstring file;            // Dateiname der EXE in der Quelle
-    std::uint64_t size = 0;       // Groesse der EXE; 0 = unbekannt
-    std::string sha256;           // SHA-256 der EXE, klein, hex; leer = unbekannt
+    std::wstring version;         ///< "major.minor.patch.count".
+    std::wstring branch;          ///< Branch or "detached".
+    std::wstring commit;          ///< Abbreviated commit hash.
+    bool dirty = false;           ///< Built with uncommitted changes.
+    std::uint32_t linkTime = 0;   ///< TimeDateStamp of the PE header (s since 1970, UTC); 0 = unknown.
+    std::wstring file;            ///< File name of the EXE in the source.
+    std::uint64_t size = 0;       ///< Size of the EXE; 0 = unknown.
+    std::string sha256;           ///< SHA-256 of the EXE, lower-case hex; empty = unknown.
 
-    // z.B. "1.0.0.130 (master: 1a2b3c4), built 25.11.2026 01:10" in Ortszeit
+    /// @brief E.g. "1.0.0.130 (master: 1a2b3c4), built 25.11.2026 01:10" in local time.
     std::wstring describe() const;
 };
 
-// Link-Zeit in Ortszeit im Benutzerformat, "unknown" fuer 0
+/// @brief Link time in local time in the user's format, "unknown" for 0.
 std::wstring formatLinkTime(std::uint32_t linkTime);
 
+/// Update check and self-replacement, see the file description.
 namespace updater {
 
+/// File name of the version stamp.
 inline constexpr wchar_t kMarkerName[] = L"LogViewer.version.json";
 
-// Verbindung zum Hauptfenster
+/// @brief Connection to the main window; the updater knows nothing else of the UI.
 struct Host {
-    HWND window = nullptr;                                    // wird beim Neustart mit WM_CLOSE geschlossen
-    std::function<void()> changed;                            // Zustand geaendert (Update-Chip, Systemmenue)
-    std::function<std::vector<std::wstring>()> restartArguments; // offene Logs fuer den neuen Prozess
+    HWND window = nullptr;                                    ///< Closed with WM_CLOSE for the restart (saves settings as usual).
+    std::function<void()> changed;                            ///< State changed (update chip, system menu).
+    std::function<std::vector<std::wstring>()> restartArguments; ///< Open logs for the new process.
 };
 
-// Schliesst ein Update ab; als Erstes in wWinMain aufrufen. Ohne --updated passiert
-// nichts. Sonst: auf das Ende des alten Prozesses warten, LogViewer.exe.old loeschen
-// und die eigenen Argumente aus args entfernen.
-// false: dieser Prozess hat den erwarteten Build an seiner Stelle gestartet und soll enden.
+/**
+ * @brief Completes an update; call first thing in wWinMain.
+ *
+ * Without --updated nothing happens. Otherwise: wait for the end of the old
+ * process, delete LogViewer.exe.old and remove the own arguments from @p args.
+ * @return @c false: this process has started the expected build in its place and should end.
+ */
 bool handleStartup(std::vector<std::wstring>& args);
 
-void start(Host host);         // Hilfsfenster anlegen, Pruefungen planen
-void stop() noexcept;          // keine weiteren Pruefungen; eine laufende endet von selbst
+/// @brief Creates the helper window and schedules the checks.
+void start(Host host);
+/// @brief No further checks; a running one ends by itself.
+void stop() noexcept;
 
+/// @brief The running build.
 const BuildInfo& running();
+/// @brief Has a check found a newer build?
 bool updateAvailable() noexcept;
-const BuildInfo& available();  // der neuere Build, gueltig wenn updateAvailable()
-std::wstring storedSource();   // gespeicherte Quelle; leer = Ordner der laufenden EXE
+/// @brief The newer build, valid if updateAvailable().
+const BuildInfo& available();
+/// @brief Stored source; empty = folder of the running EXE.
+std::wstring storedSource();
 
-// Update-Dialog: Quelle, Zustand, "Check now", "Update and restart". Holt einen offenen nach vorn.
+/// @brief Update dialog: source, state, "Check now", "Update and restart". Brings an open one to the front.
 void showDialog(HWND parent);
 
-// Ein Argument fuer CreateProcess so quoten, dass CommandLineToArgvW es wieder liefert.
+/// @brief Quotes an argument for CreateProcess so that CommandLineToArgvW returns it unchanged.
 std::wstring quoteArgument(const std::wstring& arg);
 
 } // namespace updater

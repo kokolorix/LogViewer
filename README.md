@@ -17,7 +17,7 @@ HTTP-Status ≥ 400 und SOAP-Faults zählen als ERROR, eine Abfrage ohne Antwort
 Beim Tailing erscheint ein laufender Aufruf sofort als „No response“ und wird ersetzt, sobald die Antwort im Log steht.
 Die Suche durchsucht auch Request- und Response-Inhalte; Status und Methode haben einen Wertefilter im Spaltenkopf.
 
-Architektur und Plan: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md)
+Architektur und Designentscheidungen: [mainpage.md](mainpage.md) (Startseite der Doxygen-Doku), ursprünglicher Plan: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md)
 
 ## Bauen
 
@@ -35,6 +35,13 @@ Windows (MSVC): `cmake -S . -B build -G "Visual Studio 17 2022"` → Ziel `LogVi
 
 Cross-Build von Linux (MinGW-w64, statisch gelinkte Einzel-EXE):
 `cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release`
+
+## Dokumentation
+
+Wie in ClipWatch: Das Projekt **Docs** in `LogViewer.sln` erzeugt die Doxygen-Dokumentation nach `bin\docs\index.html`
+(Rechtsklick → Erstellen; beim Solution-Build wird es nicht mitgebaut). Konfiguration: `LogViewer.dox`, Startseite: `mainpage.md`.
+Version, Branch und Commit für die Kopfzeile schreibt `tools/GenerateVersion.ps1` nach `obj\generated\Version.doxyfile`.
+Doxygen muss im `PATH` liegen, für die Diagramme auch Graphviz. CMake: `cmake --build build --target docs`.
 
 ## Version und Deploy
 

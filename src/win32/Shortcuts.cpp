@@ -1,3 +1,8 @@
+/**
+ * @file Shortcuts.cpp
+ * @brief Tables of commands, key bindings and other keys; accelerator table.
+ */
+
 #include "Shortcuts.h"
 
 #include <vector>

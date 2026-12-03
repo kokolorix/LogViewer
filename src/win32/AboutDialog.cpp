@@ -1,9 +1,14 @@
+/**
+ * @file AboutDialog.cpp
+ * @brief About dialog: version, commit, shortcuts.
+ */
+
 #include "AboutDialog.h"
 
 #include "Resource.h"
 #include "Shortcuts.h"
 #include "Updater.h"
-#include "Version.h" // generiert: tools/GenerateVersion.ps1 bzw. cmake/GenerateVersion.cmake
+#include "Version.h" // generated: tools/GenerateVersion.ps1 or cmake/GenerateVersion.cmake
 
 #include <cstring>
 #include <string>
@@ -13,8 +18,8 @@ namespace lvw {
 
 namespace {
 
-constexpr UINT_PTR kCopyFeedbackTimer = 1;  // stellt die Beschriftung des Copy-Knopfs wieder her
-constexpr UINT kCopyFeedbackDelay = 1200;   // so lange steht "Copied" auf dem Knopf (ms)
+constexpr UINT_PTR kCopyFeedbackTimer = 1;  // restores the caption of the copy button
+constexpr UINT kCopyFeedbackDelay = 1200;   // that long "Copied" stays on the button (ms)
 constexpr wchar_t kCopyCaption[] = L"&Copy";
 constexpr COLORREF kDirtyTextColor = RGB(176, 0, 0);
 
@@ -33,7 +38,7 @@ bool copyText(HWND owner, const std::wstring& text) {
     return ok;
 }
 
-// Tooltip fuer ein Steuerelement des Dialogs; wird mit dem Dialog zerstoert
+/// Tooltip for a control of the dialog; destroyed with the dialog.
 void addTooltip(HWND dlg, int id, const std::wstring& text) {
     HWND tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, dlg, nullptr,
@@ -68,8 +73,8 @@ void addRow(HWND list, int group, const std::wstring& keys, const std::wstring& 
     ListView_SetItemText(list, row, 1, const_cast<LPWSTR>(command.c_str()));
 }
 
-// Liste der Tastenkuerzel: erst die Accelerators (je Befehl eine Zeile, z.B.
-// "Pause, Ctrl+P"), dann die Tasten der Steuerelemente und die Maus.
+/// List of shortcuts: first the accelerators (one line per command, e.g.
+/// "Pause, Ctrl+P"), then the keys of the controls and the mouse.
 void fillShortcutList(HWND list) {
     if (!list) return;
     SetWindowLongPtrW(list, GWL_STYLE,
@@ -88,7 +93,7 @@ void fillShortcutList(HWND list) {
     for (int g = static_cast<int>(ShortcutGroup::Logs); g <= static_cast<int>(ShortcutGroup::Mouse); ++g)
         addGroup(list, g, groupName(static_cast<ShortcutGroup>(g)));
 
-    // ListView zeigt Gruppen in Einfuegereihenfolge der Gruppen, Zeilen darin in Einfuegereihenfolge
+    // The ListView shows groups in insertion order of the groups, rows within in insertion order
     for (const Command& c : commands()) {
         std::wstring keys;
         for (const KeyBinding& b : keyBindings())
@@ -106,7 +111,7 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
     case WM_INITDIALOG: {
         SetDlgItemTextW(dlg, IDC_ABOUT_VERSION, L"LogViewer  " VER_WIDEN(VER_VERSION_STR));
         SetDlgItemTextW(dlg, IDC_ABOUT_COMMIT, VER_WIDEN(VER_COMMIT_SHORT));
-        // Der volle Hash wuerde den Dialog beherrschen: er steht im Tooltip und landet in der Zwischenablage
+        // The full hash would dominate the dialog: it is in the tooltip and goes to the clipboard
         addTooltip(dlg, IDC_ABOUT_COMMIT, L"" VER_WIDEN(VER_COMMIT_FULL) L"\r\nBranch: " VER_WIDEN(VER_BRANCH));
         const BuildInfo& run = updater::running();
         SetDlgItemTextW(dlg, IDC_ABOUT_BUILT, (L"Built " + formatLinkTime(run.linkTime)).c_str());
@@ -117,7 +122,7 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
         if (updater::updateAvailable())
             SetDlgItemTextW(dlg, IDC_ABOUT_UPDATES, (L"&Update to " + updater::available().version + L"…").c_str());
         fillShortcutList(GetDlgItem(dlg, IDC_ABOUT_SHORTCUTS));
-        // OK fokussieren; der Dialog-Manager wuerde sonst den Copy-Knopf nehmen
+        // focus OK; the dialog manager would otherwise take the copy button
         SetFocus(GetDlgItem(dlg, IDOK));
         return FALSE;
     }
@@ -139,7 +144,7 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
     case WM_COMMAND:
         switch (LOWORD(w)) {
         case IDC_ABOUT_COMMIT:
-            if (HIWORD(w) != STN_CLICKED) break; // SS_NOTIFY: ein Klick auf den Hash kopiert ihn auch
+            if (HIWORD(w) != STN_CLICKED) break; // SS_NOTIFY: a click on the hash copies it too
             [[fallthrough]];
         case IDC_ABOUT_COPY:
             if (copyText(dlg, VER_WIDEN(VER_COMMIT_FULL))) {

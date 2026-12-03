@@ -1,3 +1,8 @@
+/**
+ * @file Json.cpp
+ * @brief JSON parser and path access.
+ */
+
 #include "Json.h"
 
 #include <charconv>
@@ -45,6 +50,7 @@ bool Value::getBool(std::string_view dotted, bool fallback) const {
     return v && v->type_ == Type::Boolean ? v->boolean_ : fallback;
 }
 
+/// Recursive descent parser behind json::parse(); stops at the first error.
 class Parser {
 public:
     explicit Parser(std::string_view text) : text_(text) {}
@@ -65,6 +71,7 @@ public:
     }
 
 private:
+    /// Limit for nested arrays/objects, so untrusted input cannot overflow the stack.
     static constexpr int kMaxDepth = 64;
 
     bool fail(const char* what) {
@@ -261,7 +268,7 @@ private:
 };
 
 std::optional<Value> parse(std::string_view text, std::string* error) {
-    // UTF-8-BOM ueberspringen (PowerShell 5.1 schreibt gern eine)
+    // Skip a UTF-8 BOM (PowerShell 5.1 likes to write one)
     if (text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
     return Parser(text).run(error);
 }

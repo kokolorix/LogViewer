@@ -1,33 +1,46 @@
+/**
+ * @file Toolbar.h
+ * @brief Toolbar at the top of the main window, as in ClipWatch.
+ *
+ * A native @c ToolbarWindow32 with icons from the system symbol font
+ * (Segoe Fluent Icons or Segoe MDL2 Assets): no bitmaps to maintain, sharp
+ * at every DPI, and the same look as Windows itself. Labels next to the
+ * icons (switchable by right-click), on/off buttons for settings.
+ *
+ * The buttons send WM_COMMAND with the ids from Shortcuts.h to the main
+ * window, so a button and its shortcut run the same code.
+ */
+
 #pragma once
-// Werkzeugleiste oben im Hauptfenster, wie in ClipWatch: ToolbarWindow32 mit Symbolen aus
-// der System-Symbolschrift (Segoe Fluent Icons bzw. Segoe MDL2 Assets), Beschriftung
-// neben dem Symbol (abschaltbar per Rechtsklick), Ein/Aus-Knoepfe fuer Einstellungen.
-// Die Knoepfe schicken WM_COMMAND mit den IDs aus Shortcuts.h an das Hauptfenster.
 
 #include "Util.h"
 
 namespace lvw {
 
+/// @brief The toolbar, see the file description.
 class Toolbar {
 public:
     Toolbar() = default;
+    /// @brief Destroys the image lists (the window goes with its parent).
     ~Toolbar();
     Toolbar(const Toolbar&) = delete;
     Toolbar& operator=(const Toolbar&) = delete;
 
+    /// @brief Creates the toolbar with its buttons.
     bool create(HWND parent, int id, HFONT font, bool labels);
-    HWND hwnd() const { return hwnd_; }
-    int height() const;                         // nach layout()
-    void layout(int width);                     // oben ueber die ganze Breite
+    HWND hwnd() const { return hwnd_; }                   ///< The toolbar window.
+    int height() const;                         ///< After layout().
+    void layout(int width);                     ///< At the top over the full width.
+    /// @brief Recreates the icons for the new DPI.
     void onDpiChanged(HFONT font);
 
-    void setChecked(WORD cmd, bool on);
-    void setEnabled(WORD cmd, bool on);
-    bool labels() const { return labels_; }
-    void setLabels(bool on);
-    RECT buttonRect(WORD cmd) const;            // Bildschirmkoordinaten
+    void setChecked(WORD cmd, bool on);                   ///< Shows an on/off button as pressed.
+    void setEnabled(WORD cmd, bool on);                   ///< Enables or greys a button.
+    bool labels() const { return labels_; }               ///< Labels shown?
+    void setLabels(bool on);                              ///< Shows or hides the labels.
+    RECT buttonRect(WORD cmd) const;            ///< Screen coordinates (to place a dropdown menu).
 
-    // Hintergrund, Tooltips; true = behandelt (result gesetzt)
+    /// @brief Background, tooltips; @c true = handled (@p result set).
     bool onNotify(NMHDR* hdr, LRESULT& result);
 
 private:
@@ -37,7 +50,7 @@ private:
     HWND hwnd_ = nullptr;
     HIMAGELIST images_ = nullptr, disabled_ = nullptr;
     bool labels_ = true;
-    bool glyphs_ = false;   // Symbolschrift vorhanden
+    bool glyphs_ = false;   ///< Symbol font present; without it the buttons show text only.
 };
 
 } // namespace lvw

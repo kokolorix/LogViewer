@@ -1,3 +1,8 @@
+/**
+ * @file LogView.cpp
+ * @brief Filtering, sorting and cell texts of LogView; columns per format.
+ */
+
 #include "LogView.h"
 
 #include <algorithm>
@@ -7,6 +12,7 @@ namespace lv {
 
 namespace {
 
+/// Substring search; the needle is lower-cased once, the text already is (LogEntry::search).
 class PlainMatcher final : public TextMatcher {
 public:
     explicit PlainMatcher(std::string needleLower) : needle_(std::move(needleLower)) {}
@@ -15,6 +21,7 @@ private:
     std::string needle_;
 };
 
+/// ECMAScript regex, case-insensitive. Placeholder until a faster engine is needed.
 class StdRegexMatcher final : public TextMatcher {
 public:
     explicit StdRegexMatcher(const std::string& pattern)
@@ -26,7 +33,9 @@ private:
     std::regex rx_;
 };
 
+/// Three-way comparison of strings (bytewise; UTF-8 sorts by code point).
 int cmp(std::string_view a, std::string_view b) { return a.compare(b); }
+/// Three-way comparison of numbers.
 template <class T> int cmp3(T a, T b) { return a < b ? -1 : (b < a ? 1 : 0); }
 
 } // namespace
@@ -67,10 +76,10 @@ std::vector<Column> columnsFor(LogFormat f, bool multiFile) {
         v = {C::Line, C::Time, C::Level, C::Process, C::Thread, C::Duration, C::Function, C::Message,
              C::Detail, C::LogSource};
         break;
-    case LogFormat::EfSoap:  // wie der HTML-Viewer: Zeile, Thread, Dauer, Operation, Argumente (+ Zeit)
+    case LogFormat::EfSoap:  // as the HTML viewer: line, thread, duration, operation, arguments (+ time)
         v = {C::Line, C::Time, C::Thread, C::Duration, C::Function, C::Message};
         break;
-    case LogFormat::EfRest:  // Zeile, Thread, Dauer, HTTP-Status, Methode, Ressource, Query (+ Zeit)
+    case LogFormat::EfRest:  // line, thread, duration, HTTP status, method, resource, query (+ time)
         v = {C::Line, C::Time, C::Thread, C::Duration, C::Status, C::Method, C::Function, C::Message};
         break;
     }
@@ -93,6 +102,7 @@ std::optional<FilterColumn> filterColumnOf(Column c) {
 
 namespace {
 
+/// Matcher for a search text; @c nullptr for an empty text or an invalid regex (then @p error is set).
 std::unique_ptr<TextMatcher> makeMatcher(const std::string& pattern, bool regex, std::string& error) {
     if (pattern.empty()) return nullptr;
     if (!regex) return std::make_unique<PlainMatcher>(toLowerUtf8(pattern));
@@ -134,9 +144,9 @@ std::optional<LogView::Compiled> LogView::compile(const FilterNode& n, std::stri
         c.matcher = makeMatcher(n.pattern, n.regex, err);
         if (!err.empty()) {
             if (error.empty()) error = err;
-            return std::nullopt;     // ungueltige Regex filtert nicht (wie das Suchfeld)
+            return std::nullopt;     // an invalid regex does not filter (like the search field)
         }
-        if (!c.matcher) return std::nullopt; // leerer Text
+        if (!c.matcher) return std::nullopt; // empty text
         break;
     }
     case FilterNode::Kind::Values:
@@ -147,7 +157,7 @@ std::optional<LogView::Compiled> LogView::compile(const FilterNode& n, std::stri
         c.op = n.op;
         for (const auto& k : n.children)
             if (auto ck = compile(k, error)) c.children.push_back(std::move(*ck));
-        if (c.children.empty()) return std::nullopt; // nichts Aktives -> keine Einschraenkung
+        if (c.children.empty()) return std::nullopt; // nothing active -> no restriction
         break;
     }
     return c;
@@ -225,7 +235,7 @@ bool LogView::less(std::uint32_t ia, std::uint32_t ib) const {
     int r = 0;
     switch (sort_.column) {
     case Column::Line:      r = cmp3(a.line, b.line); break;
-    case Column::Time:      break; // = natuerliche Ordnung unten
+    case Column::Time:      break; // = natural order below
     case Column::Level:
         r = cmp3(a.level, b.level);
         if (!r) r = cmp(a.field(Field::Level), b.field(Field::Level));
@@ -247,8 +257,9 @@ bool LogView::less(std::uint32_t ia, std::uint32_t ib) const {
     }
     if (r) return r < 0;
 
-    // Natuerliche Ordnung: Zeit, dann Quelle, dann Zeile -> deterministisch und stabil
-    // beim Mergen mehrerer Dateien.
+    // Natural order: time, then source, then line -> deterministic and stable when
+    // merging several files, and a strict total order (needed by rowOf() and
+    // inplace_merge in appendFrom()).
     if (a.timeKey >= 0 && b.timeKey >= 0) r = cmp3(a.timeKey, b.timeKey);
     else r = cmp(a.field(Field::Time), b.field(Field::Time));
     if (!r) r = cmp3(a.source, b.source);
@@ -266,7 +277,7 @@ void LogView::rebuild() {
 }
 
 void LogView::appendFrom(std::size_t firstNew) {
-    resolveExcluded(); // neue Werte (z.B. erstes TRACE) koennten bereits ausgeschlossen sein
+    resolveExcluded(); // new values (e.g. the first TRACE) may already be excluded
     const auto& es = model_.entries();
     auto mid = static_cast<std::ptrdiff_t>(rows_.size());
     for (auto i = static_cast<std::uint32_t>(firstNew); i < es.size(); ++i)
@@ -277,7 +288,7 @@ void LogView::appendFrom(std::size_t firstNew) {
 }
 
 std::optional<std::size_t> LogView::rowOf(std::uint32_t entryIndex) const {
-    // Die Sortierung ist eine strikte Totalordnung -> binaere Suche moeglich.
+    // The sort order is a strict total order -> binary search is possible.
     auto it = std::lower_bound(rows_.begin(), rows_.end(), entryIndex,
                                [this](auto a, auto b) { return less(a, b); });
     if (it != rows_.end() && *it == entryIndex) return static_cast<std::size_t>(it - rows_.begin());
@@ -337,7 +348,7 @@ void clearQuickPart(FilterState& f, QuickPart p) {
 }
 
 std::size_t pinQuickPart(FilterState& f, QuickPart p) {
-    // vorne einfuegen: in der Seitenleiste folgen die Regeln direkt auf die Schnellfilter
+    // insert at the front: in the sidebar the rules follow right after the quick filters
     f.rules.insert(f.rules.begin(), quickPartNode(f, p));
     clearQuickPart(f, p);
     return 0;

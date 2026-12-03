@@ -3,7 +3,9 @@
 # Both write the same macros, see that script for their meaning.
 #
 # Runs as a script on every build:
-#   cmake -DSOURCE_DIR=<repo> -DOUTPUT=<path of Version.h> -P GenerateVersion.cmake
+#   cmake -DSOURCE_DIR=<repo> -DOUTPUT=<path of Version.h> [-DDOXYFILE=<path>] -P GenerateVersion.cmake
+# With DOXYFILE it also writes the doxygen fragment with PROJECT_NUMBER that
+# LogViewer.dox pulls in through @INCLUDE (target "docs").
 # configure_file() only touches the file when its content changes, so an
 # unchanged repository does not rebuild the resources.
 
@@ -85,3 +87,18 @@ endif()
 set(VER_VERSION_STR "${VER_MAJOR}.${VER_MINOR}.${VER_PATCH}.${VER_COMMIT_COUNT}")
 
 configure_file("${CMAKE_CURRENT_LIST_DIR}/Version.h.in" "${OUTPUT}" @ONLY NEWLINE_STYLE CRLF)
+
+if(DOXYFILE)
+    # Same content as New-DoxygenFragment in tools/GenerateVersion.ps1.
+    set(_doxy "# Version information for LogViewer.dox.\n#\n# GENERATED FILE - DO NOT EDIT AND DO NOT COMMIT.\n#\n")
+    string(APPEND _doxy "# Written by cmake/GenerateVersion.cmake for the target \"docs\" and pulled in by\n")
+    string(APPEND _doxy "# LogViewer.dox through \"@INCLUDE = Version.doxyfile\".\n\n")
+    string(APPEND _doxy "PROJECT_NUMBER         = \"${VER_VERSION_STR} - ${VER_BRANCH}: ${VER_COMMIT_SHORT}${VER_DIRTY_SUFFIX}\"\n")
+    set(_old "")
+    if(EXISTS "${DOXYFILE}")
+        file(READ "${DOXYFILE}" _old)
+    endif()
+    if(NOT _old STREQUAL _doxy)
+        file(WRITE "${DOXYFILE}" "${_doxy}")
+    endif()
+endif()

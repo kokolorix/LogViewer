@@ -1,10 +1,18 @@
+/**
+ * @file Document.h
+ * @brief Open logs: LogDocument (one log with its own state) and Workspace (all of them).
+ *
+ * Every open log keeps its own model, filtered and sorted view, pause state,
+ * selection and scroll position. Switching between logs in the sidebar is
+ * therefore instant and loses nothing, and logs in the background keep
+ * tailing.
+ *
+ * Independent of the UI, so the tab logic (which log becomes active after a
+ * close, Ctrl+Tab) is tested in core_tests. The UI derives from LogDocument
+ * to attach what is platform specific, e.g. its Watcher thread.
+ */
+
 #pragma once
-// Ein offenes Log (eine Datei oder mehrere zusammengefuehrte) mit eigenem Zustand:
-// Modell, gefilterte/sortierte Sicht, Pause, Selektion und Scrollposition.
-// Workspace verwaltet die offenen Logs der Seitenleiste und das aktive Log.
-//
-// UI-unabhaengig; die Oberflaeche leitet von LogDocument ab, um z.B. ihren
-// Watcher-Thread anzuhaengen.
 
 #include "LogView.h"
 
@@ -16,54 +24,105 @@
 
 namespace lv {
 
-// Wo die Tabelle stand: Eintragsindizes statt Zeilen, damit die Position ein
-// Neusortieren/Filtern und das Wechseln zwischen Logs uebersteht.
+/**
+ * @brief Where the table stood: entry indices instead of rows.
+ *
+ * Rows change with every sort, filter and tailed entry; entry indices do not
+ * (LogModel only appends). Remembering entries lets the position survive
+ * re-sorting, filtering and switching between logs.
+ *
+ * - @c selected: entry with the caret; @c top: entry in the top visible row.
+ * - @c atTop / @c atBottom: the table was scrolled to the very top or bottom.
+ *   When sorted by time, that edge is where new entries appear (top for
+ *   newest first, bottom for oldest first), and the table keeps following
+ *   them instead of staying at the old top entry.
+ */
 struct ViewAnchor {
     std::optional<std::uint32_t> selected, top;
     bool atTop = true, atBottom = false;
 };
 
+/**
+ * @brief One open log (one file or several merged ones) with its own state.
+ *
+ * New entries are collected and reach the view only with flush(). That is
+ * what Pause needs (the table stays frozen while entries keep being read),
+ * and it lets the UI throttle view updates while a large file is loading
+ * instead of re-merging after every block.
+ */
 class LogDocument {
 public:
+    /**
+     * @param files  Files of the log; made absolute, duplicates ignored.
+     * @param forced Encoding override for all files.
+     * @param filter Initial filter (e.g. taken over from the previous log).
+     * @param sort   Initial sort order.
+     */
     LogDocument(std::vector<std::filesystem::path> files, std::optional<Encoding> forced = {},
                 FilterState filter = FilterState::defaults(), SortState sort = {});
+    /// Virtual: the UI derives from it and the Workspace owns the derived objects.
     virtual ~LogDocument() = default;
     LogDocument(const LogDocument&) = delete;
     LogDocument& operator=(const LogDocument&) = delete;
 
+    /// @brief Unique id for the lifetime of the process; addresses the log in messages and the sidebar.
     unsigned id() const { return id_; }
-    const std::vector<std::filesystem::path>& files() const { return files_; }
-    std::optional<Encoding> forcedEncoding() const { return forced_; }
-    std::string title() const;      // "a.log" bzw. "a.log + b.log" (UTF-8)
+    const std::vector<std::filesystem::path>& files() const { return files_; }  ///< The files, absolute.
+    std::optional<Encoding> forcedEncoding() const { return forced_; }           ///< Encoding override, if any.
+    /// @brief "a.log" or "a.log + b.log" (UTF-8).
+    std::string title() const;
 
-    // Dateien hinzufuegen (Duplikate werden ignoriert). true, wenn sich etwas geaendert hat;
-    // danach reset() aufrufen.
+    /**
+     * @brief Adds files (duplicates are ignored).
+     *
+     * Call reset() afterwards: a merged log is sorted over all files, so the
+     * model is rebuilt rather than patched.
+     * @return @c true if something changed.
+     */
     bool addFiles(const std::vector<std::filesystem::path>& files);
+    /// @brief Is @p file one of the files (see sameFile())?
     bool contains(const std::filesystem::path& file) const;
 
-    // Modell und Sicht neu anlegen (Neu laden, Dateien hinzugefuegt). Filter und
-    // Sortierung bleiben erhalten, Selektion/Position werden zurueckgesetzt.
+    /**
+     * @brief Creates model and view anew (reload, files added).
+     *
+     * Filter and sort order are kept, because they are what the user set up;
+     * selection and position are reset, because the entries they refer to are gone.
+     */
     void reset();
 
-    LogModel& model() { return *model_; }
-    const LogModel& model() const { return *model_; }
-    LogView& view() { return *view_; }
-    const LogView& view() const { return *view_; }
+    LogModel& model() { return *model_; }                 ///< The model.
+    const LogModel& model() const { return *model_; }     ///< The model.
+    LogView& view() { return *view_; }                    ///< The view.
+    const LogView& view() const { return *view_; }        ///< The view.
 
-    // Batch anwenden. Neue Eintraege landen erst mit flush() in der Sicht (Pause,
-    // Drosselung beim Laden); bei invalidated wird die Sicht sofort neu aufgebaut und
-    // der gemerkte Anker verworfen.
+    /**
+     * @brief Applies a batch from the reader.
+     *
+     * New entries reach the view only with flush() (pause, throttling while
+     * loading). On ApplyResult::invalidated the view is rebuilt right away,
+     * even when paused, and the remembered anchor is dropped: the view's
+     * entry indices would otherwise point at removed entries.
+     */
     LogModel::ApplyResult apply(std::uint16_t source, SourceReader::Batch&& batch);
+    /// @brief Changes waiting for flush()?
     bool hasPending() const { return pendingFirst_.has_value() || dirty_; }
+    /// @brief Number of new entries waiting for flush() (shown while paused).
     std::size_t pendingCount() const { return pendingFirst_ ? model_->size() - *pendingFirst_ : 0; }
+    /// @brief Brings pending changes into the view (incrementally if possible).
     void flush();
 
-    // Filter setzen; false + Fehlertext bei ungueltiger Regex (wird auch in regexError() gemerkt).
+    /**
+     * @brief Sets the filter.
+     *
+     * @return @c false for an invalid regex; the message is also kept in regexError().
+     */
     bool setFilter(FilterState f);
+    /// @brief Message of the last invalid regex, empty if the filter is valid.
     const std::string& regexError() const { return regexError_; }
 
-    bool paused = false;
-    ViewAnchor anchor;              // gemerkte Position, solange das Log nicht aktiv ist
+    bool paused = false;            ///< Pause: collect new entries, do not flush().
+    ViewAnchor anchor;              ///< Remembered position while the log is not active.
 
 private:
     static unsigned nextId_;
@@ -72,36 +131,55 @@ private:
     std::optional<Encoding> forced_;
     std::unique_ptr<LogModel> model_;
     std::unique_ptr<LogView> view_;
-    std::optional<std::size_t> pendingFirst_;
-    bool dirty_ = false;            // Eintraege ersetzt (ApplyResult::updated) -> beim flush() neu aufbauen
+    std::optional<std::size_t> pendingFirst_;   ///< First entry not yet in the view.
+    bool dirty_ = false;            ///< Entries replaced (ApplyResult::updated) -> rebuild on flush().
     std::string regexError_;
 };
 
+/**
+ * @brief The open logs of the sidebar and which one is active.
+ *
+ * Owns the documents; ids rather than pointers or indices are used to
+ * address them, because indices shift when a log is closed.
+ */
 class Workspace {
 public:
+    /// @brief Adds a log; it becomes active if @p activate or if it is the first.
     LogDocument& add(std::unique_ptr<LogDocument> doc, bool activate = true);
-    // Schliesst das Log; aktiv wird danach der Nachbar (wie bei Tabs). Liefert false, wenn unbekannt.
+    /**
+     * @brief Closes the log; afterwards its neighbour becomes active (as with tabs).
+     * @return @c false if the id is unknown.
+     */
     bool close(unsigned id);
 
-    std::size_t size() const { return docs_.size(); }
-    bool empty() const { return docs_.empty(); }
-    LogDocument& at(std::size_t i) { return *docs_[i]; }
-    const LogDocument& at(std::size_t i) const { return *docs_[i]; }
-    LogDocument* find(unsigned id);
-    std::optional<std::size_t> indexOf(unsigned id) const;
-    // Log, das genau aus dieser einen Datei besteht (erneutes Oeffnen -> dorthin wechseln)
+    std::size_t size() const { return docs_.size(); }                    ///< Number of open logs.
+    bool empty() const { return docs_.empty(); }                         ///< No log open?
+    LogDocument& at(std::size_t i) { return *docs_[i]; }                 ///< Log at sidebar position @p i.
+    const LogDocument& at(std::size_t i) const { return *docs_[i]; }     ///< Log at sidebar position @p i.
+    LogDocument* find(unsigned id);                                      ///< Log with this id, or @c nullptr.
+    std::optional<std::size_t> indexOf(unsigned id) const;               ///< Sidebar position of a log.
+    /// @brief Log that consists of exactly this one file (opening it again switches there instead of opening it twice).
     LogDocument* findSingleFile(const std::filesystem::path& file);
 
-    LogDocument* active() { return activeIndex_ ? docs_[*activeIndex_].get() : nullptr; }
-    const LogDocument* active() const { return activeIndex_ ? docs_[*activeIndex_].get() : nullptr; }
+    LogDocument* active() { return activeIndex_ ? docs_[*activeIndex_].get() : nullptr; }              ///< Active log, or @c nullptr.
+    const LogDocument* active() const { return activeIndex_ ? docs_[*activeIndex_].get() : nullptr; }  ///< Active log, or @c nullptr.
+    /// @brief Makes a log active; @c false if the id is unknown.
     bool activate(unsigned id);
-    void activateNext(int delta);   // Strg+Tab / Strg+Umschalt+Tab, zyklisch
+    /// @brief Ctrl+Tab / Ctrl+Shift+Tab: moves the active log by @p delta, cyclically.
+    void activateNext(int delta);
 
 private:
     std::vector<std::unique_ptr<LogDocument>> docs_;
     std::optional<std::size_t> activeIndex_;
 };
 
+/**
+ * @brief Do two paths name the same file?
+ *
+ * Uses @c std::filesystem::equivalent, so different spellings, case and
+ * links match; for files that do not exist (yet) the normalised absolute
+ * paths are compared.
+ */
 bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b);
 
 } // namespace lv

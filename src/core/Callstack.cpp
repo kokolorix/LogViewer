@@ -1,3 +1,8 @@
+/**
+ * @file Callstack.cpp
+ * @brief Callstack parser.
+ */
+
 #include "Callstack.h"
 
 #include <cctype>
@@ -7,13 +12,15 @@ namespace lv {
 
 namespace {
 
+/// Strips leading and trailing whitespace.
 std::string_view trim(std::string_view s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
     return s;
 }
 
-// Teilt an Laeufen von >= 2 Whitespace-Zeichen (Tabs zaehlen als Trenner).
+/// Splits at runs of >= 2 whitespace characters (a tab counts as separator on its
+/// own). Single blanks stay, they occur inside function signatures and paths.
 std::vector<std::string_view> splitWide(std::string_view s) {
     std::vector<std::string_view> parts;
     std::size_t i = 0, start = 0;
@@ -30,6 +37,7 @@ std::vector<std::string_view> splitWide(std::string_view s) {
     return parts;
 }
 
+/// Non-empty and decimal digits only.
 bool isNumber(std::string_view s) {
     if (s.empty()) return false;
     for (char c : s)
@@ -37,6 +45,7 @@ bool isNumber(std::string_view s) {
     return true;
 }
 
+/// Parses one frame; returns a frame with only StackFrame::raw if it does not start with "<nr> #".
 StackFrame parseFrame(std::string_view t) {
     StackFrame f;
     f.raw.assign(t);
@@ -50,7 +59,7 @@ StackFrame parseFrame(std::string_view t) {
     f.number.assign(t.substr(0, i));
     auto parts = splitWide(trim(t.substr(j + 1)));
     if (parts.empty()) return f;
-    // Modul kann vom Rest nur durch ein Leerzeichen getrennt sein -> notfalls am ersten Space teilen.
+    // The module may be separated from the rest by a single blank only -> split at the first blank then.
     if (parts.size() == 1) {
         auto p = parts[0].find(' ');
         f.module.assign(parts[0].substr(0, p));
@@ -101,7 +110,7 @@ std::vector<StackFrame> parseCallstack(std::string_view cs) {
     }
 
     if (lines.size() == 1) {
-        // Alles auf einer Zeile: vor jedem "<nr> # " trennen (wie fCS im HTML-Viewer).
+        // Everything on one line: split before each "<nr> # " (as fCS in the HTML viewer).
         static const std::regex rx(R"(\s+(?=\d+\s+#\s))");
         std::string one(lines[0]);
         std::sregex_token_iterator it(one.begin(), one.end(), rx, -1), end;

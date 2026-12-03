@@ -1,3 +1,8 @@
+/**
+ * @file Document.cpp
+ * @brief LogDocument and Workspace.
+ */
+
 #include "Document.h"
 
 #include <algorithm>
@@ -10,7 +15,7 @@ bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
     std::error_code ec;
     if (std::filesystem::equivalent(a, b, ec)) return true;
     if (ec) {
-        // Datei (noch) nicht vorhanden: normalisierte Pfade vergleichen
+        // File does not exist (yet): compare normalised paths
         auto na = std::filesystem::absolute(a, ec).lexically_normal();
         auto nb = std::filesystem::absolute(b, ec).lexically_normal();
         return na == nb;
@@ -73,7 +78,7 @@ void LogDocument::reset() {
 LogModel::ApplyResult LogDocument::apply(std::uint16_t source, SourceReader::Batch&& batch) {
     auto r = model_->apply(source, std::move(batch));
     if (r.invalidated) {
-        // Eintraege entfernt -> Indizes ungueltig, auch im Pause-Modus neu aufbauen
+        // Entries removed -> indices invalid; rebuild even when paused
         view_->rebuild();
         pendingFirst_.reset();
         dirty_ = false;
@@ -88,8 +93,8 @@ LogModel::ApplyResult LogDocument::apply(std::uint16_t source, SourceReader::Bat
 
 void LogDocument::flush() {
     if (dirty_) {
-        // Eintraege in place ersetzt: Filter/Sortierung koennen sich geaendert haben.
-        // Eintragsindizes bleiben gueltig, Selektion und Anker also auch.
+        // Entries replaced in place: whether they pass the filter and where they
+        // sort may have changed. Entry indices stay valid, so do selection and anchor.
         view_->rebuild();
     } else if (pendingFirst_) {
         view_->appendFrom(*pendingFirst_);
@@ -103,7 +108,7 @@ bool LogDocument::setFilter(FilterState f) {
     std::string err;
     bool ok = view_->setFilter(std::move(f), &err);
     if (!ok) regexError_ = err.empty() ? "Invalid regex" : err;
-    pendingFirst_.reset(); // setFilter baut aus allen Eintraegen neu auf
+    pendingFirst_.reset(); // setFilter rebuilds from all entries
     dirty_ = false;
     return ok;
 }

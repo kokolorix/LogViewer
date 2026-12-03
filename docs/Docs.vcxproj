@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Helper project: generates the Doxygen documentation into bin\docs.
+  GenerateVersion.ps1 runs first and writes obj\generated\Version.doxyfile,
+  so the documentation carries the version of the tree it was generated from
+  (LogViewer.dox pulls it in by @INCLUDE).
+  Doxygen must be on the PATH (https://www.doxygen.nl). If it is missing, the
+  build only prints a note and does not fail.
+  Not part of the solution build: build it on request (right-click > Build).
+-->
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{FDE62012-240D-5338-A323-2662047EE625}</ProjectGuid>
+    <RootNamespace>LogViewerDocs</RootNamespace>
+    <ProjectName>Docs</ProjectName>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros">
+    <!-- Repository root (one level above docs\). LogViewer.dox uses paths relative to it. -->
+    <LvRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\'))</LvRoot>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- Both below bin\ and obj\, which .gitignore already excludes. -->
+    <IntDir>$(LvRoot)obj\docs\</IntDir>
+    <OutDir>$(LvRoot)bin\docs\</OutDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <PostBuildEvent>
+      <Command>where doxygen &gt;nul 2&gt;&amp;1 || (echo Doxygen was not found in PATH - documentation skipped. &amp; exit /b 0)
+cd /d "$(LvRoot)"
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(LvRoot)tools\GenerateVersion.ps1" -ProjectDir "$(LvRoot)." -OutputPath "$(LvRoot)obj\generated\Version.h" -DoxygenPath "$(LvRoot)obj\generated\Version.doxyfile" -VersionFile "$(LvRoot)Version.txt"
+if errorlevel 1 exit /b 1
+doxygen LogViewer.dox</Command>
+      <Message>Generating Doxygen documentation</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <None Include="..\LogViewer.dox" />
+    <None Include="..\mainpage.md" />
+    <None Include="..\bin\docs\index.html" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

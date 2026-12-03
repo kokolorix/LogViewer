@@ -1,3 +1,8 @@
+/**
+ * @file TsvParser.cpp
+ * @brief Record parser of TsvParser.
+ */
+
 #include "TsvParser.h"
 
 namespace lv {
@@ -15,7 +20,7 @@ TsvParser::Result TsvParser::parseRecord(std::string_view t, std::size_t pos, bo
     const std::size_t n = t.size();
     std::size_t i = pos;
 
-    // Leerzeile?
+    // Empty line?
     if (t[i] == '\n') { next = i + 1; return Result::Empty; }
     if (t[i] == '\r') {
         if (i + 1 < n) { next = i + (t[i + 1] == '\n' ? 2 : 1); return Result::Empty; }
@@ -32,11 +37,11 @@ TsvParser::Result TsvParser::parseRecord(std::string_view t, std::size_t pos, bo
             for (;;) {
                 if (i >= n) {
                     if (!final) return Result::Incomplete;
-                    break; // unterminiertes Quote am Dateiende: tolerant
+                    break; // unterminated quote at the end of the file: tolerated
                 }
                 char c = t[i];
                 if (c == '"') {
-                    if (i + 1 >= n && !final) return Result::Incomplete; // "" oder Ende? noch offen
+                    if (i + 1 >= n && !final) return Result::Incomplete; // "" or end? not decided yet
                     if (i + 1 < n && t[i + 1] == '"') { f += '"'; i += 2; continue; }
                     ++i;
                     break;
@@ -44,7 +49,8 @@ TsvParser::Result TsvParser::parseRecord(std::string_view t, std::size_t pos, bo
                 f += c;
                 ++i;
             }
-            // Tolerant: Zeichen nach dem schliessenden Quote bis zum Trenner anhaengen.
+            // Tolerant: append characters after the closing quote up to the separator,
+            // rather than dropping text a sloppy writer put there.
             while (i < n && t[i] != '\t' && t[i] != '\r' && t[i] != '\n') f += t[i++];
         } else {
             std::size_t s = i;
@@ -62,7 +68,7 @@ TsvParser::Result TsvParser::parseRecord(std::string_view t, std::size_t pos, bo
         if (c == '\n') { next = i + 1; break; }
         // '\r'
         if (i + 1 >= n) {
-            if (!final) return Result::Incomplete; // CRLF koennte noch kommen
+            if (!final) return Result::Incomplete; // the LF of a CRLF may still come
             next = n;
             break;
         }
