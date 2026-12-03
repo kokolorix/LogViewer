@@ -44,8 +44,15 @@ void Sidebar::setRecent(const lv::RecentFiles* recent, std::vector<char> missing
     recentMissing_ = std::move(missing);
 }
 
-std::wstring Sidebar::docLabel(const lv::LogDocument& d) {
+std::wstring Sidebar::folderOf(const std::filesystem::path& file) {
+    auto dir = file.parent_path().filename().wstring();
+    return dir.empty() ? file.parent_path().wstring() : dir;
+}
+
+std::wstring Sidebar::docLabel(const lv::LogDocument& d) const {
     std::wstring t = widen(d.title());
+    // Gleichnamige Logs aus verschiedenen Ordnern unterscheidbar machen
+    if (dupTitles_.count(d.title()) && !d.files().empty()) t += L"  \u2013 " + folderOf(d.files().front());
     if (t.empty()) t = L"(no file)";
     const auto shown = d.view().size(), total = d.model().size();
     t += L"   " + (shown == total ? std::to_wstring(total) : std::to_wstring(shown) + L" / " + std::to_wstring(total));
@@ -98,6 +105,12 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
     docItems_.clear();
 
     const lv::LogDocument* active = ws.active();
+    {
+        std::set<std::string> seen;
+        dupTitles_.clear();
+        for (std::size_t i = 0; i < ws.size(); ++i)
+            if (!seen.insert(ws.at(i).title()).second) dupTitles_.insert(ws.at(i).title());
+    }
     HTREEITEM select = nullptr;
     HTREEITEM activeItem = nullptr;
     for (std::size_t i = 0; i < ws.size(); ++i) {
@@ -123,30 +136,39 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
         insertRules(hd, d.id(), f.rules, path);
         if (!collapsed_.count(d.id())) TreeView_Expand(tree_, hd, TVE_EXPAND);
     }
-    // Zuletzt geoeffnet (ohne die gerade offenen Logs)
+    // Zuletzt geoeffnet: immer sichtbar, offene Logs markiert (Klick wechselt dorthin)
     if (recent_) {
-        HTREEITEM header = nullptr;
+        SidebarRef h;
+        h.kind = SidebarRef::Kind::RecentHeader;
+        HTREEITEM header = insert(TVI_ROOT, L"Recent", h, kNoCheck, true);
+        if (keep && keep->sameNode(h)) select = header;
+        // gleichnamige Eintraege mit Ordner unterscheiden
+        std::set<std::string> seen, dup;
+        for (const auto& e : recent_->entries())
+            if (!seen.insert(lv::RecentFiles::label(e)).second) dup.insert(lv::RecentFiles::label(e));
         for (std::size_t i = 0; i < recent_->size(); ++i) {
             const auto& e = (*recent_)[i];
             bool open = false;
             for (std::size_t k = 0; k < ws.size() && !open; ++k) open = lv::sameEntry(ws.at(k).files(), e);
-            if (open) continue;
-            if (!header) {
-                SidebarRef h;
-                h.kind = SidebarRef::Kind::RecentHeader;
-                header = insert(TVI_ROOT, L"Recent", h, kNoCheck, true);
-                if (keep && keep->sameNode(h)) select = header;
-            }
             SidebarRef r;
             r.kind = SidebarRef::Kind::Recent;
             r.recent = i;
             r.enabled = !(i < recentMissing_.size() && recentMissing_[i]);
-            std::wstring label = widen(lv::RecentFiles::label(e));
-            if (!r.enabled) label += L"  (not found)";
-            HTREEITEM h = insert(header, label, r, kNoCheck, false);
-            if (keep && keep->sameNode(r)) select = h;
+            std::string name = lv::RecentFiles::label(e);
+            std::wstring label = widen(name);
+            if (dup.count(name)) label += L"  \u2013 " + folderOf(e.front());
+            if (open) label += L"  (open)";
+            else if (!r.enabled) label += L"  (not found)";
+            HTREEITEM hi = insert(header, label, r, kNoCheck, false);
+            if (keep && keep->sameNode(r)) select = hi;
         }
-        if (header && !recentCollapsed_) TreeView_Expand(tree_, header, TVE_EXPAND);
+        if (recent_->empty()) {
+            SidebarRef none;
+            none.kind = SidebarRef::Kind::RecentHeader;
+            none.enabled = false;
+            insert(header, L"No recently opened logs yet", none, kNoCheck, false);
+        }
+        if (!recentCollapsed_) TreeView_Expand(tree_, header, TVE_EXPAND);
     }
     // gemerkte Regel-Selektion wiederfinden (Pfade koennen sich durch die Aktion geaendert haben)
     if (keep && !select && keep->kind == SidebarRef::Kind::Rule) {
@@ -251,7 +273,7 @@ LRESULT Sidebar::customDraw(NMTVCUSTOMDRAW& cd) const {
         if (i >= refs_.size()) break;
         const auto& r = refs_[i];
         if (r.kind == SidebarRef::Kind::Doc) cd.clrText = theme::kText1;
-        else if (r.kind == SidebarRef::Kind::RecentHeader) cd.clrText = theme::kText2;
+        else if (r.kind == SidebarRef::Kind::RecentHeader) cd.clrText = r.enabled ? theme::kText2 : hex(0x9aa5b1);
         else if (r.kind == SidebarRef::Kind::Recent) cd.clrText = r.enabled ? theme::kText1 : hex(0x9aa5b1);
         else if (!r.enabled) cd.clrText = hex(0x9aa5b1);
         else if (r.group) cd.clrText = theme::kAccent;

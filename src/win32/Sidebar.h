@@ -2,7 +2,7 @@
 // Seitenleiste links: Baum der offenen Logs, darunter je Log die aktiven Filter
 // (Schnellfilter aus Suchfeld/Spalten-Popups und die Filterregeln, Gruppen AND/OR
 // verschachtelt). Checkboxen schalten Filter ein/aus. Am Ende der Abschnitt "Recent"
-// mit den zuletzt geoeffneten Logs (ohne die gerade offenen).
+// mit den zuletzt geoeffneten Logs (offene sind markiert).
 //
 // Die Klasse kapselt nur den TreeView (Aufbau, Zuordnung Eintrag -> Knoten);
 // Benachrichtigungen landen im Hauptfenster, das die Aktionen ausfuehrt.
@@ -64,7 +64,8 @@ public:
 private:
     HTREEITEM insert(HTREEITEM parent, const std::wstring& text, SidebarRef ref, int checkState, bool bold);
     void insertRules(HTREEITEM parent, unsigned doc, const std::vector<lv::FilterNode>& nodes, lv::FilterPath& path);
-    static std::wstring docLabel(const lv::LogDocument& d);
+    std::wstring docLabel(const lv::LogDocument& d) const;
+    static std::wstring folderOf(const std::filesystem::path& file);
 
     HWND tree_ = nullptr;
     std::vector<SidebarRef> refs_;                       // lParam -> Knoten
@@ -73,6 +74,7 @@ private:
     const lv::RecentFiles* recent_ = nullptr;
     std::vector<char> recentMissing_;
     bool recentCollapsed_ = false;
+    std::set<std::string> dupTitles_;   // Titel, die mehrere offene Logs haben
     bool building_ = false;
 };
 
