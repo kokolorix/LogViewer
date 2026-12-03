@@ -1,11 +1,12 @@
 #include <winresrc.h>
 #include "Version.h"   // generated: tools/GenerateVersion.ps1 or cmake/GenerateVersion.cmake
+#include "../src/win32/Resource.h"
 
 // RT_MANIFEST = 24, CREATEPROCESS_MANIFEST_RESOURCE_ID = 1
 1 24 "LogViewer.manifest"
 
 // Anwendungs-Icon (ID 1 wird in Window<T>::registerClass geladen)
-1 ICON "LogViewer.ico"
+IDI_LOGVIEWER ICON "LogViewer.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION VER_FILEVERSION
@@ -41,4 +42,43 @@ BEGIN
     BEGIN
         VALUE "Translation", 0x409, 1200
     END
+END
+
+// About, wie in ClipWatch (src/win32/AboutDialog.cpp)
+IDD_ABOUT DIALOGEX 0, 0, 260, 294
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "About LogViewer"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON            IDI_LOGVIEWER,IDC_STATIC,14,14,21,20
+    LTEXT           "LogViewer",IDC_ABOUT_VERSION,42,12,204,8,SS_NOPREFIX
+    LTEXT           "Copyright (c) 2026",IDC_STATIC,42,23,204,8
+    LTEXT           "",IDC_ABOUT_BUILT,42,34,204,8,SS_NOPREFIX
+    CONTROL         "",IDC_STATIC,"Static",SS_ETCHEDHORZ,14,48,232,1
+    LTEXT           "commit",IDC_STATIC,14,58,26,8
+    LTEXT           "",IDC_ABOUT_COMMIT,44,58,144,8,SS_NOPREFIX | SS_NOTIFY
+    PUSHBUTTON      "&Copy",IDC_ABOUT_COPY,198,55,48,14
+    LTEXT           "",IDC_ABOUT_DIRTY,14,74,232,8,SS_NOPREFIX
+    LTEXT           "Keyboard shortcuts",IDC_STATIC,14,88,232,8
+    CONTROL         "",IDC_ABOUT_SHORTCUTS,"SysListView32",WS_BORDER | WS_TABSTOP,14,99,232,168
+    PUSHBUTTON      "&Updates...",IDC_ABOUT_UPDATES,14,274,90,14
+    DEFPUSHBUTTON   "OK",IDOK,196,274,50,14,WS_GROUP
+END
+
+// Updates, wie in ClipWatch (src/win32/Updater.cpp)
+IDD_UPDATE DIALOGEX 0, 0, 300, 161
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Updates"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "LogViewer looks for a newer build where the post-build step deploys it: LogViewer.exe with LogViewer.version.json next to it. The source is a folder (e.g. on pCloud Drive), a pCloud share link of that folder, or empty for the folder of the running LogViewer.exe.",IDC_STATIC,7,7,286,34
+    LTEXT           "&Source:",IDC_STATIC,7,46,40,8
+    EDITTEXT        IDC_UPDATE_SOURCE,50,44,243,13,ES_AUTOHSCROLL
+    LTEXT           "Kept per machine in the Windows Credential Manager of your account, not in the registry settings.",IDC_STATIC,50,59,243,16
+    LTEXT           "",IDC_UPDATE_RUNNING,7,80,286,18,SS_NOPREFIX
+    LTEXT           "",IDC_UPDATE_STATUS,7,100,286,34,SS_NOPREFIX
+    PUSHBUTTON      "&Check now",IDC_UPDATE_CHECK,7,140,60,14
+    PUSHBUTTON      "&Update and restart",IDC_UPDATE_INSTALL,71,140,80,14,WS_DISABLED
+    DEFPUSHBUTTON   "OK",IDOK,189,140,50,14,WS_GROUP
+    PUSHBUTTON      "Cancel",IDCANCEL,243,140,50,14
 END

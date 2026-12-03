@@ -52,19 +52,35 @@ Ein **Release**-Build in Visual Studio deployt danach automatisch:
 
 Der Zielordner lässt sich mit der MSBuild-Eigenschaft `LvDeployDir` überschreiben, z. B. `msbuild /p:LvDeployDir=D:\Deploy`.
 
+## Updates
+
+Derselbe Mechanismus wie in ClipWatch (`src/win32/Updater.h`): LogViewer vergleicht die Link-Zeit des eigenen Images mit
+der in `LogViewer.version.json` der Update-Quelle; ein größerer Wert ist ein neuerer Build.
+
+- **Quelle** (Systemmenü „Check for updates…" oder „Updates…" im About-Dialog, pro Rechner im Windows Credential Manager
+  unter `LogViewer/Update source`): leer = Ordner der laufenden EXE, ein Ordner (z. B. `P:\Sachen\SW\Tools\LogViewer`,
+  der Unterordner `x64` wird selbst gefunden), ein pCloud-Freigabelink auf diesen Ordner oder eine https-URL einer
+  `LogViewer.version.json`.
+- **Prüfung** 20 s nach dem Start, dann alle 10 min (Ordner) bzw. stündlich (Link). Ein neuerer Build erscheint als grüner
+  Chip „⬆ Update" in der Werkzeugleiste und im Systemmenü.
+- **Update and restart** holt die neue EXE, prüft Größe, SHA-256 und Link-Zeit, tauscht sie gegen die laufende
+  (`LogViewer.exe.old` wird beim nächsten Start gelöscht) und startet neu. Die offenen Logs werden dabei wieder geöffnet
+  (zusammengeführte als `--log "a.log|b.log"`), das aktive bleibt aktiv.
+
 ## LogViewer.exe
 
 ```
-LogViewer.exe [-e utf-8|1252|utf-16le] [-m|--merge] [datei1.log datei2.log ...]
+LogViewer.exe [-e utf-8|1252|utf-16le] [-m|--merge] [datei1.log datei2.log ...] [--log "a.log|b.log" ...]
 ```
 
-Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dateien zu einem Log zusammengeführt (nach Zeit sortiert).
+Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dateien zu einem Log zusammengeführt (nach Zeit sortiert),
+`--log` führt die durch `|` getrennten Dateien zu einem Log zusammen.
 
 | Taste / Aktion | Wirkung |
 |---|---|
 | Strg+F / Strg+R | Suche fokussieren / Regex an-aus |
 | Klick auf Zeile, Enter, Strg+D | Detailbereich (Esc oder ✕ schließt) |
-| F1 / Systemmenü „About LogViewer" | Version, Branch, Commit, Build-Zeit |
+| F1 / Systemmenü „About LogViewer" | Version, Build-Zeit, Commit (Copy-Knopf, Tooltip mit vollem Hash und Branch), alle Tastenkürzel nach Gruppen, „Updates…" |
 | ↑ / ↓ | navigieren, Detail folgt |
 | Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen (`LOGVIEWER_EDITOR`, Standard `code -g "{file}:{line}"`) |
 | Spaltenkopf / ▼ im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
