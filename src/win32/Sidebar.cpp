@@ -39,6 +39,11 @@ void Sidebar::setFont(HFONT font) {
     TreeView_SetItemHeight(tree_, tm.tmHeight + tm.tmHeight / 2);
 }
 
+void Sidebar::setRecent(const lv::RecentFiles* recent, std::vector<char> missing) {
+    recent_ = recent;
+    recentMissing_ = std::move(missing);
+}
+
 std::wstring Sidebar::docLabel(const lv::LogDocument& d) {
     std::wstring t = widen(d.title());
     if (t.empty()) t = L"(no file)";
@@ -118,10 +123,36 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
         insertRules(hd, d.id(), f.rules, path);
         if (!collapsed_.count(d.id())) TreeView_Expand(tree_, hd, TVE_EXPAND);
     }
+    // Zuletzt geoeffnet (ohne die gerade offenen Logs)
+    if (recent_) {
+        HTREEITEM header = nullptr;
+        for (std::size_t i = 0; i < recent_->size(); ++i) {
+            const auto& e = (*recent_)[i];
+            bool open = false;
+            for (std::size_t k = 0; k < ws.size() && !open; ++k) open = lv::sameEntry(ws.at(k).files(), e);
+            if (open) continue;
+            if (!header) {
+                SidebarRef h;
+                h.kind = SidebarRef::Kind::RecentHeader;
+                header = insert(TVI_ROOT, L"Recent", h, kNoCheck, true);
+                if (keep && keep->sameNode(h)) select = header;
+            }
+            SidebarRef r;
+            r.kind = SidebarRef::Kind::Recent;
+            r.recent = i;
+            r.enabled = !(i < recentMissing_.size() && recentMissing_[i]);
+            std::wstring label = widen(lv::RecentFiles::label(e));
+            if (!r.enabled) label += L"  (not found)";
+            HTREEITEM h = insert(header, label, r, kNoCheck, false);
+            if (keep && keep->sameNode(r)) select = h;
+        }
+        if (header && !recentCollapsed_) TreeView_Expand(tree_, header, TVE_EXPAND);
+    }
     // gemerkte Regel-Selektion wiederfinden (Pfade koennen sich durch die Aktion geaendert haben)
     if (keep && !select && keep->kind == SidebarRef::Kind::Rule) {
         for (HTREEITEM h = TreeView_GetRoot(tree_); h; h = TreeView_GetNextSibling(tree_, h)) {
-            if (refOf(h)->doc != keep->doc) continue;
+            auto hr = refOf(h);
+            if (!hr || hr->kind != SidebarRef::Kind::Doc || hr->doc != keep->doc) continue;
             // tiefsten existierenden Vorfahren des Pfads waehlen
             select = h;
             HTREEITEM cur = TreeView_GetChild(tree_, h);
@@ -202,6 +233,10 @@ bool Sidebar::onStateIcon(POINT screen) const {
 void Sidebar::onExpanded(const NMTREEVIEWW& nm) {
     if (building_) return;
     auto r = refOf(nm.itemNew.hItem);
+    if (r && r->kind == SidebarRef::Kind::RecentHeader) {
+        recentCollapsed_ = (nm.action & TVE_COLLAPSE) != 0;
+        return;
+    }
     if (!r || r->kind != SidebarRef::Kind::Doc) return;
     if (nm.action & TVE_COLLAPSE) collapsed_.insert(r->doc);
     else collapsed_.erase(r->doc);
@@ -216,6 +251,8 @@ LRESULT Sidebar::customDraw(NMTVCUSTOMDRAW& cd) const {
         if (i >= refs_.size()) break;
         const auto& r = refs_[i];
         if (r.kind == SidebarRef::Kind::Doc) cd.clrText = theme::kText1;
+        else if (r.kind == SidebarRef::Kind::RecentHeader) cd.clrText = theme::kText2;
+        else if (r.kind == SidebarRef::Kind::Recent) cd.clrText = r.enabled ? theme::kText1 : hex(0x9aa5b1);
         else if (!r.enabled) cd.clrText = hex(0x9aa5b1);
         else if (r.group) cd.clrText = theme::kAccent;
         else cd.clrText = theme::kText2;

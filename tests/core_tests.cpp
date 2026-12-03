@@ -2,6 +2,7 @@
 #include "../src/core/Callstack.h"
 #include "../src/core/Document.h"
 #include "../src/core/Filter.h"
+#include "../src/core/RecentFiles.h"
 #include "../src/core/LogView.h"
 
 #include <filesystem>
@@ -710,6 +711,60 @@ static void testDocuments() {
     fs::remove_all(dir);
 }
 
+static void testRecentFiles() {
+    fs::path dir = fs::temp_directory_path() / "lv_tests_recent";
+    fs::create_directories(dir);
+    auto a = dir / "a.log", b = dir / "b.log", c = dir / "c.log", gone = dir / "gone.log";
+    for (auto& p : {a, b, c}) writeAll(p, "x");
+
+    RecentFiles r(3);
+    r.touch({a});
+    r.touch({b});
+    r.touch({a, c});
+    CHECK_EQ(r.size(), std::size_t(3));
+    CHECK_EQ(RecentFiles::label(r[0]), std::string("a.log + c.log"));
+    CHECK_EQ(RecentFiles::label(r[2]), std::string("a.log"));
+
+    // erneut oeffnen -> nach vorne, keine Duplikate (auch andere Reihenfolge/Schreibweise)
+    r.touch({dir / "." / "b.log"});
+    CHECK_EQ(r.size(), std::size_t(3));
+    CHECK_EQ(RecentFiles::label(r[0]), std::string("b.log"));
+    r.touch({c, a});
+    CHECK_EQ(r.size(), std::size_t(3));
+    CHECK_EQ(RecentFiles::label(r[0]), std::string("c.log + a.log"));
+
+    // Maximum: aeltester faellt raus
+    r.touch({gone});
+    CHECK_EQ(r.size(), std::size_t(3));
+    CHECK_EQ(RecentFiles::label(r[0]), std::string("gone.log"));
+    CHECK_EQ(RecentFiles::label(r[2]), std::string("b.log"));
+    CHECK(sameFile(r[0][0], gone)); // absolut gespeichert
+
+    // Serialisierung (inkl. Umlaut) und Laden mit kleinerem Maximum
+    r.touch({dir / "\xC3\xA4rger.log"});
+    std::string text = r.serialize();
+    RecentFiles r2(15);
+    r2.deserialize(text);
+    CHECK_EQ(r2.size(), r.size());
+    CHECK_EQ(RecentFiles::label(r2[0]), std::string("\xC3\xA4rger.log"));
+    CHECK(sameEntry(r2[1], r[1]));
+    CHECK_EQ(r2.serialize(), text);
+    RecentFiles r3(2);
+    r3.deserialize(text + "\n\n|\r\n" + text);
+    CHECK_EQ(r3.size(), std::size_t(2));
+
+    // nicht mehr vorhandene Dateien entfernen; Eintrag bleibt, solange eine Datei existiert
+    r2.touch({a, gone});
+    auto removed = r2.prune([](const fs::path& p) { std::error_code ec; return fs::exists(p, ec); });
+    CHECK_EQ(removed, std::size_t(2)); // aerger.log, gone.log
+    CHECK_EQ(r2.size(), std::size_t(2));
+    CHECK_EQ(RecentFiles::label(r2[0]), std::string("a.log + gone.log"));
+    CHECK(r2.remove(0));
+    CHECK(!r2.remove(5));
+    CHECK_EQ(r2.size(), std::size_t(1));
+    fs::remove_all(dir);
+}
+
 int main(int argc, char** argv) {
     // Testdaten: Argument, sonst LV_TEST_DATA (CMake), sonst "data" neben der EXE (VS-Projekt kopiert sie dorthin)
     if (argc > 1) g_data = argv[1];
@@ -731,6 +786,7 @@ int main(int argc, char** argv) {
     testFilterEditing();
     testQuickParts();
     testDocuments();
+    testRecentFiles();
     std::cout << g_ok << " ok, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

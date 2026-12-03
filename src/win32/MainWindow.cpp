@@ -30,6 +30,12 @@ constexpr int kIdSidebar = 3;
 // Aktionen aus Benachrichtigungen des TreeViews: erst danach ausfuehren, weil sie den Baum neu aufbauen
 constexpr UINT kMsgSidebarToggle = WM_APP + 2;   // Checkbox umgeschaltet
 constexpr UINT kMsgSidebarDelete = WM_APP + 3;   // Entf
+constexpr UINT kMsgSidebarOpenRecent = WM_APP + 4; // Klick/Enter auf einen Eintrag im Verlauf
+
+bool isFilterNode(const SidebarRef& r) {
+    return r.kind == SidebarRef::Kind::Quick || r.kind == SidebarRef::Kind::Rule;
+}
+bool isLogNode(const SidebarRef& r) { return r.kind == SidebarRef::Kind::Doc || isFilterNode(r); }
 constexpr UINT_PTR kTimerSearch = 1;
 
 enum Cmd : WORD {
@@ -137,17 +143,19 @@ void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) 
     if (mode == Open::AddToActive) {
         Doc& d = *doc();
         if (d.addFiles(files)) reloadDoc(d);
-        sidebar_.rebuild(ws_);
+        recent_.touch(d.files());
+        recentChanged();
         return;
     }
 
     if (doc()) doc()->anchor = snapshot();
     unsigned last = 0;
     auto openOne = [&](std::vector<std::filesystem::path> group) {
-        // Schon offen (genau diese eine Datei)? Dann nur dorthin wechseln.
-        if (group.size() == 1)
-            if (auto* existing = ws_.findSingleFile(group.front())) {
-                last = existing->id();
+        recent_.touch(group);
+        // Schon offen (genau diese Datei bzw. Dateien)? Dann nur dorthin wechseln.
+        for (std::size_t i = 0; i < ws_.size(); ++i)
+            if (lv::sameEntry(ws_.at(i).files(), group)) {
+                last = ws_.at(i).id();
                 return;
             }
         auto d = std::make_unique<Doc>(std::move(group), forced_);
@@ -161,8 +169,117 @@ void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) 
 
     ws_.activate(last);
     bindActive();
-    sidebar_.rebuild(ws_);
+    recentChanged();   // speichert den Verlauf und baut die Seitenleiste neu auf
     showActiveDoc();
+}
+
+// ============================================================ Verlauf ==
+
+void MainWindow::loadRecent() {
+    DWORD bytes = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"RecentFiles", RRF_RT_REG_SZ, nullptr, nullptr, &bytes) !=
+            ERROR_SUCCESS ||
+        bytes < sizeof(wchar_t))
+        return;
+    std::wstring w(bytes / sizeof(wchar_t), L'\0');
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"RecentFiles", RRF_RT_REG_SZ, nullptr, w.data(), &bytes) !=
+        ERROR_SUCCESS)
+        return;
+    w.resize(wcsnlen(w.c_str(), w.size()));
+    recent_.deserialize(narrow(w));
+    refreshRecent();
+}
+
+void MainWindow::saveRecent() {
+    HKEY key;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegKey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+        return;
+    std::wstring w = widen(recent_.serialize());
+    RegSetValueExW(key, L"RecentFiles", 0, REG_SZ, reinterpret_cast<const BYTE*>(w.c_str()),
+                   static_cast<DWORD>((w.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+}
+
+void MainWindow::refreshRecent() {
+    // Eintrag gilt als fehlend, wenn keine seiner Dateien mehr da ist (grau in der Seitenleiste)
+    recentMissing_.assign(recent_.size(), 0);
+    for (std::size_t i = 0; i < recent_.size(); ++i) {
+        bool any = false;
+        for (const auto& f : recent_[i]) any = any || GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES;
+        recentMissing_[i] = any ? 0 : 1;
+    }
+    sidebar_.setRecent(&recent_, recentMissing_);
+}
+
+void MainWindow::recentChanged() {
+    saveRecent();
+    refreshRecent();
+    sidebar_.rebuild(ws_);
+    InvalidateRect(hwnd_, &sideCapRc_, FALSE);
+}
+
+void MainWindow::openRecent(std::size_t index, Open mode) {
+    if (index >= recent_.size()) return;
+    std::vector<std::filesystem::path> files;
+    std::wstring missing;
+    for (const auto& f : recent_[index]) {
+        if (GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES) files.push_back(f);
+        else missing += L"\n" + f.wstring();
+    }
+    if (files.empty()) {
+        MessageBoxW(hwnd_, (L"File not found, removed from the history:" + missing).c_str(), L"LogViewer",
+                    MB_ICONINFORMATION);
+        recent_.remove(index);
+        recentChanged();
+        return;
+    }
+    if (!missing.empty())
+        MessageBoxW(hwnd_, (L"Some files of this log were not found and are skipped:" + missing).c_str(), L"LogViewer",
+                    MB_ICONINFORMATION);
+    openFiles(std::move(files), mode == Open::AddToActive ? Open::AddToActive : Open::Merge);
+}
+
+void MainWindow::removeMissingRecent() {
+    if (recent_.prune([](const std::filesystem::path& p) {
+            return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
+        }))
+        recentChanged();
+}
+
+void MainWindow::clearRecent() {
+    if (recent_.empty()) return;
+    if (MessageBoxW(hwnd_, L"Clear the list of recently opened logs?", L"LogViewer", MB_ICONQUESTION | MB_YESNO) !=
+        IDYES)
+        return;
+    recent_.clear();
+    recentChanged();
+}
+
+void MainWindow::openMenu(POINT screenPt) {
+    // Klick auf "Open…": Dialog und die zuletzt geoeffneten Logs
+    enum { MDialog = 1, MRemoveMissing, MClear, MFirst = 100 };
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, MDialog, L"Open log files\u2026\tCtrl+O");
+    if (!recent_.empty()) {
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        for (std::size_t i = 0; i < recent_.size(); ++i) {
+            std::wstring t = (i < 9 ? L"&" + std::to_wstring(i + 1) + L"  " : L"    ") +
+                             widen(lv::RecentFiles::label(recent_[i]));
+            // Ordner dahinter, damit gleichnamige Logs unterscheidbar sind
+            t += L"\t" + recent_[i].front().parent_path().wstring();
+            UINT flags = MF_STRING | (i < recentMissing_.size() && recentMissing_[i] ? MF_GRAYED : 0);
+            AppendMenuW(m, flags, MFirst + static_cast<UINT>(i), t.c_str());
+        }
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING, MRemoveMissing, L"Remove missing files from history");
+        AppendMenuW(m, MF_STRING, MClear, L"Clear history");
+    }
+    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, hwnd_, nullptr);
+    DestroyMenu(m);
+    if (cmd == MDialog) openFileDialog();
+    else if (cmd == MRemoveMissing) removeMissingRecent();
+    else if (cmd == MClear) clearRecent();
+    else if (cmd >= MFirst) openRecent(static_cast<std::size_t>(cmd - MFirst), Open::Merge);
 }
 
 void MainWindow::startWatcher(Doc& d) {
@@ -780,25 +897,25 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
     case TVN_SELCHANGEDW: {
         if (sidebar_.building()) break;
         auto* nm = reinterpret_cast<NMTREEVIEWW*>(hdr);
-        if (auto r = sidebar_.refOf(nm->itemNew.hItem)) activateDoc(r->doc);
+        if (auto r = sidebar_.refOf(nm->itemNew.hItem); r && isLogNode(*r)) activateDoc(r->doc);
         break;
     }
     case TVN_ITEMEXPANDEDW:
         sidebar_.onExpanded(*reinterpret_cast<NMTREEVIEWW*>(hdr));
         break;
     case TVN_ITEMCHANGINGW: {
-        // Log-Knoten haben keine Checkbox; Leertaste wuerde sonst eine einblenden
+        // Nur Filter haben Checkboxen; die Leertaste wuerde sonst eine einblenden
         auto* nm = reinterpret_cast<NMTVITEMCHANGE*>(hdr);
         if (sidebar_.building() || !((nm->uStateOld ^ nm->uStateNew) & TVIS_STATEIMAGEMASK)) break;
         auto r = sidebar_.refOf(nm->hItem);
-        if (r && r->kind == SidebarRef::Kind::Doc) result = TRUE;
+        if (r && !isFilterNode(*r)) result = TRUE;
         break;
     }
     case TVN_ITEMCHANGEDW: {
         auto* nm = reinterpret_cast<NMTVITEMCHANGE*>(hdr);
         if (sidebar_.building() || !((nm->uStateOld ^ nm->uStateNew) & TVIS_STATEIMAGEMASK)) break;
         auto r = sidebar_.refOf(nm->hItem);
-        if (!r || r->kind == SidebarRef::Kind::Doc) break;
+        if (!r || !isFilterNode(*r)) break;
         // Baum nicht innerhalb seiner eigenen Benachrichtigung neu aufbauen
         pendingToggle_ = r;
         PostMessageW(hwnd_, kMsgSidebarToggle, 0, 0);
@@ -811,8 +928,15 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         // Tooltip: kompletter Filter als Text (so, wie er kopiert wird) bzw. die Dateipfade
         auto* tip = reinterpret_cast<NMTVGETINFOTIPW*>(hdr);
         auto r = sidebar_.refOf(tip->hItem);
-        auto* d = r ? ws_.find(r->doc) : nullptr;
-        if (!d || tip->cchTextMax <= 0) break;
+        if (!r || tip->cchTextMax <= 0) break;
+        if (r->kind == SidebarRef::Kind::Recent && r->recent < recent_.size()) {
+            std::wstring text;
+            for (const auto& p : recent_[r->recent]) text += (text.empty() ? L"" : L"\n") + p.wstring();
+            wcsncpy_s(tip->pszText, static_cast<std::size_t>(tip->cchTextMax), text.c_str(), _TRUNCATE);
+            break;
+        }
+        auto* d = isLogNode(*r) ? ws_.find(r->doc) : nullptr;
+        if (!d) break;
         std::wstring text;
         const auto& f = d->view().filter();
         if (r->kind == SidebarRef::Kind::Doc) {
@@ -835,8 +959,29 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
             }
             result = 1;
         } else if (kd->wVKey == VK_RETURN) {
-            SetFocus(list_);
+            auto r = sidebar_.selected();
+            if (r && r->kind == SidebarRef::Kind::Recent) {
+                pendingRecent_ = r->recent;
+                PostMessageW(hwnd_, kMsgSidebarOpenRecent, 0, 0);
+            } else {
+                SetFocus(list_);
+            }
             result = 1;
+        }
+        break;
+    }
+    case NM_CLICK: {
+        // Ein Klick auf einen Eintrag im Verlauf oeffnet ihn (nicht beim Auf-/Zuklappen)
+        POINT p;
+        GetCursorPos(&p);
+        TVHITTESTINFO hit{};
+        hit.pt = p;
+        ScreenToClient(sidebar_.hwnd(), &hit.pt);
+        HTREEITEM item = TreeView_HitTest(sidebar_.hwnd(), &hit);
+        if (!item || !(hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT))) break;
+        if (auto r = sidebar_.refOf(item); r && r->kind == SidebarRef::Kind::Recent) {
+            pendingRecent_ = r->recent;
+            PostMessageW(hwnd_, kMsgSidebarOpenRecent, 0, 0);
         }
         break;
     }
@@ -876,6 +1021,12 @@ void MainWindow::deleteSidebarNode(const SidebarRef& ref) {
     case SidebarRef::Kind::Rule:
         editFilter(ref, [&](lv::FilterState& f) { return lv::removeAt(f.rules, ref.path); });
         break;
+    case SidebarRef::Kind::Recent:
+        if (recent_.remove(ref.recent)) recentChanged();
+        break;
+    case SidebarRef::Kind::RecentHeader:
+        clearRecent();
+        break;
     }
 }
 
@@ -889,6 +1040,9 @@ void MainWindow::copyFilter(const SidebarRef& ref) {
     case SidebarRef::Kind::Quick: n = lv::quickPartNode(f, ref.quick); break;
     case SidebarRef::Kind::Rule:
         if (auto* p = lv::nodeAt(f.rules, ref.path)) n = *p;
+        break;
+    case SidebarRef::Kind::RecentHeader:
+    case SidebarRef::Kind::Recent:
         break;
     }
     if (n) setClipboard(hwnd_, widen(lv::serialize(*n)));
@@ -966,6 +1120,28 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         return;
     }
     TreeView_SelectItem(tree, item); // aktiviert das Log
+    if (!isLogNode(*ref)) {
+        enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear };
+        if (ref->kind == SidebarRef::Kind::Recent) {
+            const bool missing = ref->recent < recentMissing_.size() && recentMissing_[ref->recent];
+            AppendMenuW(m, MF_STRING | (missing ? MF_GRAYED : 0), ROpen, L"Open\tEnter");
+            AppendMenuW(m, MF_STRING | (missing || !doc() ? MF_GRAYED : 0), RAdd, L"Add to the current log");
+            AppendMenuW(m, MF_STRING, RRemove, L"Remove from history\tDel");
+            AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        }
+        AppendMenuW(m, MF_STRING, RRemoveMissing, L"Remove missing files from history");
+        AppendMenuW(m, MF_STRING, RClear, L"Clear history");
+        int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
+        DestroyMenu(m);
+        switch (cmd) {
+        case ROpen: openRecent(ref->recent, Open::Merge); break;
+        case RAdd: openRecent(ref->recent, Open::AddToActive); break;
+        case RRemove: deleteSidebarNode(*ref); break;
+        case RRemoveMissing: removeMissingRecent(); break;
+        case RClear: clearRecent(); break;
+        }
+        return;
+    }
     if (!ws_.find(ref->doc)) {
         DestroyMenu(m);
         return;
@@ -1412,7 +1588,12 @@ void MainWindow::onChip(const Chip& c) {
         break;
     }
     case ChipKind::Pause: setPaused(!paused()); break;
-    case ChipKind::Open: openFileDialog(); break;
+    case ChipKind::Open: {
+        POINT p{c.rc.left, c.rc.bottom};
+        ClientToScreen(hwnd_, &p);
+        openMenu(p);
+        break;
+    }
     case ChipKind::Sidebar: setSidebarVisible(!sidebarVisible_); break;
     }
 }
@@ -1662,6 +1843,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                      reinterpret_cast<LPARAM>(L"Search log\u2026 (Ctrl+F, Ctrl+R = regex)"));
         createList();
         sidebar_.create(hwnd_, kIdSidebar, fonts_.ui);
+        loadRecent();
         if (HMENU sys = GetSystemMenu(hwnd_, FALSE)) {
             AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(sys, MF_STRING, kSysAbout, L"&About LogViewer\tF1");
@@ -1832,6 +2014,9 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case kMsgSidebarToggle:
         if (auto r = std::exchange(pendingToggle_, std::nullopt)) onSidebarToggle(*r);
+        return 0;
+    case kMsgSidebarOpenRecent:
+        if (auto i = std::exchange(pendingRecent_, std::nullopt)) openRecent(*i, Open::Merge);
         return 0;
     case kMsgSidebarDelete:
         if (auto r = std::exchange(pendingDelete_, std::nullopt)) deleteSidebarNode(*r);
