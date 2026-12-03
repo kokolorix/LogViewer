@@ -82,21 +82,25 @@ Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dat
 | Klick auf Zeile, Enter, Strg+D | Detailbereich (Esc oder ✕ schließt) |
 | F1 / Systemmenü „About LogViewer" | Version, Build-Zeit, Commit (Copy-Knopf, Tooltip mit vollem Hash und Branch), alle Tastenkürzel nach Gruppen, „Updates…" |
 | ↑ / ↓ | navigieren, Detail folgt |
+| Ziehen, Umschalt+Klick, Strg+Klick | mehrere Zeilen selektieren: Bereich ziehen, Block ab dem Anker, einzelne Zeilen dazu/weg (Strg+Umschalt+Klick: Block dazu); Umschalt+↑/↓/Bild/Pos1/Ende erweitert, Strg+Leertaste schaltet um, Strg+A alles |
+| Strg+C / Strg+Umschalt+C | Selektion tab-getrennt kopieren (Spalten in Anzeigereihenfolge, Felder mit Tab/Zeilenumbruch/`"` in Anführungszeichen), mit bzw. ohne Kopfzeile je nach Einstellung / umgekehrt |
+| Statuszeile | Zeile der Schreibmarke, Anzahl selektierter Zeilen/Zellen und Blöcke, Zeitspanne, Summe/Maximum der Dauer, Fehler/Warnungen; Kopfzeile mitkopieren und Zellenselektion sind Ein/Aus-Knöpfe der Werkzeugleiste |
+| Werkzeugleiste (wie in ClipWatch) | Open (Pfeil: zuletzt geöffnete Logs), Reload, Close · Sidebar, Details, Pause · Search, Regex, Reset filters · Copy, **With header** (Strg+Umschalt+H), Select all, **Cells** (Strg+Umschalt+X) · About; eingeschaltete Optionen erscheinen gedrückt. Rechtsklick: Beschriftungen ein/aus. Die Einstellungen stehen auch im Kontextmenü der Tabelle und werden in `HKCU\Software\LogViewer` gespeichert |
 | Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen (`LOGVIEWER_EDITOR`, Standard `code -g "{file}:{line}"`) |
 | Spaltenkopf / ▼ im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
-| Rechtsklick | Zeile/Zelle kopieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
+| Rechtsklick | Selektion/Zelle kopieren, Einstellungen fürs Kopieren und Selektieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
 | Level-Badges im Kopf, Quell-Chips | Level bzw. Datei ein-/ausblenden |
 | Live/Pause (Strg+P) | Tabelle einfrieren, neue Einträge sammeln |
 | F5, Strg+O, Drag & Drop | aktives Log neu laden, öffnen (jede Datei als eigenes Log) |
 | Drag & Drop mit Strg, Kontextmenü „Add files to this log…" | Dateien in das aktive Log einmischen |
-| ☰ in der Toolbar, « in der Seitenleiste, Strg+B | Seitenleiste ein-/ausklappen |
+| „Sidebar“ in der Werkzeugleiste, « in der Seitenleiste, Strg+B | Seitenleiste ein-/ausklappen |
 | Klick auf ein Log, Strg+Tab / Strg+Umschalt+Tab | zwischen offenen Logs wechseln |
 | Strg+W | aktives Log schließen |
-| Klick auf „Open…“, Abschnitt „Recent“ in der Seitenleiste | zuletzt geöffnete Logs (Klick oder Enter öffnet, Entf entfernt aus dem Verlauf) |
+| Pfeil neben „Open“, Abschnitt „Recent“ in der Seitenleiste | zuletzt geöffnete Logs (Klick oder Enter öffnet, Entf entfernt aus dem Verlauf) |
 
 ### Verlauf
 
-Die letzten 15 geöffneten Logs (einzelne Dateien und zusammengeführte Logs) stehen im Menü von „Open…“ (Ziffern 1–9 als Tasten) und im Abschnitt „Recent“ unten in der Seitenleiste; dort fehlen die gerade offenen. Nicht mehr vorhandene Dateien erscheinen grau mit „(not found)“ und werden beim Öffnen aus dem Verlauf entfernt; „Remove missing files from history“ räumt alle auf einmal ab. Rechtsklick auf einen Eintrag: öffnen, ins aktive Log einmischen, entfernen, Verlauf leeren.
+Die letzten 15 geöffneten Logs (einzelne Dateien und zusammengeführte Logs) stehen im Menü am Pfeil neben „Open“ in der Werkzeugleiste (Ziffern 1–9 als Tasten) und im Abschnitt „Recent“ unten in der Seitenleiste; dort fehlen die gerade offenen. Nicht mehr vorhandene Dateien erscheinen grau mit „(not found)“ und werden beim Öffnen aus dem Verlauf entfernt; „Remove missing files from history“ räumt alle auf einmal ab. Rechtsklick auf einen Eintrag: öffnen, ins aktive Log einmischen, entfernen, Verlauf leeren.
 
 ### Seitenleiste: offene Logs und Filter
 

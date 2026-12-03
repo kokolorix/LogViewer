@@ -31,6 +31,7 @@ add_library(lvcore STATIC
     src/core/Document.cpp
     src/core/RecentFiles.cpp
     src/core/Json.cpp
+    src/core/Selection.cpp
 )
 target_include_directories(lvcore PUBLIC src)
 
@@ -63,6 +64,7 @@ if(WIN32)
         src/win32/Watcher.cpp
         src/win32/Sidebar.cpp
         src/win32/Shortcuts.cpp
+        src/win32/Toolbar.cpp
         src/win32/AboutDialog.cpp
         src/win32/Updater.cpp
         src/win32/Credentials.cpp

@@ -1,0 +1,306 @@
+#include "Toolbar.h"
+
+#include "Shortcuts.h"
+#include "Theme.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <iterator>
+#include <string>
+
+namespace lvw {
+
+namespace {
+
+// Symbole in der Reihenfolge der Bildliste
+enum Image : int {
+    ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgPause, ImgFind, ImgRegex, ImgReset, ImgCopy,
+    ImgHeader, ImgSelectAll, ImgCells, ImgAbout, ImgCount
+};
+
+constexpr wchar_t kGlyphs[ImgCount] = {
+    L'\xE8E5',  // OpenFile
+    L'\xE72C',  // Refresh
+    L'\xE711',  // Cancel: Log schliessen
+    L'\xE8A0',  // OpenPane: Seitenleiste
+    L'\xE90D',  // DockRight: Detailbereich
+    L'\xE769',  // Pause
+    L'\xE721',  // Search
+    L'\xE943',  // Code: regulaerer Ausdruck
+    L'\xE894',  // Clear: Filter zuruecksetzen
+    L'\xE8C8',  // Copy
+    L'\xE8FD',  // BulletedList: Kopfzeile mitkopieren
+    L'\xE8B3',  // SelectAll
+    L'\xE8A9',  // ViewAll (Raster): Zellen selektieren
+    L'\xE946',  // Info: About
+};
+
+struct Button {
+    WORD cmd;          // 0 = Trenner
+    int image;
+    BYTE style;
+    const wchar_t* text;
+    const wchar_t* tip;
+};
+
+constexpr BYTE kPush = BTNS_BUTTON | BTNS_AUTOSIZE;
+constexpr BYTE kCheck = BTNS_CHECK | BTNS_AUTOSIZE;
+
+constexpr Button kButtons[] = {
+    {IDM_OPEN, ImgOpen, kPush | BTNS_DROPDOWN, L"Open", L"Open log files; arrow: recently opened logs"},
+    {IDM_RELOAD, ImgReload, kPush, L"Reload", L"Reload the log"},
+    {IDM_CLOSE, ImgClose, kPush, L"Close", L"Close the log"},
+    {0, 0, BTNS_SEP, nullptr, nullptr},
+    {IDM_SIDEBAR, ImgSidebar, kCheck, L"Sidebar", L"Show / hide the sidebar"},
+    {IDM_DETAIL, ImgDetail, kCheck, L"Details", L"Show / hide the details of the current row"},
+    {IDM_PAUSE, ImgPause, kCheck, L"Pause", L"Pause live updates (new entries are collected)"},
+    {0, 0, BTNS_SEP, nullptr, nullptr},
+    {IDM_FIND, ImgFind, kPush, L"Search", L"Search"},
+    {IDM_REGEX, ImgRegex, kCheck, L"Regex", L"Search with a regular expression"},
+    {IDM_RESET_FILTERS, ImgReset, kPush, L"Reset filters", L"Reset all column filters (the search stays)"},
+    {0, 0, BTNS_SEP, nullptr, nullptr},
+    {IDM_COPY, ImgCopy, kPush, L"Copy", L"Copy the selection, tab-separated"},
+    {IDM_COPY_HEADER, ImgHeader, kCheck, L"With header", L"Copy with the column headers"},
+    {IDM_SELECT_ALL, ImgSelectAll, kPush, L"Select all", L"Select all rows (cells)"},
+    {IDM_CELLS, ImgCells, kCheck, L"Cells", L"Select cells instead of rows"},
+    {0, 0, BTNS_SEP, nullptr, nullptr},
+    {IDM_ABOUT, ImgAbout, kPush, L"About", L"About LogViewer, shortcuts, updates"},
+};
+
+// Tooltip mit Tastenkuerzel, z.B. "Copy the selection, tab-separated (Ctrl+C)"
+std::wstring tipOf(WORD cmd) {
+    std::wstring t;
+    for (const Button& b : kButtons)
+        if (b.cmd == cmd && b.tip) t = b.tip;
+    for (const KeyBinding& k : keyBindings())
+        if (k.cmd == cmd) {
+            t += L" (" + shortcutText(k.virt, k.key) + L")";
+            break;
+        }
+    return t;
+}
+
+// Symbol aus der Symbolschrift, weiss auf schwarz gezeichnet; die Helligkeit wird zum Alphakanal
+HIMAGELIST glyphImages(UINT dpi, COLORREF colour) {
+    const int size = MulDiv(16, static_cast<int>(dpi), 96);
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return nullptr;
+    HFONT font = nullptr;
+    for (const wchar_t* face : {L"Segoe Fluent Icons", L"Segoe MDL2 Assets"}) {
+        LOGFONTW lf{};
+        lf.lfHeight = -size;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lf.lfQuality = ANTIALIASED_QUALITY;
+        wcscpy_s(lf.lfFaceName, face);
+        HFONT f = CreateFontIndirectW(&lf);
+        // GDI ersetzt fehlende Schriften stillschweigend: Namen pruefen
+        HGDIOBJ old = SelectObject(dc, f);
+        wchar_t actual[LF_FACESIZE]{};
+        GetTextFaceW(dc, LF_FACESIZE, actual);
+        SelectObject(dc, old);
+        if (_wcsicmp(actual, face) == 0) {
+            font = f;
+            break;
+        }
+        DeleteObject(f);
+    }
+    if (!font) {
+        DeleteDC(dc);
+        return nullptr;
+    }
+    HIMAGELIST list = ImageList_Create(size, size, ILC_COLOR32, ImgCount, 0);
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = size;
+    bi.bmiHeader.biHeight = -size;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    const std::uint32_t r = GetRValue(colour), g = GetGValue(colour), b = GetBValue(colour);
+    for (wchar_t glyph : kGlyphs) {
+        void* bits = nullptr;
+        HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!bmp) continue;
+        auto* px = static_cast<std::uint32_t*>(bits);
+        const std::size_t n = static_cast<std::size_t>(size) * static_cast<std::size_t>(size);
+        std::fill(px, px + n, 0u);
+        HGDIOBJ ob = SelectObject(dc, bmp);
+        HGDIOBJ of = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(255, 255, 255));
+        RECT area{0, 0, size, size};
+        DrawTextW(dc, &glyph, 1, &area, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        GdiFlush();
+        for (std::size_t i = 0; i < n; ++i) {   // vormultipliziertes Alpha, wie es Bildlisten erwarten
+            const std::uint32_t p = px[i];
+            const std::uint32_t a = std::max({(p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF});
+            px[i] = (a << 24) | ((r * a / 255) << 16) | ((g * a / 255) << 8) | (b * a / 255);
+        }
+        SelectObject(dc, of);
+        SelectObject(dc, ob);
+        ImageList_Add(list, bmp, nullptr);
+        DeleteObject(bmp);
+    }
+    DeleteObject(font);
+    DeleteDC(dc);
+    return list;
+}
+
+} // namespace
+
+Toolbar::~Toolbar() {
+    if (images_) ImageList_Destroy(images_);
+    if (disabled_) ImageList_Destroy(disabled_);
+}
+
+bool Toolbar::create(HWND parent, int id, HFONT font, bool labels) {
+    labels_ = labels;
+    hwnd_ = CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr,
+                            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TBSTYLE_FLAT | TBSTYLE_LIST | TBSTYLE_TOOLTIPS |
+                                CCS_TOP | CCS_NODIVIDER | CCS_NORESIZE,
+                            0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                            GetModuleHandleW(nullptr), nullptr);
+    if (!hwnd_) return false;
+    SendMessageW(hwnd_, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    SendMessageW(hwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    createImages();
+
+    TBBUTTON buttons[std::size(kButtons)]{};
+    for (std::size_t i = 0; i < std::size(kButtons); ++i) {
+        const Button& b = kButtons[i];
+        buttons[i].iBitmap = b.cmd ? (glyphs_ ? b.image : I_IMAGENONE) : 0;
+        buttons[i].idCommand = b.cmd;
+        buttons[i].fsState = TBSTATE_ENABLED;
+        buttons[i].fsStyle = b.style;
+        buttons[i].iString = reinterpret_cast<INT_PTR>(b.text);
+    }
+    SendMessageW(hwnd_, TB_ADDBUTTONSW, std::size(buttons), reinterpret_cast<LPARAM>(buttons));
+    applyLabels();
+    return true;
+}
+
+void Toolbar::createImages() {
+    const UINT dpi = dpiOf(GetParent(hwnd_));
+    HIMAGELIST img = glyphImages(dpi, theme::kText2);
+    HIMAGELIST dis = glyphImages(dpi, hex(0xa8b0bc));
+    glyphs_ = img && dis;
+    SendMessageW(hwnd_, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(glyphs_ ? img : nullptr));
+    SendMessageW(hwnd_, TB_SETDISABLEDIMAGELIST, 0, reinterpret_cast<LPARAM>(glyphs_ ? dis : nullptr));
+    if (images_) ImageList_Destroy(images_);
+    if (disabled_) ImageList_Destroy(disabled_);
+    images_ = glyphs_ ? img : nullptr;
+    disabled_ = glyphs_ ? dis : nullptr;
+    if (!glyphs_) {
+        if (img) ImageList_Destroy(img);
+        if (dis) ImageList_Destroy(dis);
+        SendMessageW(hwnd_, TB_SETBITMAPSIZE, 0, MAKELPARAM(0, 0));   // ohne Symbole nur Text
+    }
+    const DWORD ex = TBSTYLE_EX_DOUBLEBUFFER | TBSTYLE_EX_DRAWDDARROWS | (glyphs_ ? TBSTYLE_EX_MIXEDBUTTONS : 0);
+    SendMessageW(hwnd_, TB_SETEXTENDEDSTYLE, 0, ex);
+}
+
+void Toolbar::applyLabels() {
+    // Gemischte Knoepfe: Text nur mit BTNS_SHOWTEXT. Ohne Symbole ist der Text alles, was es gibt.
+    const int count = static_cast<int>(SendMessageW(hwnd_, TB_BUTTONCOUNT, 0, 0));
+    for (int i = 0; i < count; ++i) {
+        TBBUTTONINFOW info{};
+        info.cbSize = sizeof(info);
+        info.dwMask = TBIF_BYINDEX | TBIF_STYLE;
+        if (SendMessageW(hwnd_, TB_GETBUTTONINFOW, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&info)) < 0 ||
+            (info.fsStyle & BTNS_SEP))
+            continue;
+        const bool show = labels_ || !glyphs_;
+        info.fsStyle = static_cast<BYTE>(show ? (info.fsStyle | BTNS_SHOWTEXT) : (info.fsStyle & ~BTNS_SHOWTEXT));
+        SendMessageW(hwnd_, TB_SETBUTTONINFOW, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&info));
+    }
+    SendMessageW(hwnd_, TB_AUTOSIZE, 0, 0);
+}
+
+void Toolbar::setLabels(bool on) {
+    labels_ = on;
+    if (hwnd_) applyLabels();
+}
+
+int Toolbar::height() const {
+    if (!hwnd_) return 0;
+    // Hoehe einer Zeile Knoepfe plus etwas Rand
+    const DWORD size = static_cast<DWORD>(SendMessageW(hwnd_, TB_GETBUTTONSIZE, 0, 0));
+    return HIWORD(size) + MulDiv(4, static_cast<int>(dpiOf(hwnd_)), 96);
+}
+
+void Toolbar::layout(int width) {
+    if (!hwnd_) return;
+    const int pad = MulDiv(2, static_cast<int>(dpiOf(hwnd_)), 96);
+    MoveWindow(hwnd_, 0, 0, width, height(), TRUE);
+    SendMessageW(hwnd_, TB_SETINDENT, static_cast<WPARAM>(pad * 3), 0);
+}
+
+void Toolbar::onDpiChanged(HFONT font) {
+    if (!hwnd_) return;
+    SendMessageW(hwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    createImages();
+    SendMessageW(hwnd_, TB_SETBUTTONSIZE, 0, 0);
+    applyLabels();
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+void Toolbar::setChecked(WORD cmd, bool on) {
+    if (hwnd_) SendMessageW(hwnd_, TB_CHECKBUTTON, cmd, MAKELPARAM(on ? TRUE : FALSE, 0));
+}
+
+void Toolbar::setEnabled(WORD cmd, bool on) {
+    if (hwnd_) SendMessageW(hwnd_, TB_ENABLEBUTTON, cmd, MAKELPARAM(on ? TRUE : FALSE, 0));
+}
+
+RECT Toolbar::buttonRect(WORD cmd) const {
+    RECT r{};
+    if (hwnd_ && SendMessageW(hwnd_, TB_GETRECT, cmd, reinterpret_cast<LPARAM>(&r)))
+        MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+    return r;
+}
+
+bool Toolbar::onNotify(NMHDR* hdr, LRESULT& result) {
+    switch (hdr->code) {
+    case NM_CUSTOMDRAW: {
+        auto* cd = reinterpret_cast<NMTBCUSTOMDRAW*>(hdr);
+        if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
+            // Hintergrund wie die Suchleiste darunter, unten eine Linie
+            RECT rc{};
+            GetClientRect(hwnd_, &rc);
+            theme::fillRect(cd->nmcd.hdc, rc, theme::kCard);
+            RECT line{rc.left, rc.bottom - 1, rc.right, rc.bottom};
+            theme::fillRect(cd->nmcd.hdc, line, theme::kBorder);
+            result = CDRF_NOTIFYITEMDRAW;
+            return true;
+        }
+        if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+            // Eingeschaltete Knoepfe in der Akzentfarbe (wie die Chips), sonst wie gewohnt
+            const UINT st = cd->nmcd.uItemState;
+            COLORREF bg = theme::kCard;
+            if (st & CDIS_CHECKED) bg = theme::kAccentL;
+            if (st & CDIS_HOT) bg = (st & CDIS_CHECKED) ? hex(0xc7ddf8) : hex(0xeef2f6);
+            if (st & CDIS_SELECTED) bg = hex(0xbcd4f2);
+            if (bg != theme::kCard) {
+                const int rad = MulDiv(4, static_cast<int>(dpiOf(hwnd_)), 96);
+                theme::fillRound(cd->nmcd.hdc, cd->nmcd.rc, bg, (st & CDIS_CHECKED) ? theme::kAccent : bg, rad);
+            }
+            cd->clrText = (st & CDIS_DISABLED) ? hex(0xa8b0bc) : (st & CDIS_CHECKED) ? theme::kAccent : theme::kText1;
+            result = TBCDRF_NOEDGES | TBCDRF_NOBACKGROUND | TBCDRF_USECDCOLORS | TBCDRF_NOOFFSET;
+            return true;
+        }
+        result = CDRF_DODEFAULT;
+        return true;
+    }
+    case TBN_GETINFOTIPW: {
+        auto* tip = reinterpret_cast<NMTBGETINFOTIPW*>(hdr);
+        if (tip->cchTextMax > 0)
+            wcsncpy_s(tip->pszText, static_cast<std::size_t>(tip->cchTextMax), tipOf(static_cast<WORD>(tip->iItem)).c_str(),
+                      _TRUNCATE);
+        result = 0;
+        return true;
+    }
+    }
+    return false;
+}
+
+} // namespace lvw

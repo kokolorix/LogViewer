@@ -114,6 +114,7 @@ if errorlevel 1 exit /b 1
     <ClCompile Include="..\src\win32\Watcher.cpp" />
     <ClCompile Include="..\src\win32\Sidebar.cpp" />
     <ClCompile Include="..\src\win32\Shortcuts.cpp" />
+    <ClCompile Include="..\src\win32\Toolbar.cpp" />
     <ClCompile Include="..\src\win32\AboutDialog.cpp" />
     <ClCompile Include="..\src\win32\Updater.cpp" />
     <ClCompile Include="..\src\win32\Credentials.cpp" />
@@ -125,6 +126,7 @@ if errorlevel 1 exit /b 1
     <ClInclude Include="..\src\win32\Watcher.h" />
     <ClInclude Include="..\src\win32\Sidebar.h" />
     <ClInclude Include="..\src\win32\Shortcuts.h" />
+    <ClInclude Include="..\src\win32\Toolbar.h" />
     <ClInclude Include="..\src\win32\AboutDialog.h" />
     <ClInclude Include="..\src\win32\Updater.h" />
     <ClInclude Include="..\src\win32\Credentials.h" />
