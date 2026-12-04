@@ -59,7 +59,7 @@ public:
      * @param sort   Initial sort order.
      */
     LogDocument(std::vector<std::filesystem::path> files, std::optional<Encoding> forced = {},
-                FilterState filter = FilterState::defaults(), SortState sort = {});
+                FilterState filter = FilterState{}, SortState sort = {});
     /// Virtual: the UI derives from it and the Workspace owns the derived objects.
     virtual ~LogDocument() = default;
     LogDocument(const LogDocument&) = delete;
@@ -80,6 +80,14 @@ public:
      * @return @c true if something changed.
      */
     bool addFiles(const std::vector<std::filesystem::path>& files);
+    /**
+     * @brief Removes a file (splitting a merged log in the sidebar).
+     *
+     * Call reset() afterwards, as after addFiles(): the source indices of the
+     * remaining files change. The last file cannot be removed; close the log instead.
+     * @return @c true if the file was removed.
+     */
+    bool removeFile(const std::filesystem::path& file);
     /// @brief Is @p file one of the files (see sameFile())?
     bool contains(const std::filesystem::path& file) const;
 
@@ -188,6 +196,15 @@ public:
 
     LogDocument* active() { return activeIndex_ ? docs_[*activeIndex_].get() : nullptr; }              ///< Active log, or @c nullptr.
     const LogDocument* active() const { return activeIndex_ ? docs_[*activeIndex_].get() : nullptr; }  ///< Active log, or @c nullptr.
+    /**
+     * @brief Moves a log to sidebar position @p index (drag and drop); the active log stays active.
+     *
+     * @p index is the position in the list as it is before the move, i.e. the
+     * log is inserted in front of the log that is at @p index now; size()
+     * moves it to the end.
+     * @return @c false if the id is unknown.
+     */
+    bool move(unsigned id, std::size_t index);
     /// @brief Makes a log active; @c false if the id is unknown.
     bool activate(unsigned id);
     /// @brief Ctrl+Tab / Ctrl+Shift+Tab: moves the active log by @p delta, cyclically.

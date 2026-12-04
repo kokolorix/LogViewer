@@ -61,8 +61,16 @@ bool LogDocument::addFiles(const std::vector<std::filesystem::path>& files) {
     return changed;
 }
 
+bool LogDocument::removeFile(const std::filesystem::path& file) {
+    if (files_.size() < 2) return false;
+    auto it = std::find_if(files_.begin(), files_.end(), [&](const auto& f) { return sameFile(f, file); });
+    if (it == files_.end()) return false;
+    files_.erase(it);
+    return true;
+}
+
 void LogDocument::reset() {
-    FilterState filter = view_ ? view_->filter() : FilterState::defaults();
+    FilterState filter = view_ ? view_->filter() : FilterState{};
     SortState sort = view_ ? view_->sort() : SortState{};
     view_.reset();
     model_ = std::make_unique<LogModel>();
@@ -171,6 +179,20 @@ LogDocument* Workspace::findSingleFile(const std::filesystem::path& file) {
     for (auto& d : docs_)
         if (d->files().size() == 1 && sameFile(d->files().front(), file)) return d.get();
     return nullptr;
+}
+
+bool Workspace::move(unsigned id, std::size_t index) {
+    auto from = indexOf(id);
+    if (!from) return false;
+    index = std::min(index, docs_.size());
+    if (index > *from) --index;   // the gap left behind shifts the later positions
+    if (index == *from) return true;
+    const LogDocument* active = this->active();
+    auto doc = std::move(docs_[*from]);
+    docs_.erase(docs_.begin() + static_cast<std::ptrdiff_t>(*from));
+    docs_.insert(docs_.begin() + static_cast<std::ptrdiff_t>(index), std::move(doc));
+    if (active) activeIndex_ = indexOf(active->id());
+    return true;
 }
 
 bool Workspace::activate(unsigned id) {

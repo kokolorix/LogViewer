@@ -7,6 +7,8 @@
 
 #include <uxtheme.h>
 
+#include <algorithm>
+
 namespace lvw {
 
 namespace {
@@ -102,6 +104,32 @@ void Sidebar::insertRules(HTREEITEM parent, unsigned doc, const std::vector<lv::
     }
 }
 
+void Sidebar::insertRecentRules(HTREEITEM parent, std::size_t recent, const std::vector<lv::FilterNode>& nodes,
+                                lv::FilterPath& path) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto& n = nodes[i];
+        path.push_back(i);
+        SidebarRef ref;
+        ref.kind = SidebarRef::Kind::RecentFilter;
+        ref.recent = recent;
+        ref.path = path;
+        ref.enabled = n.enabled;
+        ref.group = n.isGroup();
+        HTREEITEM h = insert(parent, widen(lv::describe(n)), ref, kNoCheck, false);
+        if (n.isGroup()) {
+            insertRecentRules(h, recent, n.children, path);
+            TreeView_Expand(tree_, h, TVE_EXPAND);
+        }
+        path.pop_back();
+    }
+}
+
+std::wstring Sidebar::entryKey(const lv::RecentFiles::Entry& e) {
+    std::wstring k;
+    for (const auto& f : e) k += f.wstring() + L'|';
+    return k;
+}
+
 void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& prefer) {
     std::optional<SidebarRef> keep = prefer ? prefer : selected();
     building_ = true;
@@ -127,6 +155,25 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
         docItems_[d.id()] = hd;
         if (&d == active) activeItem = hd;
         if (keep && keep->sameNode(dref)) select = hd;
+
+        // Files of a merged log: one node each, so they can be dragged out or into another log
+        if (d.files().size() > 1) {
+            for (std::size_t k = 0; k < d.files().size(); ++k) {
+                SidebarRef fr;
+                fr.kind = SidebarRef::Kind::File;
+                fr.doc = d.id();
+                fr.file = k;
+                if (k < d.model().sourceCount()) fr.color = d.model().source(static_cast<std::uint16_t>(k)).colorIndex;
+                std::wstring label = d.files()[k].filename().wstring();
+                for (std::size_t o = 0; o < d.files().size(); ++o)
+                    if (o != k && d.files()[o].filename() == d.files()[k].filename()) {
+                        label += L"  \u2013 " + folderOf(d.files()[k]);
+                        break;
+                    }
+                HTREEITEM h = insert(hd, label, fr, kNoCheck, false);
+                if (keep && keep->sameNode(fr)) select = h;
+            }
+        }
 
         const auto& f = d.view().filter();
         for (auto part : lv::quickParts(f)) {
@@ -167,6 +214,20 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
             else if (!r.enabled) label += L"  (not found)";
             HTREEITEM hi = insert(header, label, r, kNoCheck, false);
             if (keep && keep->sameNode(r)) select = hi;
+            // The filters the log had when it was last open (collapsed unless the user expanded them).
+            // Not for open logs: their live filters are shown above.
+            if (auto st = open ? std::nullopt : lv::parseFilterState(recent_->filter(i)); st && !st->empty()) {
+                for (auto part : lv::quickParts(*st)) {
+                    SidebarRef q;
+                    q.kind = SidebarRef::Kind::RecentFilter;
+                    q.recent = i;
+                    q.quick = part;
+                    insert(hi, widen(lv::describe(lv::quickPartNode(*st, part))), q, kNoCheck, false);
+                }
+                lv::FilterPath path;
+                insertRecentRules(hi, i, st->rules, path);
+                if (expandedRecent_.count(entryKey(e))) TreeView_Expand(tree_, hi, TVE_EXPAND);
+            }
         }
         if (recent_->empty()) {
             SidebarRef none;
@@ -202,6 +263,9 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
     }
     if (!select) select = activeItem;
     if (select) TreeView_SelectItem(tree_, select);
+    // The items are new: old drop feedback handles are gone
+    dropItem_ = hoverItem_ = nullptr;
+    dropFeedback_ = Feedback::None;
     SendMessageW(tree_, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(tree_, nullptr, TRUE);
     building_ = false;
@@ -260,14 +324,85 @@ bool Sidebar::onStateIcon(POINT screen) const {
 
 void Sidebar::onExpanded(const NMTREEVIEWW& nm) {
     if (building_) return;
-    auto r = refOf(nm.itemNew.hItem);
-    if (r && r->kind == SidebarRef::Kind::RecentHeader) {
-        recentCollapsed_ = (nm.action & TVE_COLLAPSE) != 0;
-        return;
+    rememberExpanded(nm.itemNew.hItem, (nm.action & TVE_COLLAPSE) == 0);
+}
+
+void Sidebar::rememberExpanded(HTREEITEM item, bool expanded) {
+    auto r = refOf(item);
+    if (!r) return;
+    if (r->kind == SidebarRef::Kind::RecentHeader) {
+        recentCollapsed_ = !expanded;
+    } else if (r->kind == SidebarRef::Kind::Recent && recent_ && r->recent < recent_->size()) {
+        auto key = entryKey((*recent_)[r->recent]);
+        if (expanded) expandedRecent_.insert(key);
+        else expandedRecent_.erase(key);
+    } else if (r->kind == SidebarRef::Kind::Doc) {
+        if (expanded) collapsed_.erase(r->doc);
+        else collapsed_.insert(r->doc);
     }
-    if (!r || r->kind != SidebarRef::Kind::Doc) return;
-    if (nm.action & TVE_COLLAPSE) collapsed_.insert(r->doc);
-    else collapsed_.erase(r->doc);
+}
+
+Sidebar::DropHit Sidebar::dropHit(POINT screen) const {
+    DropHit h;
+    TVHITTESTINFO hit{};
+    hit.pt = screen;
+    ScreenToClient(tree_, &hit.pt);
+    h.item = TreeView_HitTest(tree_, &hit);
+    if (!h.item) return h;
+    RECT rc{};
+    TreeView_GetItemRect(tree_, h.item, &rc, FALSE);
+    const int height = std::max(1, static_cast<int>(rc.bottom - rc.top));
+    h.frac = static_cast<double>(hit.pt.y - rc.top) / height;
+    h.hasChildren = TreeView_GetChild(tree_, h.item) &&
+                    (TreeView_GetItemState(tree_, h.item, TVIS_EXPANDED) & TVIS_EXPANDED);
+    return h;
+}
+
+void Sidebar::setDropFeedback(HTREEITEM item, Feedback f) {
+    if (!item) f = Feedback::None;
+    if (item == dropItem_ && f == dropFeedback_) return;
+    if (f == Feedback::Into) {
+        TreeView_SetInsertMark(tree_, nullptr, FALSE);
+        TreeView_SelectDropTarget(tree_, item);
+    } else {
+        TreeView_SelectDropTarget(tree_, nullptr);
+        if (f == Feedback::None) TreeView_SetInsertMark(tree_, nullptr, FALSE);
+        else {
+            TreeView_SetInsertMarkColor(tree_, theme::kAccent);
+            TreeView_SetInsertMark(tree_, item, f == Feedback::After);
+        }
+    }
+    dropItem_ = f == Feedback::None ? nullptr : item;
+    dropFeedback_ = f;
+}
+
+void Sidebar::dragHover(POINT screen) {
+    POINT p = screen;
+    ScreenToClient(tree_, &p);
+    RECT rc{};
+    GetClientRect(tree_, &rc);
+    const int edge = std::max(8, static_cast<int>(TreeView_GetItemHeight(tree_)));
+    const ULONGLONG now = GetTickCount64();
+    // Auto-scroll near the top and bottom edge, a line every 80 ms
+    if ((p.y < rc.top + edge || p.y > rc.bottom - edge) && now - lastScroll_ > 80) {
+        lastScroll_ = now;
+        setDropFeedback(nullptr, Feedback::None);   // the insert mark would smear while scrolling
+        SendMessageW(tree_, WM_VSCROLL, p.y < rc.top + edge ? SB_LINEUP : SB_LINEDOWN, 0);
+    }
+    // Auto-expand a collapsed item after hovering over it for a moment
+    TVHITTESTINFO hit{};
+    hit.pt = p;
+    HTREEITEM item = TreeView_HitTest(tree_, &hit);
+    if (item != hoverItem_) {
+        hoverItem_ = item;
+        hoverSince_ = now;
+    } else if (item && now - hoverSince_ > 700 && TreeView_GetChild(tree_, item) &&
+               !(TreeView_GetItemState(tree_, item, TVIS_EXPANDED) & TVIS_EXPANDED)) {
+        setDropFeedback(nullptr, Feedback::None);
+        TreeView_Expand(tree_, item, TVE_EXPAND);   // TVM_EXPAND sends no TVN_ITEMEXPANDED
+        rememberExpanded(item, true);
+        hoverSince_ = now;
+    }
 }
 
 LRESULT Sidebar::customDraw(NMTVCUSTOMDRAW& cd) const {
@@ -281,6 +416,8 @@ LRESULT Sidebar::customDraw(NMTVCUSTOMDRAW& cd) const {
         if (r.kind == SidebarRef::Kind::Doc) cd.clrText = theme::kText1;
         else if (r.kind == SidebarRef::Kind::RecentHeader) cd.clrText = r.enabled ? theme::kText2 : hex(0x9aa5b1);
         else if (r.kind == SidebarRef::Kind::Recent) cd.clrText = r.enabled ? theme::kText1 : hex(0x9aa5b1);
+        else if (r.kind == SidebarRef::Kind::File) cd.clrText = r.color >= 0 ? theme::sourceColors(r.color).fg : theme::kText2;
+        else if (r.kind == SidebarRef::Kind::RecentFilter) cd.clrText = hex(0x9aa5b1);   // read only: remembered, not active
         else if (!r.enabled) cd.clrText = hex(0x9aa5b1);
         else if (r.group) cd.clrText = theme::kAccent;
         else cd.clrText = theme::kText2;

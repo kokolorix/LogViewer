@@ -6,6 +6,7 @@
 #include "MainWindow.h"
 
 #include "AboutDialog.h"
+#include "DragDrop.h"
 #include "FilterPopup.h"
 #include "Resource.h"
 #include "Shortcuts.h"
@@ -42,13 +43,16 @@ constexpr int kIdToolbar = 4;
 constexpr UINT kMsgSidebarToggle = WM_APP + 2;   // checkbox toggled
 constexpr UINT kMsgSidebarDelete = WM_APP + 3;   // Del
 constexpr UINT kMsgSidebarOpenRecent = WM_APP + 4; // click/Enter on an entry of the history
+constexpr UINT kMsgSidebarDrop = WM_APP + 5;     // drop: carried out after DoDragDrop has returned
 
 /// Sidebar node of a filter (quick filter or rule)?
 bool isFilterNode(const SidebarRef& r) {
     return r.kind == SidebarRef::Kind::Quick || r.kind == SidebarRef::Kind::Rule;
 }
-/// Sidebar node belonging to an open log (the log itself or one of its filters)?
-bool isLogNode(const SidebarRef& r) { return r.kind == SidebarRef::Kind::Doc || isFilterNode(r); }
+/// Sidebar node belonging to an open log (the log itself, one of its files or filters)?
+bool isLogNode(const SidebarRef& r) {
+    return r.kind == SidebarRef::Kind::Doc || r.kind == SidebarRef::Kind::File || isFilterNode(r);
+}
 constexpr UINT_PTR kTimerSearch = 1;
 constexpr UINT_PTR kTimerDragScroll = 0x5E1;   // on the ListView: auto-scroll while dragging a selection
 constexpr UINT_PTR kListSubclass = 1;
@@ -218,7 +222,8 @@ void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) 
     if (mode == Open::AddToActive) {
         Doc& d = *doc();
         if (d.addFiles(files)) reloadDoc(d);
-        recent_.touch(d.files());
+        // The merged file set is a new history entry; it keeps the filter of the log
+        recent_.touch(d.files(), lv::serializeFilterState(d.view().filter()));
         recentChanged();
         return;
     }
@@ -233,7 +238,11 @@ void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) 
                 last = ws_.at(i).id();
                 return;
             }
-        auto d = std::make_unique<Doc>(std::move(group), forced_);
+        // Filters the log had when it was last open (see RecentFiles)
+        lv::FilterState filter;
+        if (const std::string* text = recent_.filterOf(group))
+            if (auto f = lv::parseFilterState(*text)) filter = std::move(*f);
+        auto d = std::make_unique<Doc>(std::move(group), forced_, std::move(filter));
         Doc& ref = static_cast<Doc&>(ws_.add(std::move(d), false));
         startWatcher(ref);
         last = ref.id();
@@ -262,6 +271,18 @@ void MainWindow::loadRecent() {
         return;
     w.resize(wcsnlen(w.c_str(), w.size()));
     recent_.deserialize(narrow(w));
+    // Filters of the entries: a value of their own, see RecentFiles
+    bytes = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"RecentFilters", RRF_RT_REG_SZ, nullptr, nullptr, &bytes) ==
+            ERROR_SUCCESS &&
+        bytes >= sizeof(wchar_t)) {
+        std::wstring fw(bytes / sizeof(wchar_t), L'\0');
+        if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"RecentFilters", RRF_RT_REG_SZ, nullptr, fw.data(), &bytes) ==
+            ERROR_SUCCESS) {
+            fw.resize(wcsnlen(fw.c_str(), fw.size()));
+            recent_.deserializeFilters(narrow(fw));
+        }
+    }
     refreshRecent();
 }
 
@@ -272,6 +293,9 @@ void MainWindow::saveRecent() {
     std::wstring w = widen(recent_.serialize());
     RegSetValueExW(key, L"RecentFiles", 0, REG_SZ, reinterpret_cast<const BYTE*>(w.c_str()),
                    static_cast<DWORD>((w.size() + 1) * sizeof(wchar_t)));
+    std::wstring fw = widen(recent_.serializeFilters());
+    RegSetValueExW(key, L"RecentFilters", 0, REG_SZ, reinterpret_cast<const BYTE*>(fw.c_str()),
+                   static_cast<DWORD>((fw.size() + 1) * sizeof(wchar_t)));
     RegCloseKey(key);
 }
 
@@ -286,10 +310,10 @@ void MainWindow::refreshRecent() {
     sidebar_.setRecent(&recent_, recentMissing_);
 }
 
-void MainWindow::recentChanged() {
+void MainWindow::recentChanged(std::optional<SidebarRef> select) {
     saveRecent();
     refreshRecent();
-    sidebar_.rebuild(ws_);
+    sidebar_.rebuild(ws_, select);
     InvalidateRect(hwnd_, &sideCapRc_, FALSE);
 }
 
@@ -542,6 +566,7 @@ void MainWindow::applyFilter(lv::FilterState f, std::optional<SidebarRef> select
     restore(snap, Keep::Selection);
     updateHeaderMarkers();
     syncSearchBox();
+    rememberFilter(*d);
     sidebar_.rebuild(ws_, select);
     syncToolbar();
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1495,6 +1520,9 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
     case TVN_ITEMEXPANDEDW:
         sidebar_.onExpanded(*reinterpret_cast<NMTREEVIEWW*>(hdr));
         break;
+    case TVN_BEGINDRAGW:
+        beginSidebarDrag(reinterpret_cast<NMTREEVIEWW*>(hdr)->itemNew.hItem);
+        break;
     case TVN_ITEMCHANGINGW: {
         // Only filters have checkboxes; the space key would otherwise show one
         auto* nm = reinterpret_cast<NMTVITEMCHANGE*>(hdr);
@@ -1524,6 +1552,14 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         if (r->kind == SidebarRef::Kind::Recent && r->recent < recent_.size()) {
             std::wstring text;
             for (const auto& p : recent_[r->recent]) text += (text.empty() ? L"" : L"\n") + p.wstring();
+            if (auto n = filterNodeOf(*r); n && !n->children.empty())
+                text += L"\n\nFilter (restored when opened):\n" + widen(lv::serialize(*n));
+            wcsncpy_s(tip->pszText, static_cast<std::size_t>(tip->cchTextMax), text.c_str(), _TRUNCATE);
+            break;
+        }
+        if (r->kind == SidebarRef::Kind::RecentFilter) {
+            std::wstring text;
+            if (auto n = filterNodeOf(*r)) text = widen(lv::serialize(*n));
             wcsncpy_s(tip->pszText, static_cast<std::size_t>(tip->cchTextMax), text.c_str(), _TRUNCATE);
             break;
         }
@@ -1533,6 +1569,8 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         const auto& f = d->view().filter();
         if (r->kind == SidebarRef::Kind::Doc) {
             for (const auto& p : d->files()) text += (text.empty() ? L"" : L"\n") + p.wstring();
+        } else if (r->kind == SidebarRef::Kind::File) {
+            if (r->file < d->files().size()) text = d->files()[r->file].wstring();
         } else if (r->kind == SidebarRef::Kind::Quick) {
             text = widen(lv::serialize(lv::quickPartNode(f, r->quick)));
         } else if (auto* n = lv::nodeAt(f.rules, r->path)) {
@@ -1619,25 +1657,41 @@ void MainWindow::deleteSidebarNode(const SidebarRef& ref) {
     case SidebarRef::Kind::RecentHeader:
         clearRecent();
         break;
+    case SidebarRef::Kind::File:
+        removeFileFromDoc(ref.doc, ref.file);
+        break;
+    case SidebarRef::Kind::RecentFilter:
+        MessageBeep(MB_OK);   // read only: the filter of a closed log
+        break;
+    }
+}
+
+std::optional<lv::FilterNode> MainWindow::filterNodeOf(const SidebarRef& ref) {
+    if (ref.kind == SidebarRef::Kind::Recent || ref.kind == SidebarRef::Kind::RecentFilter) {
+        if (ref.recent >= recent_.size()) return std::nullopt;
+        auto st = lv::parseFilterState(recent_.filter(ref.recent));
+        if (!st) return std::nullopt;
+        if (ref.kind == SidebarRef::Kind::Recent) return lv::combinedFilter(*st);
+        if (ref.path.empty()) return lv::quickPartNode(*st, ref.quick);
+        if (auto* n = lv::nodeAt(st->rules, ref.path)) return *n;
+        return std::nullopt;
+    }
+    auto* d = ws_.find(ref.doc);
+    if (!d) return std::nullopt;
+    const auto& f = d->view().filter();
+    switch (ref.kind) {
+    case SidebarRef::Kind::Doc: return lv::combinedFilter(f);
+    case SidebarRef::Kind::Quick: return lv::quickPartNode(f, ref.quick);
+    case SidebarRef::Kind::Rule:
+        if (auto* p = lv::nodeAt(f.rules, ref.path)) return *p;
+        return std::nullopt;
+    default: return std::nullopt;
     }
 }
 
 void MainWindow::copyFilter(const SidebarRef& ref) {
-    auto* d = ws_.find(ref.doc);
-    if (!d) return;
-    const auto& f = d->view().filter();
-    std::optional<lv::FilterNode> n;
-    switch (ref.kind) {
-    case SidebarRef::Kind::Doc: n = lv::combinedFilter(f); break;
-    case SidebarRef::Kind::Quick: n = lv::quickPartNode(f, ref.quick); break;
-    case SidebarRef::Kind::Rule:
-        if (auto* p = lv::nodeAt(f.rules, ref.path)) n = *p;
-        break;
-    case SidebarRef::Kind::RecentHeader:
-    case SidebarRef::Kind::Recent:
-        break;
-    }
-    if (n) setClipboard(hwnd_, widen(lv::serialize(*n)));
+    auto n = filterNodeOf(ref);
+    if (n && !(n->isGroup() && n->children.empty())) setClipboard(hwnd_, widen(lv::serialize(*n)));
 }
 
 std::optional<lv::FilterNode> MainWindow::clipboardFilter(bool explain) {
@@ -1689,6 +1743,348 @@ void MainWindow::pasteFilter(std::optional<SidebarRef> ref, std::optional<lv::Co
     }
 }
 
+// ------------------------------------------------- Merging and splitting --
+
+void MainWindow::changeFilter(Doc& d, lv::FilterState f) {
+    if (&d == doc()) {
+        applyFilter(std::move(f));
+        return;
+    }
+    d.setFilter(std::move(f));
+    d.selection.retainVisible(d.view());
+    rememberFilter(d);
+    sidebar_.updateDoc(d, false);   // counters; the caller rebuilds the tree
+}
+
+void MainWindow::rememberFilter(const Doc& d) {
+    // Only for logs in the history: an entry removed by the user stays removed
+    if (recent_.setFilter(d.files(), lv::serializeFilterState(d.view().filter()))) saveRecent();
+}
+
+void MainWindow::mergeDocs(unsigned from, unsigned into, bool keepSource) {
+    auto* s = static_cast<Doc*>(ws_.find(from));
+    auto* t = static_cast<Doc*>(ws_.find(into));
+    if (!s || !t || s == t) return;
+    if (t->addFiles(s->files())) reloadDoc(*t);
+    // The merged file set is a new history entry with the filter of the target
+    recent_.touch(t->files(), lv::serializeFilterState(t->view().filter()));
+    if (!keepSource) closeDoc(from);
+    activateDoc(into);
+    recentChanged(SidebarRef{SidebarRef::Kind::Doc, into});
+}
+
+void MainWindow::moveFile(unsigned from, std::size_t file, std::optional<unsigned> into,
+                          std::optional<std::size_t> position, bool keepInSource) {
+    auto* s = static_cast<Doc*>(ws_.find(from));
+    if (!s || file >= s->files().size()) return;
+    const std::filesystem::path path = s->files()[file];
+    unsigned target = 0;
+    if (into) {
+        auto* t = static_cast<Doc*>(ws_.find(*into));
+        if (!t || t == s) return;
+        if (t->addFiles({path})) reloadDoc(*t);
+        recent_.touch(t->files(), lv::serializeFilterState(t->view().filter()));
+        target = t->id();
+    } else {
+        // Already open as a log of its own? Then that one is the target.
+        if (auto* existing = ws_.findSingleFile(path)) {
+            target = existing->id();
+        } else {
+            // The split-off file keeps the filter it was viewed with in the merged log
+            auto d = std::make_unique<Doc>(std::vector<std::filesystem::path>{path}, forced_, s->view().filter());
+            Doc& ref = static_cast<Doc&>(ws_.add(std::move(d), false));
+            startWatcher(ref);
+            target = ref.id();
+            recent_.touch(ref.files(), lv::serializeFilterState(ref.view().filter()));
+        }
+        if (position) ws_.move(target, *position);
+    }
+    if (!keepInSource && s->removeFile(path)) {
+        reloadDoc(*s);
+        recent_.touch(s->files(), lv::serializeFilterState(s->view().filter()));
+    }
+    activateDoc(target);
+    recentChanged(SidebarRef{SidebarRef::Kind::Doc, target});
+}
+
+void MainWindow::removeFileFromDoc(unsigned id, std::size_t file) {
+    auto* d = static_cast<Doc*>(ws_.find(id));
+    if (!d || file >= d->files().size()) return;
+    if (d->files().size() < 2) {
+        MessageBeep(MB_OK);   // the last file: close the log instead
+        return;
+    }
+    if (!d->removeFile(d->files()[file])) return;
+    reloadDoc(*d);
+    recent_.touch(d->files(), lv::serializeFilterState(d->view().filter()));
+    recentChanged(SidebarRef{SidebarRef::Kind::Doc, id});
+}
+
+void MainWindow::splitDoc(unsigned id) {
+    // Last file first, each right behind the merged log: keeps the order of the files
+    for (auto* d = ws_.find(id); d && d->files().size() > 1; d = ws_.find(id)) {
+        auto i = ws_.indexOf(id);
+        moveFile(id, d->files().size() - 1, std::nullopt, *i + 1, false);
+    }
+    activateDoc(id);
+    sidebar_.rebuild(ws_, SidebarRef{SidebarRef::Kind::Doc, id});
+}
+
+// ----------------------------------------------------- Drag and drop --
+
+void MainWindow::beginSidebarDrag(HTREEITEM item) {
+    auto r = sidebar_.refOf(item);
+    if (!r) return;
+    DragItem it;
+    it.ref = r;
+    std::wstring text;
+    DWORD allowed = DROPEFFECT_MOVE | DROPEFFECT_COPY;
+    auto pathsText = [](const std::vector<std::filesystem::path>& files) {
+        std::wstring t;
+        for (const auto& f : files) t += (t.empty() ? L"" : L"\r\n") + f.wstring();
+        return t;
+    };
+    switch (r->kind) {
+    case SidebarRef::Kind::Quick:
+    case SidebarRef::Kind::Rule:
+    case SidebarRef::Kind::RecentFilter:
+        it.kind = DragItem::Kind::Filter;
+        it.node = filterNodeOf(*r);
+        if (!it.node) return;
+        text = widen(lv::serialize(*it.node));   // as text: droppable into an editor or another LogViewer
+        if (r->kind == SidebarRef::Kind::RecentFilter) {
+            it.copyOnly = true;
+            allowed = DROPEFFECT_COPY;
+        }
+        break;
+    case SidebarRef::Kind::Doc: {
+        auto* d = ws_.find(r->doc);
+        if (!d) return;
+        it.kind = DragItem::Kind::Doc;
+        text = pathsText(d->files());
+        break;
+    }
+    case SidebarRef::Kind::File: {
+        auto* d = ws_.find(r->doc);
+        if (!d || r->file >= d->files().size() || d->files().size() < 2) return;
+        it.kind = DragItem::Kind::File;
+        text = d->files()[r->file].wstring();
+        break;
+    }
+    case SidebarRef::Kind::Recent:
+        if (r->recent >= recent_.size()) return;
+        it.kind = DragItem::Kind::Recent;
+        it.files = recent_[r->recent];
+        it.copyOnly = true;
+        allowed = DROPEFFECT_COPY;
+        text = pathsText(it.files);
+        break;
+    case SidebarRef::Kind::RecentHeader:
+        return;
+    }
+    dragOut_ = std::move(it);
+    dnd::doDrag(sidebar_.hwnd(), text, allowed);   // modal; the drop itself is carried out afterwards
+    dragOut_.reset();
+}
+
+std::optional<MainWindow::DropPlan> MainWindow::planDrop(const DragItem& item, POINT screen, bool copy) {
+    using K = SidebarRef::Kind;
+    using F = Sidebar::Feedback;
+    const auto hit = sidebar_.dropHit(screen);
+    const auto ref = sidebar_.refOf(hit.item);
+    DropPlan plan;
+    plan.copy = copy || item.copyOnly;
+    plan.item = hit.item;
+
+    // The open log the spot belongs to (the log, one of its files or filters)
+    std::optional<unsigned> owner;
+    if (ref && (ref->kind == K::Doc || ref->kind == K::File || ref->kind == K::Quick || ref->kind == K::Rule))
+        owner = ref->doc;
+    auto docItemOf = [&](unsigned id) {
+        HTREEITEM h = hit.item;
+        while (h) {
+            auto r = sidebar_.refOf(h);
+            if (r && r->kind == K::Doc && r->doc == id) return h;
+            h = TreeView_GetParent(sidebar_.hwnd(), h);
+        }
+        return HTREEITEM{nullptr};
+    };
+
+    if (item.kind == DragItem::Kind::Filter) {
+        if (!owner || !item.node) return std::nullopt;
+        auto* t = ws_.find(*owner);
+        if (!t) return std::nullopt;
+        auto rules = t->view().filter().rules;   // dry run on a copy decides whether the spot is valid
+        plan.action = DropPlan::Action::InsertFilter;
+        plan.doc = *owner;
+        if (ref->kind == K::Rule) {
+            const lv::FilterNode* n = lv::nodeAt(rules, ref->path);
+            if (!n) return std::nullopt;
+            lv::FilterPath parent(ref->path.begin(), ref->path.end() - 1);
+            if (n->isGroup() && hit.frac >= 0.25) {
+                // On a group: into it (Explorer: onto a folder)
+                plan.parent = ref->path;
+                plan.index = n->children.size();
+                plan.feedback = F::Into;
+            } else {
+                const bool after = !n->isGroup() && hit.frac >= 0.5;
+                plan.parent = parent;
+                plan.index = ref->path.back() + (after ? 1 : 0);
+                plan.feedback = after ? F::After : F::Before;
+            }
+        } else {
+            // On the log, one of its files or quick filters: append as a rule
+            plan.parent = {};
+            plan.index = rules.size();
+            plan.item = docItemOf(*owner);
+            plan.feedback = F::Into;
+        }
+        const bool sameDoc = item.ref && item.ref->doc == *owner;
+        if (!plan.copy && sameDoc && item.ref->kind == K::Rule) {
+            if (!lv::moveNode(rules, item.ref->path, plan.parent, plan.index)) return std::nullopt;
+        } else if (!lv::insertAt(rules, plan.parent, plan.index, *item.node)) {
+            return std::nullopt;
+        }
+        return plan;
+    }
+
+    // Logs, files and history entries: onto a log = merge into it, between logs = a log of its own there
+    std::optional<std::size_t> source;   // sidebar position of a dragged log
+    if (item.kind == DragItem::Kind::Doc && item.ref) source = ws_.indexOf(item.ref->doc);
+
+    std::optional<std::size_t> position;   // between logs
+    if (!ref) {
+        position = ws_.size();   // empty area below everything
+        plan.item = nullptr;
+    } else if (ref->kind == K::RecentHeader) {
+        if (hit.frac >= 0.5) return std::nullopt;
+        position = ws_.size();
+        plan.feedback = F::Before;
+    } else if (ref->kind == K::Recent || ref->kind == K::RecentFilter) {
+        return std::nullopt;
+    } else if (ref->kind == K::Doc && hit.frac < 0.25) {
+        position = ws_.indexOf(ref->doc);
+        plan.feedback = F::Before;
+    } else if (ref->kind == K::Doc && hit.frac > 0.75 && !hit.hasChildren) {
+        position = *ws_.indexOf(ref->doc) + 1;
+        plan.feedback = F::After;
+    }
+    if (!position && !owner) return std::nullopt;
+
+    if (position) {
+        plan.position = *position;
+        switch (item.kind) {
+        case DragItem::Kind::Doc:
+            if (!source || *position == *source || *position == *source + 1) return std::nullopt;   // same place
+            plan.action = DropPlan::Action::Reorder;
+            plan.copy = false;
+            break;
+        case DragItem::Kind::File: plan.action = DropPlan::Action::SplitOff; break;
+        default: plan.action = DropPlan::Action::Open; break;
+        }
+        return plan;
+    }
+    // Onto a log (or something inside it): merge
+    const bool fromLog = item.kind == DragItem::Kind::Doc || item.kind == DragItem::Kind::File;
+    if (fromLog && item.ref && item.ref->doc == *owner) return std::nullopt;   // onto itself
+    plan.action = DropPlan::Action::Merge;
+    plan.doc = *owner;
+    plan.item = docItemOf(*owner);
+    plan.feedback = F::Into;
+    return plan;
+}
+
+DWORD MainWindow::sidebarDragOver(POINT screen, DWORD keys, DWORD allowed, bool drop) {
+    if (!dragIn_) return DROPEFFECT_NONE;
+    if (!drop) sidebar_.dragHover(screen);
+    const bool copy = dnd::chooseEffect(keys, allowed, dragIn_->copyOnly) == DROPEFFECT_COPY;
+    auto plan = planDrop(*dragIn_, screen, copy);
+    if (!plan) {
+        sidebar_.setDropFeedback(nullptr, Sidebar::Feedback::None);
+        return DROPEFFECT_NONE;
+    }
+    // Files from Explorer are never "moved": the source must not delete them
+    const DWORD effect = plan->copy ? DROPEFFECT_COPY : DROPEFFECT_MOVE;
+    if (!(effect & allowed)) return DROPEFFECT_NONE;
+    if (drop) {
+        sidebar_.setDropFeedback(nullptr, Sidebar::Feedback::None);
+        // Carried out after DoDragDrop has returned: it rebuilds the tree the drag started in
+        pendingDrop_.emplace(*dragIn_, *plan);
+        PostMessageW(hwnd_, kMsgSidebarDrop, 0, 0);
+    } else {
+        sidebar_.setDropFeedback(plan->item, plan->feedback);
+    }
+    return effect;
+}
+
+void MainWindow::executeDrop(const DragItem& item, const DropPlan& plan) {
+    using K = SidebarRef::Kind;
+    switch (plan.action) {
+    case DropPlan::Action::InsertFilter: {
+        auto* t = static_cast<Doc*>(ws_.find(plan.doc));
+        if (!t || !item.node) return;
+        const bool movable = !plan.copy && item.ref && (item.ref->kind == K::Rule || item.ref->kind == K::Quick);
+        const bool sameDoc = movable && item.ref->doc == plan.doc;
+        // Moving from another log: take it out there first
+        if (movable && !sameDoc) {
+            if (auto* s = static_cast<Doc*>(ws_.find(item.ref->doc))) {
+                lv::FilterState f = s->view().filter();
+                if (item.ref->kind == K::Rule) lv::removeAt(f.rules, item.ref->path);
+                else lv::clearQuickPart(f, item.ref->quick);
+                changeFilter(*s, std::move(f));
+            }
+        }
+        activateDoc(plan.doc);
+        lv::FilterState f = t->view().filter();
+        std::optional<lv::FilterPath> at;
+        if (sameDoc && item.ref->kind == K::Rule) {
+            at = lv::moveNode(f.rules, item.ref->path, plan.parent, plan.index);
+        } else {
+            if (sameDoc) lv::clearQuickPart(f, item.ref->quick);   // quick filter -> rule at the spot
+            at = lv::insertAt(f.rules, plan.parent, plan.index, *item.node);
+        }
+        if (!at) {
+            MessageBeep(MB_OK);
+            sidebar_.rebuild(ws_);
+            return;
+        }
+        applyFilter(std::move(f), SidebarRef{K::Rule, plan.doc, {}, *at});
+        break;
+    }
+    case DropPlan::Action::Merge:
+        if (item.kind == DragItem::Kind::Doc && item.ref) {
+            mergeDocs(item.ref->doc, plan.doc, plan.copy);
+        } else if (item.kind == DragItem::Kind::File && item.ref) {
+            moveFile(item.ref->doc, item.ref->file, plan.doc, std::nullopt, plan.copy);
+        } else if (auto* t = static_cast<Doc*>(ws_.find(plan.doc))) {
+            if (t->addFiles(item.files)) reloadDoc(*t);
+            recent_.touch(t->files(), lv::serializeFilterState(t->view().filter()));
+            activateDoc(plan.doc);
+            recentChanged(SidebarRef{K::Doc, plan.doc});
+        }
+        break;
+    case DropPlan::Action::Reorder:
+        if (item.ref && ws_.move(item.ref->doc, plan.position)) sidebar_.rebuild(ws_, SidebarRef{K::Doc, item.ref->doc});
+        break;
+    case DropPlan::Action::SplitOff:
+        if (item.ref) moveFile(item.ref->doc, item.ref->file, std::nullopt, plan.position, plan.copy);
+        break;
+    case DropPlan::Action::Open: {
+        // History entries open as they were (merged), files from Explorer one log each
+        std::vector<unsigned> before;
+        for (std::size_t i = 0; i < ws_.size(); ++i) before.push_back(ws_.at(i).id());
+        openFiles(item.files, item.kind == DragItem::Kind::Recent ? Open::Merge : Open::Separate);
+        std::size_t pos = plan.position;
+        std::vector<unsigned> added;
+        for (std::size_t i = 0; i < ws_.size(); ++i)
+            if (std::find(before.begin(), before.end(), ws_.at(i).id()) == before.end()) added.push_back(ws_.at(i).id());
+        for (unsigned id : added) ws_.move(id, pos++);
+        if (!added.empty()) sidebar_.rebuild(ws_, SidebarRef{K::Doc, doc() ? doc()->id() : added.back()});
+        break;
+    }
+    }
+}
+
 void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     HWND tree = sidebar_.hwnd();
     HTREEITEM item = fromKeyboard ? TreeView_GetSelection(tree) : sidebar_.itemAt(pt);
@@ -1701,7 +2097,8 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
 
     enum {
         MOpen = 1, MToggle, MNegate, MCopy, MPasteAdd, MPasteAnd, MPasteOr, MNextAnd, MNextOr, MSwitchOp, MUngroup,
-        MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClearView, MShowAll, MClose,
+        MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClearView, MShowAll, MClose, MSplit,
+        MFileSplitOff, MFileRemove,
     };
     HMENU m = CreatePopupMenu();
     if (!ref) {
@@ -1713,12 +2110,18 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     }
     TreeView_SelectItem(tree, item); // activates the log
     if (!isLogNode(*ref)) {
-        enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear };
+        enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear, RCopyFilter, RAddFilter };
         if (ref->kind == SidebarRef::Kind::Recent) {
             const bool missing = ref->recent < recentMissing_.size() && recentMissing_[ref->recent];
             AppendMenuW(m, MF_STRING | (missing ? MF_GRAYED : 0), ROpen, L"Open\tEnter");
             AppendMenuW(m, MF_STRING | (missing || !doc() ? MF_GRAYED : 0), RAdd, L"Add to the current log");
             AppendMenuW(m, MF_STRING, RRemove, L"Remove from history\tDel");
+            if (!recent_.filter(ref->recent).empty())
+                AppendMenuW(m, MF_STRING, RCopyFilter, L"Copy remembered filters\tCtrl+C");
+            AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        } else if (ref->kind == SidebarRef::Kind::RecentFilter) {
+            AppendMenuW(m, MF_STRING, RCopyFilter, L"Copy filter\tCtrl+C");
+            AppendMenuW(m, MF_STRING | (doc() ? 0 : MF_GRAYED), RAddFilter, L"Add to the current log");
             AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         }
         AppendMenuW(m, MF_STRING, RRemoveMissing, L"Remove missing files from history");
@@ -1731,6 +2134,15 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         case RRemove: deleteSidebarNode(*ref); break;
         case RRemoveMissing: removeMissingRecent(); break;
         case RClear: clearRecent(); break;
+        case RCopyFilter: copyFilter(*ref); break;
+        case RAddFilter:
+            if (auto n = filterNodeOf(*ref); n && doc()) {
+                editFilter(SidebarRef{SidebarRef::Kind::Doc, doc()->id()}, [&](lv::FilterState& f) {
+                    f.rules.push_back(std::move(*n));
+                    return true;
+                });
+            }
+            break;
         }
         return;
     }
@@ -1740,13 +2152,21 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     }
     const auto& f = ws_.find(ref->doc)->view().filter();
     const UINT paste = clipboardFilter(false) ? MF_STRING : MF_STRING | MF_GRAYED;
+    const bool merged = ws_.find(ref->doc)->files().size() > 1;
 
-    if (ref->kind == SidebarRef::Kind::Doc) {
+    if (ref->kind == SidebarRef::Kind::File) {
+        // A file of a merged log; the same as dragging it out of the log
+        AppendMenuW(m, MF_STRING, MFileSplitOff, L"Open as a separate log");
+        AppendMenuW(m, MF_STRING, MFileRemove, L"Remove from this log\tDel");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING, MSplit, L"Split into separate logs");
+    } else if (ref->kind == SidebarRef::Kind::Doc) {
         AppendMenuW(m, paste, MPasteAdd, L"Paste filter\tCtrl+V");
         AppendMenuW(m, MF_STRING, MCopyAll, L"Copy all filters\tCtrl+C");
         AppendMenuW(m, MF_STRING, MClearAll, L"Clear all filters");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, MAddFiles, L"Add files to this log…");
+        if (merged) AppendMenuW(m, MF_STRING, MSplit, L"Split into separate logs");
         AppendMenuW(m, MF_STRING, MReload, L"Reload\tF5");
         AppendMenuW(m, MF_STRING, MPause, paused() ? L"Resume" : L"Pause");
         AppendMenuW(m, MF_STRING, MClearView, L"Clear view\tCtrl+L");
@@ -1831,6 +2251,11 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     case MClearView: setViewCleared(true); break;
     case MShowAll: setViewCleared(false); break;
     case MClose: closeDoc(r.doc); break;
+    case MSplit: splitDoc(r.doc); break;
+    case MFileSplitOff:
+        if (auto i = ws_.indexOf(r.doc)) moveFile(r.doc, r.file, std::nullopt, *i + 1, false);
+        break;
+    case MFileRemove: removeFileFromDoc(r.doc, r.file); break;
     }
 }
 
@@ -2553,6 +2978,37 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         toolbar_.create(hwnd_, kIdToolbar, fonts_.ui, toolbarLabels_);
         createList();
         sidebar_.create(hwnd_, kIdSidebar, fonts_.ui);
+        {
+            // Drag and drop in the sidebar: filters, logs, files, files from Explorer
+            dnd::DropCallbacks cb;
+            cb.enter = [this](IDataObject* data) {
+                dragIn_.reset();
+                if (dragOut_) {
+                    dragIn_ = dragOut_;
+                    return;
+                }
+                DragItem it;
+                it.copyOnly = true;
+                if (auto files = dnd::filesOf(data); !files.empty()) {
+                    it.kind = DragItem::Kind::ExternalFiles;
+                    it.files = std::move(files);
+                    dragIn_ = std::move(it);
+                } else if (auto text = dnd::textOf(data)) {
+                    // A filter as text, e.g. from another LogViewer or an editor
+                    if (auto n = lv::parseFilter(narrow(*text))) {
+                        it.node = std::move(*n);
+                        dragIn_ = std::move(it);
+                    }
+                }
+            };
+            cb.over = [this](POINT p, DWORD keys, DWORD allowed) { return sidebarDragOver(p, keys, allowed, false); };
+            cb.drop = [this](POINT p, DWORD keys, DWORD allowed) { return sidebarDragOver(p, keys, allowed, true); };
+            cb.leave = [this] {
+                sidebar_.setDropFeedback(nullptr, Sidebar::Feedback::None);
+                dragIn_.reset();
+            };
+            dnd::registerTarget(sidebar_.hwnd(), std::move(cb));
+        }
         loadRecent();
         sidebar_.rebuild(ws_); // show the history even before the first load
         if (HMENU sys = GetSystemMenu(hwnd_, FALSE)) {
@@ -2787,6 +3243,9 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
     case kMsgSidebarDelete:
         if (auto r = std::exchange(pendingDelete_, std::nullopt)) deleteSidebarNode(*r);
         return 0;
+    case kMsgSidebarDrop:
+        if (auto d = std::exchange(pendingDrop_, std::nullopt)) executeDrop(d->first, d->second);
+        return 0;
     case WM_CONTEXTMENU:
         if (reinterpret_cast<HWND>(w) == sidebar_.hwnd()) {
             // lParam == -1: via keyboard (Shift+F10, menu key)
@@ -2907,6 +3366,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         SetFocus(lastFocus_ && IsWindow(lastFocus_) && IsChild(hwnd_, lastFocus_) ? lastFocus_ : list_);
         return 0;
     case WM_DESTROY:
+        dnd::revokeTarget(sidebar_.hwnd());
         updater::stop();
         saveSettings();
         for (std::size_t i = 0; i < ws_.size(); ++i) static_cast<Doc&>(ws_.at(i)).watcher.reset();

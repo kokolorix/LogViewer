@@ -85,20 +85,41 @@ struct FilterState {
      * Deliberately "excluded" instead of "allowed": values that first appear
      * while tailing (a new thread, a new function) are visible. The HTML
      * viewer uses an allow list and has a gap there. A value that is
-     * excluded before it ever occurred (the default TRACE) stays hidden when
+     * excluded before it ever occurred (e.g. TRACE) stays hidden when
      * it arrives.
      */
     std::array<std::set<std::string>, kFilterColumnCount> excluded;
     /// @brief Additional filter rules (sidebar: paste, combine), ANDed with search and exclusion lists.
     std::vector<FilterNode> rules;
 
-    /// @brief Default filter: as in the HTML viewer, TRACE is hidden.
-    static FilterState defaults() {
-        FilterState f;
-        f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("TRACE");
-        return f;
-    }
+    // No default filter: TRACE used to be hidden like in the HTML viewer, but
+    // most logs do not write TRACE at all, so the rule was mostly noise in the
+    // sidebar. A default-constructed FilterState shows everything.
+
+    /// @brief Nothing filtered (no search, no exclusions, no rules)?
+    bool empty() const;
+    friend bool operator==(const FilterState&, const FilterState&) = default;
 };
+
+/**
+ * @brief Text form of a complete FilterState (one line, UTF-8), e.g. for the history.
+ *
+ * JSON, because the parts differ in kind (search text, exclusion lists per
+ * column, rule tree) and an existing parser (Json.h) reads it back; the rules
+ * are embedded in their own text form (serialize()), so the filter language
+ * stays the one format for filter trees. Control characters are escaped, so
+ * the result contains neither line breaks nor tabs and can be stored in
+ * line/tab separated lists. An empty filter gives an empty string.
+ */
+std::string serializeFilterState(const FilterState& f);
+/**
+ * @brief Inverse of serializeFilterState().
+ *
+ * Unknown keys and columns are ignored (newer versions may add some); an
+ * empty text gives an empty filter.
+ * @return @c std::nullopt if the text is not valid.
+ */
+std::optional<FilterState> parseFilterState(std::string_view text);
 
 /**
  * @brief One active part of the quick filter (search field or exclusion list of a column).
@@ -230,7 +251,7 @@ private:
     void resolveExcluded();
 
     const LogModel& model_;
-    FilterState filter_ = FilterState::defaults();
+    FilterState filter_ = FilterState{};
     SortState sort_;
     std::unique_ptr<TextMatcher> matcher_;
     std::vector<Compiled> rules_;

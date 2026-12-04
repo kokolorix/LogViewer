@@ -469,7 +469,7 @@ static void testView() {
     m.addFile(g_data / "ClipWatch.exe-Debug.log");
     m.poll();
     LogView v(m);
-    v.setFilter(FilterState::defaults());
+    v.setFilter(FilterState{});
 
     // Default: newest on top, for equal time the higher line first
     CHECK_EQ(v.size(), std::size_t(14));
@@ -484,7 +484,7 @@ static void testView() {
     v.setSort({Column::Level, true});
     CHECK(v[0].level == Level::Info);
 
-    auto f = FilterState::defaults();
+    auto f = FilterState{};
     f.search = "HOTKEY";
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(1));
@@ -500,13 +500,13 @@ static void testView() {
     CHECK(!err.empty());
     CHECK_EQ(v.size(), std::size_t(14)); // an invalid regex does not filter
 
-    f = FilterState::defaults();
+    f = FilterState{};
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(7));
 
     // Search in the detail, but not in the callstack
-    f = FilterState::defaults();
+    f = FilterState{};
     f.search = "win+alt+x";
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(1));
@@ -521,7 +521,7 @@ static void testView() {
     CHECK_EQ(vals[0].count, std::size_t(7));
 
     // rowOf (keep the selection after re-sorting)
-    v.setFilter(FilterState::defaults());
+    v.setFilter(FilterState{});
     v.setSort({Column::Time, true});
     CHECK_EQ(*v.rowOf(0), std::size_t(13));
     CHECK_EQ(*v.rowOf(13), std::size_t(0));
@@ -575,6 +575,11 @@ static void testTailingAndRotation() {
     CHECK_EQ(m.levelCounts()[Level::Info], std::size_t(1));
 
     // Newly appearing TRACE values are hidden right away (exclusion by name)
+    {
+        FilterState hideTrace;
+        hideTrace.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("TRACE");
+        v.setFilter(hideTrace);
+    }
     writeAll(p, "18:59:00.000\t1 (x)\t2 (y)\tTRACE\t\t\"t\"\tf\ts\t\t\r\n", true);
     r = m.poll();
     v.appendFrom(r.firstNew);
@@ -600,7 +605,7 @@ static void testMultiFileMerge() {
     CHECK_EQ(m.source(1).tag, std::string("Client"));
 
     LogView v(m);
-    auto f = FilterState::defaults();
+    auto f = FilterState{};
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].clear();
     v.setFilter(f);
     v.setSort({Column::Time, false});
@@ -615,7 +620,8 @@ static void testMultiFileMerge() {
     CHECK_EQ(v.size(), std::size_t(2));
 
     // Full-text search finds the file tag
-    f = FilterState::defaults();
+    f = FilterState{};
+    f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("TRACE");
     f.search = "client";
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(1)); // c2 is TRACE -> hidden
@@ -688,7 +694,7 @@ static void testMisc() {
 
 // ------------------------------------------------------------- Filter tree --
 
-static std::size_t countWith(LogView& v, std::vector<FilterNode> rules, FilterState base = FilterState::defaults()) {
+static std::size_t countWith(LogView& v, std::vector<FilterNode> rules, FilterState base = FilterState{}) {
     base.rules = std::move(rules);
     v.setFilter(base);
     return v.size();
@@ -724,7 +730,7 @@ static void testFilterRules() {
     CHECK_EQ(countWith(v, {N::group(Combine::Or, {off, N::text("hotkey")})}), std::size_t(1));
 
     // invalid regex in a rule: report the error, ignore the rule
-    auto f = FilterState::defaults();
+    auto f = FilterState{};
     f.rules = {N::text("(", true)};
     std::string err;
     CHECK(!v.setFilter(f, &err));
@@ -732,13 +738,13 @@ static void testFilterRules() {
     CHECK_EQ(v.size(), std::size_t(14));
 
     // rules + quick filter == equivalent quick filter
-    f = FilterState::defaults();
+    f = FilterState{};
     f.search = "clipboard";
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
     v.setFilter(f);
     const std::size_t expected = v.size();
     CHECK(expected > 0);
-    f = FilterState::defaults();
+    f = FilterState{};
     f.search = "clipboard";
     CHECK_EQ(countWith(v, {level({"INFO"})}, f), expected);
 
@@ -752,7 +758,7 @@ static void testFilterRules() {
     m2.addFile(p);
     m2.poll();
     LogView v2(m2);
-    f = FilterState::defaults();
+    f = FilterState{};
     f.rules = {N::valuesIn(FilterColumn::Level, {"WARNING"})};
     v2.setFilter(f);
     CHECK_EQ(v2.size(), std::size_t(0));
@@ -860,7 +866,9 @@ static void testFilterEditing() {
 }
 
 static void testQuickParts() {
-    auto f = FilterState::defaults();
+    auto f = FilterState{};
+    CHECK(f.empty() && quickParts(f).empty());   // no default filter (TRACE is rarely written)
+    f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("TRACE");
     auto parts = quickParts(f);
     CHECK_EQ(parts.size(), std::size_t(1)); // TRACE hidden
     CHECK(!parts[0].search && parts[0].column == FilterColumn::Level);
@@ -1040,6 +1048,142 @@ static void testRecentFiles() {
     fs::remove_all(dir);
 }
 
+static void testFilterMove() {
+    using N = FilterNode;
+    auto t = [](const char* p) { return N::text(p); };
+    auto pat = [](const std::vector<FilterNode>& r, const FilterPath& p) {
+        auto* n = nodeAt(r, p);
+        return n ? (n->isGroup() ? std::string(combineName(n->op)) : n->pattern) : std::string("<none>");
+    };
+    // insertAt: root and into a group, index clamped
+    std::vector<FilterNode> r{t("a"), N::group(Combine::Or, {t("b"), t("c")})};
+    auto p = insertAt(r, {}, 1, t("x"));
+    CHECK(p && *p == FilterPath{1});
+    CHECK_EQ(pat(r, {1}), std::string("x"));
+    p = insertAt(r, {2}, 99, t("y"));
+    CHECK(p && *p == (FilterPath{2, 2}));
+    CHECK(!insertAt(r, {0}, 0, t("z")));   // a leaf is no group
+
+    // move within the root list, forwards and backwards
+    r = {t("a"), t("b"), t("c")};
+    p = moveNode(r, {0}, {}, 3);
+    CHECK(p && *p == FilterPath{2});
+    CHECK_EQ(pat(r, {0}) + pat(r, {1}) + pat(r, {2}), std::string("bca"));
+    p = moveNode(r, {2}, {}, 0);
+    CHECK(p && *p == FilterPath{0});
+    CHECK_EQ(pat(r, {0}) + pat(r, {1}) + pat(r, {2}), std::string("abc"));
+    CHECK(!moveNode(r, {1}, {}, 1));   // same place
+    CHECK(!moveNode(r, {1}, {}, 2));   // same place (after itself)
+
+    // into a group; out of a group, which then collapses into its last child
+    r = {t("a"), N::group(Combine::Or, {t("b"), t("c")})};
+    p = moveNode(r, {0}, {1}, 0);
+    CHECK(p && *p == (FilterPath{0, 0}));
+    CHECK_EQ(r.size(), std::size_t(1));
+    CHECK_EQ(pat(r, {0, 0}) + pat(r, {0, 1}) + pat(r, {0, 2}), std::string("abc"));
+    p = moveNode(r, {0, 1}, {}, 1);
+    CHECK(p && *p == FilterPath{1});
+    p = moveNode(r, {0, 1}, {}, 0);   // OR(a, c) -> c, a, ... : group collapses
+    CHECK(p && *p == FilterPath{0});
+    CHECK_EQ(r.size(), std::size_t(3));
+    CHECK_EQ(pat(r, {0}) + pat(r, {1}) + pat(r, {2}), std::string("cab"));
+
+    // the moved node lies inside the sibling that replaces a collapsing group
+    r = {N::group(Combine::Or, {t("a"), N::group(Combine::And, {t("b"), t("c")})})};
+    p = moveNode(r, {0, 0}, {0, 1}, 2);   // a into AND(b, c); the OR is left with AND only
+    CHECK(p && *p == (FilterPath{0, 2}));
+    CHECK_EQ(pat(r, {0}), std::string("AND"));
+    CHECK_EQ(pat(r, *p), std::string("a"));
+
+    // not into itself
+    r = {N::group(Combine::Or, {t("a"), t("b")}), t("c")};
+    CHECK(!moveNode(r, {0}, {0}, 0));
+    CHECK(!moveNode(r, {5}, {}, 0));
+}
+
+static void testFilterStateText() {
+    FilterState f;
+    CHECK(serializeFilterState(f).empty());
+    auto back = parseFilterState("");
+    CHECK(back && back->empty());
+
+    f.search = "a\t\"b\"\\c \xC3\xA4\nd";
+    f.regex = true;
+    f.excluded[static_cast<std::size_t>(FilterColumn::Level)] = {"TRACE", "DEBUG"};
+    f.excluded[static_cast<std::size_t>(FilterColumn::Thread)] = {"7"};
+    f.rules.push_back(FilterNode::text("x|y"));
+    f.rules.push_back(FilterNode::group(Combine::Or, {FilterNode::text("p", true), FilterNode::text("q")}, true));
+    f.rules.back().enabled = false;
+    auto text = serializeFilterState(f);
+    CHECK(text.find('\n') == std::string::npos && text.find('\t') == std::string::npos);
+    back = parseFilterState(text);
+    CHECK(back.has_value());
+    CHECK(back && *back == f);
+    CHECK(!parseFilterState("{\"rules\":[\"and(\"]}"));
+    CHECK(!parseFilterState("nonsense"));
+    // unknown keys and columns of newer versions are ignored
+    back = parseFilterState("{\"future\":1,\"excluded\":{\"colour\":[\"red\"],\"level\":[\"INFO\"]}}");
+    CHECK(back && back->excluded[0].count("INFO") == 1 && back->rules.empty());
+}
+
+static void testRecentFilters() {
+    fs::path dir = fs::temp_directory_path() / "lv_tests_recent_filters";
+    fs::create_directories(dir);
+    auto a = dir / "a.log", b = dir / "b.log";
+    RecentFiles r(5);
+    r.touch({a});
+    r.touch({a, b});
+    CHECK(r.setFilter({b, a}, "F1"));
+    CHECK(!r.setFilter({b, a}, "F1"));   // unchanged
+    CHECK(!r.setFilter({dir / "x.log"}, "F"));   // no such entry
+    r.touch({a});
+    CHECK(r.filterOf({a, b}) && *r.filterOf({a, b}) == "F1");
+    r.touch({b, a});                     // opened again: keeps its filter
+    CHECK_EQ(r.filter(0), std::string("F1"));
+    r.touch({a}, "F2");
+    CHECK_EQ(r.filter(0), std::string("F2"));
+
+    // persisted separately and matched by files, not by position
+    RecentFiles r2(5);
+    r2.deserialize(r.serialize());
+    r2.touch({b});
+    r2.deserializeFilters(r.serializeFilters() + "garbage\n\t\n" + (dir / "zz.log").string() + "\tF9\n");
+    CHECK(r2.filterOf({a}) && *r2.filterOf({a}) == "F2");
+    CHECK(r2.filterOf({a, b}) && *r2.filterOf({a, b}) == "F1");
+    CHECK(r2.filterOf({b}) && r2.filterOf({b})->empty());
+    CHECK(r2.remove(0));
+    CHECK_EQ(r2.size(), std::size_t(2));
+    CHECK_EQ(r2.filter(0), std::string("F2"));
+    fs::remove_all(dir);
+}
+
+static void testSplitAndReorder() {
+    fs::path dir = fs::temp_directory_path() / "lv_tests_split";
+    fs::create_directories(dir);
+    for (auto n : {"A.exe-Debug.log", "B.exe-Debug.log", "C.exe-Debug.log"}) writeAll(dir / n, "");
+    LogDocument d({dir / "A.exe-Debug.log", dir / "B.exe-Debug.log"});
+    CHECK(!d.removeFile(dir / "C.exe-Debug.log"));
+    CHECK(d.removeFile(dir / "A.exe-Debug.log"));
+    CHECK_EQ(d.files().size(), std::size_t(1));
+    CHECK(!d.removeFile(dir / "B.exe-Debug.log"));   // the last file stays
+    d.reset();
+    CHECK_EQ(d.model().sourceCount(), std::size_t(1));
+
+    Workspace ws;
+    auto& a = ws.add(std::make_unique<LogDocument>(std::vector<fs::path>{dir / "A.exe-Debug.log"}));
+    auto& b = ws.add(std::make_unique<LogDocument>(std::vector<fs::path>{dir / "B.exe-Debug.log"}), false);
+    auto& c = ws.add(std::make_unique<LogDocument>(std::vector<fs::path>{dir / "C.exe-Debug.log"}), false);
+    CHECK(ws.active() == &a);
+    CHECK(ws.move(a.id(), 3));   // to the end
+    CHECK(&ws.at(0) == &b && &ws.at(2) == &a && ws.active() == &a);
+    CHECK(ws.move(c.id(), 0));
+    CHECK(&ws.at(0) == &c && &ws.at(1) == &b && ws.active() == &a);
+    CHECK(ws.move(b.id(), 2));   // in front of itself+1: no change
+    CHECK(&ws.at(1) == &b);
+    CHECK(!ws.move(999, 0));
+    fs::remove_all(dir);
+}
+
 // ------------------------------------------------------------- EfConnector --
 
 static const LogEntry* byLine(const LogModel& m, std::uint32_t line) {
@@ -1156,7 +1300,7 @@ static void testEfSoap() {
     CHECK_EQ(columnTitle(Column::Message, LogFormat::EfSoap), std::string_view("Arguments"));
     CHECK_EQ(columnTitle(Column::Duration, LogFormat::EfSoap), std::string_view("Duration (s)"));
     CHECK_EQ(columnTitle(Column::Function), std::string_view("Function"));
-    FilterState f = FilterState::defaults();
+    FilterState f = FilterState{};
     f.search = "musterhausen";             // only in the response of line 4
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(1));
@@ -1165,7 +1309,7 @@ static void testEfSoap() {
     f.excluded[static_cast<std::size_t>(FilterColumn::Function)] = {"FindSubjekt"};
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(4));
-    f = FilterState::defaults();
+    f = FilterState{};
     v.setFilter(f);
     v.setSort({Column::Duration, true});
     CHECK_EQ(v.cellText(0, Column::Duration), std::string("0.03"));
@@ -1230,7 +1374,7 @@ static void testEfRest() {
     CHECK(filterColumnOf(Column::Status) == FilterColumn::Status);
     auto vals = v.distinctValues(FilterColumn::Status);
     CHECK_EQ(vals.size(), std::size_t(2));
-    FilterState f = FilterState::defaults();
+    FilterState f = FilterState{};
     f.excluded[static_cast<std::size_t>(FilterColumn::Status)] = {"200 OK"};
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(1));
@@ -1323,7 +1467,7 @@ static void testEfTailing() {
     CHECK_EQ(doc.model().levelCounts()[Level::Warning], std::size_t(1));
 
     // Hide warnings: after the update the entry is an error and visible again
-    FilterState f = FilterState::defaults();
+    FilterState f = FilterState{};
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("WARNING");
     doc.setFilter(f);
     CHECK_EQ(doc.view().size(), std::size_t(0));
@@ -1413,7 +1557,7 @@ static void testSelection() {
     m.addFile(g_data / "ClipWatch.exe-Debug.log");
     m.poll();
     LogView v(m);
-    v.setFilter(FilterState::defaults());
+    v.setFilter(FilterState{});
     v.setSort({Column::Time, false});
     CHECK_EQ(v.size(), std::size_t(14));
     const std::vector<Column> cols = {Column::Line, Column::Time, Column::Level};
@@ -1461,12 +1605,12 @@ static void testSelection() {
     CHECK_EQ(s.stats(v, cols, false).rows, std::size_t(4));
 
     // Filtering removes what is invisible
-    auto f = FilterState::defaults();
+    auto f = FilterState{};
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
     v.setFilter(f);
     s.retainVisible(v);
     CHECK_EQ(s.entryCount(), s.stats(v, cols, false).rows);
-    v.setFilter(FilterState::defaults());
+    v.setFilter(FilterState{});
     v.setSort({Column::Time, false});
 
     // Copy: rows with all columns, optionally with header
@@ -1551,11 +1695,11 @@ static void testClearView() {
     CHECK_EQ(doc.view().cellText(1, Column::Message), std::string("a3"));
 
     // Filter changes and resetting the filters do not bring cleared entries back
-    FilterState f = FilterState::defaults();
+    FilterState f = FilterState{};
     f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("ERROR");
     CHECK(doc.setFilter(f));
     CHECK_EQ(doc.view().size(), std::size_t(2));
-    CHECK(doc.setFilter(FilterState::defaults()));
+    CHECK(doc.setFilter(FilterState{}));
     CHECK_EQ(doc.view().size(), std::size_t(2));
 
     // Paused: entries read but not yet shown are cleared too
@@ -1622,6 +1766,10 @@ int main(int argc, char** argv) {
     testDocuments();
     testClearView();
     testRecentFiles();
+    testFilterMove();
+    testFilterStateText();
+    testRecentFilters();
+    testSplitAndReorder();
     testPrettyPrinters();
     testEfSoap();
     testEfRest();

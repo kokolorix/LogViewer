@@ -157,6 +157,29 @@ bool ungroupAt(std::vector<FilterNode>& rules, const FilterPath& path);
  */
 void appendRule(std::vector<FilterNode>& rules, FilterNode n);
 
+/**
+ * @brief Inserts @p n as child @p index of the group at @p parent (empty = root list).
+ *
+ * Used by drag and drop in the sidebar, which drops between nodes. The index
+ * is clamped to the end of the list.
+ * @return Path of the inserted node, or @c std::nullopt if @p parent is no group.
+ */
+std::optional<FilterPath> insertAt(std::vector<FilterNode>& rules, const FilterPath& parent, std::size_t index,
+                                   FilterNode n);
+
+/**
+ * @brief Moves the node at @p from to child @p index of @p parent (both paths as before the move).
+ *
+ * Insert first, then remove: removing first could collapse a group (see
+ * removeAt()) and invalidate @p parent. The tree stays minimal, i.e. a group
+ * left with one child is replaced by it.
+ * @return Path of the moved node afterwards; @c std::nullopt if a path is
+ *         invalid, the target lies inside the moved node, or the move would
+ *         not change anything (same place).
+ */
+std::optional<FilterPath> moveNode(std::vector<FilterNode>& rules, const FilterPath& from, const FilterPath& parent,
+                                   std::size_t index);
+
 ///@}
 
 } // namespace lv

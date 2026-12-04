@@ -5,6 +5,8 @@
 
 #include "LogView.h"
 
+#include "Json.h"
+
 #include <algorithm>
 #include <regex>
 
@@ -380,6 +382,116 @@ FilterNode combinedFilter(const FilterState& f) {
     for (auto p : quickParts(f)) all.push_back(quickPartNode(f, p));
     for (const auto& r : f.rules) all.push_back(r);
     return FilterNode::group(Combine::And, std::move(all));
+}
+
+bool FilterState::empty() const {
+    return search.empty() && rules.empty() &&
+           std::all_of(excluded.begin(), excluded.end(), [](const auto& s) { return s.empty(); });
+}
+
+namespace {
+
+/// Appends @p s as a JSON string literal; control characters escaped, so the result stays on one line.
+void jsonString(std::string& out, std::string_view s) {
+    out += '"';
+    for (char c : s) {
+        const auto u = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (u < 0x20) {
+            static const char* hex = "0123456789abcdef";
+            out += "\\u00";
+            out += hex[u >> 4];
+            out += hex[u & 15];
+        } else {
+            out += c;   // UTF-8 passes through unchanged
+        }
+    }
+    out += '"';
+}
+
+} // namespace
+
+std::string serializeFilterState(const FilterState& f) {
+    if (f.empty()) return {};
+    std::string out = "{";
+    bool first = true;
+    auto key = [&](std::string_view k) {
+        if (!first) out += ',';
+        first = false;
+        jsonString(out, k);
+        out += ':';
+    };
+    if (!f.search.empty()) {
+        key("search");
+        jsonString(out, f.search);
+        key("regex");
+        out += f.regex ? "true" : "false";
+    }
+    bool anyExcluded = false;
+    for (std::size_t c = 0; c < kFilterColumnCount; ++c) {
+        if (f.excluded[c].empty()) continue;
+        if (!anyExcluded) {
+            key("excluded");
+            out += '{';
+        } else {
+            out += ',';
+        }
+        anyExcluded = true;
+        jsonString(out, filterColumnKey(static_cast<FilterColumn>(c)));
+        out += ":[";
+        bool firstValue = true;
+        for (const auto& v : f.excluded[c]) {
+            if (!firstValue) out += ',';
+            firstValue = false;
+            jsonString(out, v);
+        }
+        out += ']';
+    }
+    if (anyExcluded) out += '}';
+    if (!f.rules.empty()) {
+        // One filter text per rule: the filter language stays the one format for trees
+        key("rules");
+        out += '[';
+        for (std::size_t i = 0; i < f.rules.size(); ++i) {
+            if (i) out += ',';
+            jsonString(out, serialize(f.rules[i]));
+        }
+        out += ']';
+    }
+    out += '}';
+    return out;
+}
+
+std::optional<FilterState> parseFilterState(std::string_view text) {
+    FilterState f;
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+    if (text.empty()) return f;
+    auto v = json::parse(text);
+    if (!v || !v->isObject()) return std::nullopt;
+    f.search = v->getString("search");
+    f.regex = v->getBool("regex");
+    if (const auto* ex = v->find("excluded"); ex && ex->isObject()) {
+        for (std::size_t i = 0; i < ex->size(); ++i) {
+            auto col = parseFilterColumnKey(ex->keyAt(i));
+            const auto* list = ex->at(i);
+            if (!col || !list || !list->isArray()) continue;   // column of a newer version
+            for (std::size_t k = 0; k < list->size(); ++k)
+                if (list->at(k)->type() == json::Value::Type::String)
+                    f.excluded[static_cast<std::size_t>(*col)].insert(list->at(k)->string());
+        }
+    }
+    if (const auto* rules = v->find("rules"); rules && rules->isArray()) {
+        for (std::size_t i = 0; i < rules->size(); ++i) {
+            const auto* r = rules->at(i);
+            if (r->type() != json::Value::Type::String) return std::nullopt;
+            auto n = parseFilter(r->string());
+            if (!n) return std::nullopt;
+            f.rules.push_back(std::move(*n));
+        }
+    }
+    return f;
 }
 
 } // namespace lv

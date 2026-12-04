@@ -63,6 +63,7 @@ if(WIN32)
         src/win32/FilterPopup.cpp
         src/win32/Watcher.cpp
         src/win32/Sidebar.cpp
+        src/win32/DragDrop.cpp
         src/win32/Shortcuts.cpp
         src/win32/Toolbar.cpp
         src/win32/AboutDialog.cpp

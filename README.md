@@ -126,11 +126,13 @@ Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dat
 
 Die letzten 15 geöffneten Logs (einzelne Dateien und zusammengeführte Logs) stehen im Menü am Pfeil neben „Open“ in der Werkzeugleiste (Ziffern 1–9 als Tasten) und im Abschnitt „Recent“ unten in der Seitenleiste; dort fehlen die gerade offenen. Nicht mehr vorhandene Dateien erscheinen grau mit „(not found)“ und werden beim Öffnen aus dem Verlauf entfernt; „Remove missing files from history“ räumt alle auf einmal ab. Rechtsklick auf einen Eintrag: öffnen, ins aktive Log einmischen, entfernen, Verlauf leeren.
 
+Jeder Eintrag merkt sich die Filter, die das Log zuletzt hatte; beim erneuten Öffnen (aus dem Verlauf, per Dialog oder Kommandozeile) sind sie wieder da. In der Seitenleiste lassen sich die gemerkten Filter eines geschlossenen Logs aufklappen (grau, nur lesend) und per Drag & Drop oder „Add to the current log“ in ein offenes Log übernehmen. Ein Standardfilter wird nicht mehr angelegt – TRACE ist sichtbar, bis man es ausblendet.
+
 ### Seitenleiste: offene Logs und Filter
 
 Jedes offene Log behält seinen eigenen Zustand: Filter, Suche, Sortierung, Pause, Selektion und Scrollposition. Logs im Hintergrund werden weiter live nachgeladen, der Wechsel ist sofort da.
 
-Unter jedem Log stehen seine aktiven Filter als Kindknoten: die Schnellfilter (Suchfeld, Spaltenfilter, Level-Badges) und zusätzliche Filterregeln, die per Einfügen und Kombinieren entstehen.
+Unter jedem Log stehen bei zusammengeführten Logs zuerst die Dateien (in ihrer Quellfarbe), dann seine aktiven Filter als Kindknoten: die Schnellfilter (Suchfeld, Spaltenfilter, Level-Badges) und zusätzliche Filterregeln, die per Einfügen und Kombinieren entstehen.
 
 | Aktion im Baum | Wirkung |
 |---|---|
@@ -140,6 +142,21 @@ Unter jedem Log stehen seine aktiven Filter als Kindknoten: die Schnellfilter (S
 | Strg+V | Filter aus der Zwischenablage zum Log hinzufügen – auch in ein anderes Log |
 | Rechtsklick | Negieren (NOT), „Paste and combine with AND/OR", „Combine with next filter (AND/OR)", AND↔OR umschalten, Gruppe auflösen |
 
+**Drag & Drop** (wie im Explorer: Ziehen verschiebt, mit Strg wird kopiert, Esc bricht ab; Einfügemarke bzw. hervorgehobenes Ziel zeigen, was passiert):
+
+| Ziehen … | … auf | Wirkung |
+|---|---|---|
+| Filter | zwischen andere Filter / auf eine AND/OR-Gruppe | an diese Stelle bzw. in die Gruppe verschieben (Strg: kopieren) |
+| Filter | ein anderes Log | dorthin verschieben (Strg: kopieren) |
+| Log | ein anderes Log | zusammenführen (Strg: das gezogene Log bleibt zusätzlich offen) |
+| Log | zwischen zwei Logs | Reihenfolge ändern |
+| Datei eines zusammengeführten Logs | ein anderes Log | in dieses Log verschieben (Strg: kopieren) |
+| Datei eines zusammengeführten Logs | zwischen zwei Logs / unter die Logs | als eigenes Log abtrennen (behält die Filter) |
+| Eintrag aus „Recent“ | ein Log / zwischen Logs | einmischen / an dieser Stelle öffnen |
+| Dateien aus dem Explorer | ein Log / sonst | einmischen / je als eigenes Log öffnen |
+
+Filter lassen sich auch als Text in einen Editor oder in ein zweites LogViewer-Fenster ziehen. Ohne Maus: Rechtsklick auf eine Datei → „Open as a separate log“, „Remove from this log“ (Entf), auf ein Log → „Split into separate logs“.
+
 Kombinieren macht aus dem Knoten eine Gruppe (`and(…)` / `or(…)`), Gruppen lassen sich beliebig verschachteln. Ein Schnellfilter wird dabei automatisch zur Regel. Filter landen als lesbarer Text in der Zwischenablage und können auch von Hand geschrieben werden, z. B.:
 
 ```
@@ -148,7 +165,7 @@ and(level not in ["TRACE", "DEBUG"], or(text "hotkey", regex "clip(board)?"), no
 
 Spalten: `level`, `process`, `thread`, `function`, `file`; Blätter: `text "…"` (Volltext wie das Suchfeld), `regex "…"`, `<spalte> in [...]` / `<spalte> not in [...]`; Präfixe `not` und `disabled`.
 
-Spaltenbreiten, Fensterposition, Breite des Detailbereichs, Breite und Sichtbarkeit der Seitenleiste sowie der Verlauf (`RecentFiles`) liegen unter `HKCU\Software\LogViewer`.
+Spaltenbreiten, Fensterposition, Breite des Detailbereichs, Breite und Sichtbarkeit der Seitenleiste sowie der Verlauf (`RecentFiles`, die gemerkten Filter in `RecentFilters`) liegen unter `HKCU\Software\LogViewer`.
 
 ## lvdump (CLI zum Kern)
 

@@ -2,10 +2,16 @@
  * @file Sidebar.h
  * @brief Sidebar on the left: tree of the open logs, their filters and the history.
  *
- * Below each log its active filters (quick filters from search field and
- * column popups, and the filter rules, AND/OR groups nested). Checkboxes
- * switch filters on and off. At the end the section "Recent" with the
- * recently opened logs (open ones are marked).
+ * Below each log the files it merges (only if more than one) and its
+ * active filters (quick filters from search field and column popups, and the
+ * filter rules, AND/OR groups nested). Checkboxes switch filters on and off.
+ * At the end the section "Recent" with the recently opened logs (open ones
+ * are marked), each with the filters it had when it was last open.
+ *
+ * Drag and drop (carried out by the main window) works on these nodes:
+ * filters are moved or copied between and within logs, logs and files are
+ * merged and split. The sidebar only provides hit testing with drop zones and
+ * the drop feedback (insert mark, highlighted target).
  *
  * The class only wraps the TreeView (building it, mapping item -> node).
  * Notifications go to the main window, which carries out the actions: they
@@ -39,25 +45,51 @@ namespace lvw {
  */
 struct SidebarRef {
     /// Kind of item.
-    enum class Kind { Doc, Quick, Rule, RecentHeader, Recent };
+    enum class Kind {
+        Doc,           ///< An open log.
+        Quick,         ///< A quick filter of an open log.
+        Rule,          ///< A filter rule of an open log.
+        RecentHeader,  ///< The section "Recent" (also its placeholder line).
+        Recent,        ///< An entry of the history.
+        File,          ///< One file of a merged log.
+        RecentFilter,  ///< A remembered filter of a history entry (read only; #path empty: quick part #quick).
+    };
     Kind kind = Kind::Doc;
-    unsigned doc = 0;               ///< Document id (Doc, Quick, Rule).
-    lv::QuickPart quick{};          ///< Kind::Quick.
-    lv::FilterPath path;            ///< Kind::Rule.
-    std::size_t recent = 0;         ///< Kind::Recent: index in RecentFiles.
+    unsigned doc = 0;               ///< Document id (Doc, Quick, Rule, File).
+    lv::QuickPart quick{};          ///< Kind::Quick, Kind::RecentFilter.
+    lv::FilterPath path;            ///< Kind::Rule, Kind::RecentFilter.
+    std::size_t recent = 0;         ///< Kind::Recent, Kind::RecentFilter: index in RecentFiles.
+    std::size_t file = 0;           ///< Kind::File: index in LogDocument::files().
     bool enabled = true;            ///< For painting (disabled filters grey).
     bool group = false;             ///< For painting (groups in the accent colour).
+    int color = -1;                 ///< For painting: source colour index of a Kind::File (as the source chips).
 
     /// @brief Same node, ignoring the painting state?
     bool sameNode(const SidebarRef& o) const {
-        return kind == o.kind && doc == o.doc && (kind != Kind::Quick || quick == o.quick) &&
-               (kind != Kind::Rule || path == o.path) && (kind != Kind::Recent || recent == o.recent);
+        if (kind != o.kind || doc != o.doc) return false;
+        switch (kind) {
+        case Kind::Quick: return quick == o.quick;
+        case Kind::Rule: return path == o.path;
+        case Kind::Recent: return recent == o.recent;
+        case Kind::File: return file == o.file;
+        case Kind::RecentFilter: return recent == o.recent && path == o.path && (!path.empty() || quick == o.quick);
+        default: return true;
+        }
     }
 };
 
 /// @brief The sidebar tree, see the file description.
 class Sidebar {
 public:
+    /// @brief Item under a point during a drag and where on it (drop zones).
+    struct DropHit {
+        HTREEITEM item = nullptr;   ///< @c nullptr: empty area below the items.
+        double frac = 0;            ///< Vertical position within the row, 0 = top edge, 1 = bottom edge.
+        bool hasChildren = false;   ///< Item has visible children (expanded): "after" would look like "first child".
+    };
+    /// @brief Drop feedback: what the drop would do, drawn the Windows way.
+    enum class Feedback { None, Into, Before, After };
+
     /// @brief Creates the TreeView.
     HWND create(HWND parent, int id, HFONT font);
     /// @brief The TreeView window.
@@ -85,6 +117,24 @@ public:
     /// @brief Inside rebuild()? Notifications fired by the rebuild itself must be ignored.
     bool building() const { return building_; }
 
+    /// @name Drag and drop
+    ///@{
+    /// @brief Hit test for a drop at a screen point.
+    DropHit dropHit(POINT screen) const;
+    /**
+     * @brief Shows the drop feedback: @c Into highlights @p item, @c Before / @c After draw an insert mark.
+     *
+     * Cheap when nothing changes, so it can be called on every DragOver.
+     */
+    void setDropFeedback(HTREEITEM item, Feedback f);
+    /**
+     * @brief Auto-scroll near the edges and auto-expand after hovering, as in Explorer.
+     *
+     * Called on every DragOver; @p screen is the cursor.
+     */
+    void dragHover(POINT screen);
+    ///@}
+
     /// @brief TVN_ITEMEXPANDED: remembers collapsed logs (they stay collapsed on rebuild).
     void onExpanded(const NMTREEVIEWW& nm);
     /// @brief NM_CUSTOMDRAW: disabled filters grey, groups in the accent colour.
@@ -93,6 +143,11 @@ public:
 private:
     HTREEITEM insert(HTREEITEM parent, const std::wstring& text, SidebarRef ref, int checkState, bool bold);
     void insertRules(HTREEITEM parent, unsigned doc, const std::vector<lv::FilterNode>& nodes, lv::FilterPath& path);
+    void insertRecentRules(HTREEITEM parent, std::size_t recent, const std::vector<lv::FilterNode>& nodes,
+                           lv::FilterPath& path);
+    static std::wstring entryKey(const lv::RecentFiles::Entry& e);
+    /// Keeps the expanded state of logs and history entries across rebuilds.
+    void rememberExpanded(HTREEITEM item, bool expanded);
     std::wstring docLabel(const lv::LogDocument& d) const;
     static std::wstring folderOf(const std::filesystem::path& file);
 
@@ -103,6 +158,12 @@ private:
     const lv::RecentFiles* recent_ = nullptr;
     std::vector<char> recentMissing_;
     bool recentCollapsed_ = false;
+    std::set<std::wstring> expandedRecent_;   ///< History entries showing their filters (by files, see entryKey()).
+    HTREEITEM dropItem_ = nullptr;            ///< Current drop feedback, see setDropFeedback().
+    Feedback dropFeedback_ = Feedback::None;
+    HTREEITEM hoverItem_ = nullptr;           ///< Auto-expand: item under the cursor since #hoverSince_.
+    ULONGLONG hoverSince_ = 0;
+    ULONGLONG lastScroll_ = 0;                ///< Auto-scroll: tick of the last step.
     std::set<std::string> dupTitles_;   ///< Titles shared by several open logs (shown with their folder).
     bool building_ = false;
 };
