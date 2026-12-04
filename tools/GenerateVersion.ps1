@@ -60,10 +60,13 @@
 
 [CmdletBinding()]
 param(
-    [string] $ProjectDir   = (Split-Path -Parent $PSScriptRoot),
-    [string] $OutputPath   = (Join-Path (Split-Path -Parent $PSScriptRoot) 'obj\generated\Version.h'),
-    [string] $DoxygenPath  = (Join-Path (Split-Path -Parent $PSScriptRoot) 'obj\generated\Version.doxyfile'),
-    [string] $VersionFile  = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Version.txt'),
+    # The defaults are resolved below, not here: Windows PowerShell 5.1 can
+    # leave $PSScriptRoot empty while it evaluates parameter defaults, and
+    # Split-Path then fails on the empty string before the script even runs.
+    [string] $ProjectDir   = '',
+    [string] $OutputPath   = '',
+    [string] $DoxygenPath  = '',
+    [string] $VersionFile  = '',
 
     [ValidateSet('normal', 'no')]
     [string] $UntrackedFiles = 'normal'
@@ -425,6 +428,25 @@ function Save-IfChanged
 }
 
 # --- Main ------------------------------------------------------------------
+
+# Repository root = parent of the tools directory. $MyInvocation is the
+# fallback for hosts that leave $PSScriptRoot empty.
+$scriptDir = $PSScriptRoot
+if ([string]::IsNullOrEmpty($scriptDir))
+{
+    $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+}
+$repoRoot = Split-Path -Parent $scriptDir
+
+if ([string]::IsNullOrEmpty($ProjectDir))  { $ProjectDir  = $repoRoot }
+if ([string]::IsNullOrEmpty($OutputPath))  { $OutputPath  = Join-Path $repoRoot 'obj\generated\Version.h' }
+if ([string]::IsNullOrEmpty($VersionFile)) { $VersionFile = Join-Path $repoRoot 'Version.txt' }
+# Next to Version.h by default, so callers that only pass -OutputPath (the
+# LogViewer project) still put the fragment where LogViewer.dox looks for it.
+if ([string]::IsNullOrEmpty($DoxygenPath))
+{
+    $DoxygenPath = Join-Path (Split-Path -Parent $OutputPath) 'Version.doxyfile'
+}
 
 $baseVersion = Get-BaseVersion -Path $VersionFile
 $gitInfo     = Get-GitInformation -WorkingDirectory $ProjectDir -Untracked $UntrackedFiles
