@@ -146,11 +146,22 @@ private:
     static LRESULT CALLBACK listProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref);
     LRESULT onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled);
     lv::Selection* selection() { return doc() ? &doc()->selection : nullptr; }
+    const lv::Selection* selection() const { return doc() ? &doc()->selection : nullptr; }
     std::vector<lv::Column> displayColumns() const;           ///< Visible columns in display order.
     std::optional<CellHit> cellAt(POINT client, bool clamp) const;
     lv::ColumnMask rangeMask(lv::Column a, lv::Column b) const; ///< Columns between a and b (rows: all).
     int caretRow() const;
     void selectAt(int row, lv::Column col, bool shift, bool ctrl);  ///< Click or arrow key.
+    /**
+     * @brief Is the row (cell mode: the cell) at @p row / @p col the one and only selection?
+     *
+     * Used by a plain click to tell "click on what is already selected" (closes the
+     * details) from "click selects something new" (opens them). Asked from the
+     * current selection state rather than from ListView notifications, because
+     * setCaret() deselects all items before reselecting and so passes through a
+     * transient "nothing selected" state on every click.
+     */
+    bool isSoleSelection(int row, lv::Column col) const;
     void dragTo(int row, lv::Column col);
     void setCaret(int row);
     void ensureColumnVisible(int row, lv::Column col);
@@ -257,7 +268,6 @@ private:
     DetailPane detail_;
     bool detailOpen_ = false;
     bool detailMax_ = false;                      ///< detail pane over the full width
-    std::optional<std::uint32_t> clickToggle_;    ///< row whose details the last click opened
     int detailWidth96_ = 620;
     HACCEL accel_ = nullptr;
     std::vector<lv::Column> listColumns_;                  ///< ListView column -> Column
@@ -281,9 +291,17 @@ private:
     bool selDragging_ = false;           ///< mouse button down in the table
     bool dragMoved_ = false;
     bool dragPlain_ = false;             ///< started without Shift/Ctrl (a click opens the details)
+    /**
+     * @brief The current mouse press hit the sole selected row (cell), without Shift/Ctrl.
+     *
+     * Captured in WM_LBUTTONDOWN before selectAt() runs, because afterwards the clicked
+     * row is always the sole selection and the information would be lost. If the button
+     * is released without dragging, the click toggles the details: it closes them when
+     * this is set, otherwise it opens them. Drag, Shift and Ctrl clicks never close.
+     */
+    bool clickOnSole_ = false;
     CellHit dragLast_{-1, lv::Column::Line};
     lv::Column caretCol_ = lv::Column::Line;
-    lv::Column clickToggleCol_ = lv::Column::Line;
     bool cellMode_ = false;              ///< setting: select cells instead of rows
     bool copyHeader_ = false;            ///< setting: copy column headers too
     RECT statusRc_{};
