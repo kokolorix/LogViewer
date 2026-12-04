@@ -294,9 +294,15 @@ COLORREF Toolbar::buttonBackground(UINT state) {
 
 void Toolbar::paintDropArrow(const NMTBCUSTOMDRAW& cd) const {
     const auto index = SendMessageW(hwnd_, TB_COMMANDTOINDEX, cd.nmcd.dwItemSpec, 0);
+    if (index < 0) return;
+    // TB_GETITEMDROPDOWNRECT answers for every button, so ask the style first
+    TBBUTTON button{};
+    if (!SendMessageW(hwnd_, TB_GETBUTTON, static_cast<WPARAM>(index), reinterpret_cast<LPARAM>(&button)) ||
+        !(button.fsStyle & BTNS_DROPDOWN) || (button.fsStyle & BTNS_WHOLEDROPDOWN))
+        return;   // no separate dropdown part
     RECT dd{};
-    if (index < 0 || !SendMessageW(hwnd_, TB_GETITEMDROPDOWNRECT, static_cast<WPARAM>(index), reinterpret_cast<LPARAM>(&dd)))
-        return;   // no dropdown part
+    if (!SendMessageW(hwnd_, TB_GETITEMDROPDOWNRECT, static_cast<WPARAM>(index), reinterpret_cast<LPARAM>(&dd)))
+        return;
     const int dpi = static_cast<int>(dpiOf(hwnd_));
     auto s = [dpi](int v) { return MulDiv(v, dpi, 96); };
     // Cover the dark arrow; the inset keeps the rounded border of a hot or checked button
