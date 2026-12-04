@@ -71,7 +71,7 @@ STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSM
 CAPTION "Updates"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT           "LogViewer looks for a newer build where the post-build step deploys it: LogViewer.exe with LogViewer.version.json next to it. The source is a folder (e.g. on pCloud Drive), a pCloud share link of that folder, or empty for the folder of the running LogViewer.exe.",IDC_STATIC,7,7,286,34
+    LTEXT           "LogViewer looks for a newer build where the post-build step deploys it (LogViewer.exe plus LogViewer.version.json). Source: a folder (e.g. on pCloud Drive), a pCloud share link of that folder, or empty for the folder of the running LogViewer.exe.",IDC_STATIC,7,7,286,34
     LTEXT           "&Source:",IDC_STATIC,7,46,40,8
     EDITTEXT        IDC_UPDATE_SOURCE,50,44,243,13,ES_AUTOHSCROLL
     LTEXT           "Kept per machine in the Windows Credential Manager of your account, not in the registry settings.",IDC_STATIC,50,59,243,16

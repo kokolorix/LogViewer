@@ -152,7 +152,7 @@ static void testSwappedDurationMessage() {
 
     // the only entry with a duration
     std::size_t withDuration = 0;
-    for (std::size_t i = 0; i < m.size(); ++i) {
+    for (std::uint32_t i = 0; i < m.size(); ++i) {
         const auto& x = m.entry(i);
         if (!x.hasDuration) continue;
         ++withDuration;
