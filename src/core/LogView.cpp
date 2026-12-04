@@ -217,6 +217,10 @@ bool LogView::eval(const Compiled& c, const LogEntry& e) {
     return r != c.negate;
 }
 
+SortState defaultSort(std::size_t fileCount) {
+    return fileCount > 1 ? SortState{Column::Time, true} : SortState{Column::Line, true};
+}
+
 void LogView::setSort(SortState s) {
     sort_ = s;
     std::stable_sort(rows_.begin(), rows_.end(), [this](auto a, auto b) { return less(a, b); });

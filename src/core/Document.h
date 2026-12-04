@@ -33,7 +33,7 @@ namespace lv {
  *
  * - @c selected: entry with the caret; @c top: entry in the top visible row.
  * - @c atTop / @c atBottom: the table was scrolled to the very top or bottom.
- *   When sorted by time, that edge is where new entries appear (top for
+ *   When sorted by time or line, that edge is where new entries appear (top for
  *   newest first, bottom for oldest first), and the table keeps following
  *   them instead of staying at the old top entry.
  */
@@ -56,10 +56,10 @@ public:
      * @param files  Files of the log; made absolute, duplicates ignored.
      * @param forced Encoding override for all files.
      * @param filter Initial filter (e.g. taken over from the previous log).
-     * @param sort   Initial sort order.
+     * @param sort   Initial sort order; none: defaultSort() for the number of files.
      */
     LogDocument(std::vector<std::filesystem::path> files, std::optional<Encoding> forced = {},
-                FilterState filter = FilterState{}, SortState sort = {});
+                FilterState filter = FilterState{}, std::optional<SortState> sort = {});
     /// Virtual: the UI derives from it and the Workspace owns the derived objects.
     virtual ~LogDocument() = default;
     LogDocument(const LogDocument&) = delete;
@@ -95,7 +95,8 @@ public:
      * @brief Creates model and view anew (reload, files added).
      *
      * Filter and sort order are kept, because they are what the user set up;
-     * selection and position are reset, because the entries they refer to are gone.
+     * only a default sort order follows the number of files (by line for one
+     * file, by time for merged ones, see defaultSort()). Selection and position are reset, because the entries they refer to are gone.
      * A cleared view (clearView()) shows everything again: reloading reads the
      * file from the start, and that is what the user asked for.
      */

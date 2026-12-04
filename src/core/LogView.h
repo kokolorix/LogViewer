@@ -177,11 +177,38 @@ std::size_t pinQuickPart(FilterState& f, QuickPart p);
 /// @brief All active filters (quick filters + rules) as one AND group, e.g. for copying.
 FilterNode combinedFilter(const FilterState& f);
 
-/// @brief Sort order of a view.
+/**
+ * @brief Sort order of a view.
+ *
+ * Default: by line, newest (last line) on top. Line, not time: a log that
+ * runs past midnight has time stamps without a date in many formats, so
+ * sorting by time would put the entries after midnight first. The line
+ * order is the order in which the program wrote them.
+ */
 struct SortState {
-    Column column = Column::Time;   ///< Sort column; ties are broken by time, source, line.
+    Column column = Column::Line;   ///< Sort column; ties are broken by time, source, line.
     bool descending = true;         ///< Default: newest on top, as in the HTML viewer.
+
+    bool operator==(const SortState&) const = default;
 };
+
+/**
+ * @brief Initial sort order of a log made of @p fileCount files.
+ *
+ * One file: by line (see SortState). Several merged files: by time, because
+ * line numbers of different files say nothing about their order.
+ */
+SortState defaultSort(std::size_t fileCount);
+
+/**
+ * @brief Does a new entry show up at one edge of the table (top or bottom)?
+ *
+ * True when sorted by time or line: tailing then follows new entries at the
+ * top (descending) or bottom (ascending) instead of staying put.
+ */
+inline bool sortFollowsNewEntries(const SortState& s) {
+    return s.column == Column::Time || s.column == Column::Line;
+}
 
 /// @brief Filtered and sorted list of entry indices, see the file description.
 class LogView {

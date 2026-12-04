@@ -1763,6 +1763,50 @@ static void testClearView() {
     CHECK_EQ(doc.view().size(), std::size_t(3));
 }
 
+/// Default sort order: by line for one file (logs past midnight), by time for merged logs.
+static void testDefaultSort() {
+    fs::path dir = fs::temp_directory_path() / "lv_tests_defaultsort";
+    fs::create_directories(dir);
+    const std::string hdr = "Zeit\tProzess\tThread\tLogLevel\tDuration(ms)\tMessage\tFunction\tLogSource\tDetail\tCallstack\r\n";
+    // Time without date: after midnight the time is smaller than before
+    writeAll(dir / "A.exe-Debug.log", hdr + "23:59:58.000\t1 (A)\t1\tINFO\t\tevening\tf\tx\t\t\r\n" +
+                                          "00:00:01.000\t1 (A)\t1\tINFO\t\tmorning\tf\tx\t\t\r\n");
+    writeAll(dir / "B.exe-Debug.log", hdr + "10:00:00.500\t2 (B)\t2\tDEBUG\t\tb1\tg\ty\t\t\r\n");
+
+    CHECK(defaultSort(1) == (SortState{Column::Line, true}));
+    CHECK(defaultSort(2) == (SortState{Column::Time, true}));
+    CHECK(SortState{} == defaultSort(1));
+
+    LogDocument a({dir / "A.exe-Debug.log"});
+    a.model().poll();
+    a.view().rebuild();
+    CHECK(a.view().sort() == defaultSort(1));
+    CHECK_EQ(a.view().size(), std::size_t(2));
+    CHECK_EQ(a.view().cellText(0, Column::Message), std::string("morning"));   // last line on top
+    CHECK_EQ(a.view().cellText(1, Column::Message), std::string("evening"));
+
+    // Merging: the default order becomes "by time", splitting again "by line"
+    CHECK(a.addFiles({dir / "B.exe-Debug.log"}));
+    a.reset();
+    CHECK(a.view().sort() == defaultSort(2));
+    CHECK(a.removeFile(dir / "B.exe-Debug.log"));
+    a.reset();
+    CHECK(a.view().sort() == defaultSort(1));
+
+    // A chosen order stays
+    a.view().setSort({Column::Message, false});
+    CHECK(a.addFiles({dir / "B.exe-Debug.log"}));
+    a.reset();
+    CHECK(a.view().sort() == (SortState{Column::Message, false}));
+
+    // Given explicitly: taken as is; merged from the start: by time
+    LogDocument b({dir / "A.exe-Debug.log"}, {}, {}, SortState{Column::Time, false});
+    CHECK(b.view().sort() == (SortState{Column::Time, false}));
+    LogDocument c({dir / "A.exe-Debug.log", dir / "B.exe-Debug.log"});
+    CHECK(c.view().sort() == defaultSort(2));
+    fs::remove_all(dir);
+}
+
 int main(int argc, char** argv) {
     // Test data: argument, otherwise LV_TEST_DATA (CMake), otherwise "data" next to the EXE (the VS project copies it there)
     if (argc > 1) g_data = argv[1];
@@ -1788,6 +1832,7 @@ int main(int argc, char** argv) {
     testFilterEditing();
     testQuickParts();
     testDocuments();
+    testDefaultSort();
     testClearView();
     testRecentFiles();
     testFilterMove();
