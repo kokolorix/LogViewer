@@ -1,15 +1,56 @@
 # Erzeugt res/LogViewer.ico im Stil des ClipWatch-Icons (Linien #116FFF, Flaechen #A3D4F7).
 #
-#   python make_icon.py LogViewer.ico                         # Icon (16/24/32/48/64/256 px)
+#   python make_icon.py LogViewer.ico                         # Icon (16/20/24/32/48/64/256 px)
 #   python make_icon.py LogViewer.ico referenz.png vorschau.png  # zusaetzlich Vorschau
 #
-# Benoetigt Pillow (pip install pillow). Kleine Groessen sind vereinfacht (dickere
-# Striche, weniger bzw. keine Strahlen um die Lupe).
+# Benoetigt Pillow (pip install pillow). 16-32 px sind pixelgenau eigens gezeichnet
+# (1-2 px Striche, eine bzw. zwei Logzeilen, keine Strahlen); ab 48 px wird das
+# 256er-Motiv mit Strahlen verkleinert.
 from PIL import Image, ImageDraw
 import math, sys
 BLUE=(17,111,255,255); LIGHT=(163,212,247,255); WHITE=(255,255,255,255)
 
+# Kleine Groessen (16/20/24/32) werden eigens im Pixelraster gezeichnet: alle Kanten
+# liegen auf ganzen Pixelgrenzen, Strichstaerken sind ganze Pixel, nur Rundungen
+# (Ecken, Lupe, Griff) werden per Supersampling + Box-Filter geglaettet. Dadurch
+# bleiben die Linien scharf statt durch Lanczos-Verkleinerung zu verschwimmen.
+# Koordinaten in Pixeln, (x0,y0,x1,y1) sind Pixelgrenzen (x1/y1 exklusiv).
+#   win=(Fenster) t=Rahmenstaerke r=Eckenradius hdr=Hoehe Kopfleiste sep=Trennlinie
+#   lines=[(y,hoehe,(marker x0,x1),(text x0,x1))] lens=(cx,cy,R,Ringstaerke)
+#   handle=((x0,y0),(x1,y1),breite)
+SPECS={
+ 16:dict(win=(1,0,15,16),t=1,r=2.0,hdr=2,sep=1,lines=[(5,1,(3,5),(6,13))],lens=(6,10,3,1),handle=((8.0,12.0),(13.0,14.6),2.0)),
+ 20:dict(win=(2,0,18,20),t=1,r=2.0,hdr=2,sep=1,lines=[(5,1,(4,6),(7,16)),(7,1,(4,6),(7,13))],lens=(8,13,4,1),handle=((10.6,15.6),(16.0,18.6),2.0)),
+ 24:dict(win=(2,0,22,24),t=1,r=2.5,hdr=3,sep=1,lines=[(6,1,(5,7),(9,19)),(8,1,(5,7),(9,16))],lens=(10,16,5,1.5),handle=((13.4,19.4),(19.6,22.6),2.6)),
+ 32:dict(win=(3,0,29,32),t=2,r=3.5,hdr=3,sep=2,lines=[(9,2,(7,10),(12,25)),(13,2,(7,10),(12,21))],lens=(14,22,6,2),handle=((18,26),(25.2,30.2),3.4)),
+}
+def render_px(size,sp,SS=16):
+    W=size*SS; im=Image.new('RGBA',(W,W),(0,0,0,0)); d=ImageDraw.Draw(im)
+    def rect(x0,y0,x1,y1,col,rad=0):
+        b=[round(x0*SS),round(y0*SS),round(x1*SS)-1,round(y1*SS)-1]
+        if rad>0: d.rounded_rectangle(b,radius=rad*SS,fill=col)
+        else: d.rectangle(b,fill=col)
+    def circ(cx,cy,R,col):
+        d.ellipse([round((cx-R)*SS),round((cy-R)*SS),round((cx+R)*SS)-1,round((cy+R)*SS)-1],fill=col)
+    x0,y0,x1,y1=sp['win']; t=sp['t']; r=sp['r']
+    rect(x0,y0,x1,y1,BLUE,r)
+    rect(x0+t,y0+t,x1-t,y1-t,WHITE,max(0,r-t))
+    # Kopfleiste: hell, oben abgerundet
+    hy=y0+t+sp['hdr']
+    rect(x0+t,y0+t,x1-t,hy+r,LIGHT,max(0,r-t)); rect(x0+t,hy,x1-t,hy+r+1,WHITE)
+    rect(x0,hy,x1,hy+sp['sep'],BLUE)
+    for y,h,(m0,m1),(t0,t1) in sp['lines']:
+        rect(m0,y,m1,y+h,BLUE); rect(t0,y,t1,y+h,BLUE)
+    cx,cy,R,rt=sp['lens']
+    (hx0,hy0),(hx1,hy1),hw=sp['handle']
+    dx,dy=hx1-hx0,hy1-hy0; L=math.hypot(dx,dy); nx,ny=-dy/L*hw/2,dx/L*hw/2
+    d.polygon([((hx0+nx)*SS,(hy0+ny)*SS),((hx1+nx)*SS,(hy1+ny)*SS),((hx1-nx)*SS,(hy1-ny)*SS),((hx0-nx)*SS,(hy0-ny)*SS)],fill=BLUE)
+    circ(cx,cy,R,BLUE); circ(cx,cy,R-rt,LIGHT)
+    return im.resize((size,size),Image.BOX)
+
+
 def render(size):
+    if size in SPECS: return render_px(size,SPECS[size])
     SS=8; W=size*SS; k=W/256.0
     sw={16:30,24:24,32:20,48:16,64:14}.get(size,12)   # Strichstaerke (256er-Einheiten)
     im=Image.new('RGBA',(W,W),(0,0,0,0)); d=ImageDraw.Draw(im)
@@ -48,14 +89,14 @@ def render(size):
     return im.resize((size,size),Image.LANCZOS)
 
 if __name__=='__main__':
-    sizes=[16,24,32,48,64,256]
+    sizes=[16,20,24,32,48,64,256]
     imgs={s:render(s) for s in sizes}
     imgs[256].save(sys.argv[1],format='ICO',sizes=[(s,s) for s in sizes],append_images=[imgs[s] for s in sizes if s!=256])
     if len(sys.argv)>2:   # Vorschau: Referenz-Icon (PNG) links, kleine Groessen 4x
-        prev=Image.new('RGBA',(1300,300),(255,255,255,255))
+        prev=Image.new('RGBA',(1400,300),(255,255,255,255))
         prev.alpha_composite(Image.open(sys.argv[2]).convert('RGBA').resize((256,256)),(10,20))
         prev.alpha_composite(imgs[256],(280,20))
         x=550
-        for s in (48,32,24,16):
+        for s in (48,32,24,20,16):
             prev.alpha_composite(imgs[s].resize((s*4,s*4),Image.NEAREST),(x,20)); x+=s*4+15
         prev.save(sys.argv[3] if len(sys.argv)>3 else 'preview.png')
