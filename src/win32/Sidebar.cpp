@@ -47,6 +47,8 @@ void Sidebar::setFont(HFONT font) {
     TreeView_SetItemHeight(tree_, tm.tmHeight + tm.tmHeight / 2);
 }
 
+void Sidebar::applyTheme() { theme::applyTreeView(tree_); }
+
 void Sidebar::setRecent(const lv::RecentFiles* recent, std::vector<char> missing) {
     recent_ = recent;
     recentMissing_ = std::move(missing);
@@ -368,7 +370,7 @@ void Sidebar::setDropFeedback(HTREEITEM item, Feedback f) {
         TreeView_SelectDropTarget(tree_, nullptr);
         if (f == Feedback::None) TreeView_SetInsertMark(tree_, nullptr, FALSE);
         else {
-            TreeView_SetInsertMarkColor(tree_, theme::kAccent);
+            TreeView_SetInsertMarkColor(tree_, theme::pal().accent);
             TreeView_SetInsertMark(tree_, item, f == Feedback::After);
         }
     }
@@ -413,14 +415,14 @@ LRESULT Sidebar::customDraw(NMTVCUSTOMDRAW& cd) const {
         auto i = static_cast<std::size_t>(cd.nmcd.lItemlParam);
         if (i >= refs_.size()) break;
         const auto& r = refs_[i];
-        if (r.kind == SidebarRef::Kind::Doc) cd.clrText = theme::kText1;
-        else if (r.kind == SidebarRef::Kind::RecentHeader) cd.clrText = r.enabled ? theme::kText2 : hex(0x9aa5b1);
-        else if (r.kind == SidebarRef::Kind::Recent) cd.clrText = r.enabled ? theme::kText1 : hex(0x9aa5b1);
-        else if (r.kind == SidebarRef::Kind::File) cd.clrText = r.color >= 0 ? theme::sourceColors(r.color).fg : theme::kText2;
-        else if (r.kind == SidebarRef::Kind::RecentFilter) cd.clrText = hex(0x9aa5b1);   // read only: remembered, not active
-        else if (!r.enabled) cd.clrText = hex(0x9aa5b1);
-        else if (r.group) cd.clrText = theme::kAccent;
-        else cd.clrText = theme::kText2;
+        if (r.kind == SidebarRef::Kind::Doc) cd.clrText = theme::pal().text1;
+        else if (r.kind == SidebarRef::Kind::RecentHeader) cd.clrText = r.enabled ? theme::pal().text2 : theme::pal().muted;
+        else if (r.kind == SidebarRef::Kind::Recent) cd.clrText = r.enabled ? theme::pal().text1 : theme::pal().muted;
+        else if (r.kind == SidebarRef::Kind::File) cd.clrText = r.color >= 0 ? theme::sourceColors(r.color).fg : theme::pal().text2;
+        else if (r.kind == SidebarRef::Kind::RecentFilter) cd.clrText = theme::pal().muted;   // read only: remembered, not active
+        else if (!r.enabled) cd.clrText = theme::pal().muted;
+        else if (r.group) cd.clrText = theme::pal().accent;
+        else cd.clrText = theme::pal().text2;
         break;
     }
     }

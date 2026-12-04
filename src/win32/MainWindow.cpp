@@ -63,6 +63,33 @@ constexpr UINT_PTR kListSubclass = 1;
 // System menu entries: < 0xF000 and the low 4 bits free (WM_SYSCOMMAND masks them)
 constexpr UINT kSysAbout = 0x0010;
 constexpr UINT kSysUpdates = 0x0020;
+constexpr UINT kSysThemeSystem = 0x0030;   // theme submenu: System, Light, Dark in this order
+constexpr UINT kSysThemeLight = 0x0040;
+constexpr UINT kSysThemeDark = 0x0050;
+
+/// System menu command of a theme choice, and back.
+constexpr UINT sysCommandOf(theme::Mode m) {
+    return m == theme::Mode::Light ? kSysThemeLight : m == theme::Mode::Dark ? kSysThemeDark : kSysThemeSystem;
+}
+std::optional<theme::Mode> themeOfSysCommand(UINT cmd) {
+    switch (cmd) {
+    case kSysThemeSystem: return theme::Mode::System;
+    case kSysThemeLight: return theme::Mode::Light;
+    case kSysThemeDark: return theme::Mode::Dark;
+    default: return std::nullopt;
+    }
+}
+
+/// Appends the three theme choices as radio items with the commands @p first, @p first + @p step, ...
+void appendThemeItems(HMENU m, UINT first, UINT step) {
+    const theme::Mode modes[] = {theme::Mode::System, theme::Mode::Light, theme::Mode::Dark};
+    const wchar_t* names[] = {L"Use &Windows setting", L"&Light", L"&Dark"};
+    for (int i = 0; i < 3; ++i) {
+        const UINT id = first + static_cast<UINT>(i) * step;
+        AppendMenuW(m, MF_STRING, id, names[i]);
+        if (modes[i] == theme::mode()) CheckMenuRadioItem(m, id, id, id, MF_BYCOMMAND);
+    }
+}
 
 /// Default column widths at 96 DPI, indexed by lv::Column.
 constexpr int kDefaultWidth[lv::kColumnCount] = {55, 105, 72, 155, 155, 68, 190, 380, 300, 260, 110, 110, 64};
@@ -771,9 +798,9 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
     const bool caret = (d.itemState & ODS_FOCUS) && GetFocus() == list_;
     RECT caretCell{};
 
-    theme::fillRect(dc, rc, sel ? theme::kRowSel : (row % 2 == 0 ? theme::kRowEven : theme::kRowOdd));
+    theme::fillRect(dc, rc, sel ? theme::pal().rowSel : (row % 2 == 0 ? theme::pal().rowEven : theme::pal().rowOdd));
     RECT line{rc.left, rc.bottom - 1, rc.right, rc.bottom};
-    theme::fillRect(dc, line, theme::kRowLine);
+    theme::fillRect(dc, line, theme::pal().rowLine);
     SetBkMode(dc, TRANSPARENT);
 
     const int n = static_cast<int>(listColumns_.size());
@@ -786,7 +813,7 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
         x += w;
         if (cell.right < d.rcItem.left || w <= 0) continue;
         const Column c = listColumns_[static_cast<std::size_t>(idx)];
-        if (cellMode_ && (selMask & lv::columnBit(c))) theme::fillRect(dc, cell, theme::kRowSel);
+        if (cellMode_ && (selMask & lv::columnBit(c))) theme::fillRect(dc, cell, theme::pal().rowSel);
         if (cellMode_ && caret && c == caretCol_) caretCell = cell;
         drawCell(dc, cell, c, e);
     }
@@ -834,7 +861,7 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
         if (txt.empty()) return;
         theme::Pair colors = e.level == Level::Error   ? theme::levelColors(Level::Error)
                              : e.level == Level::Warning ? theme::levelColors(Level::Warning)
-                                                         : theme::Pair{theme::kGreen, hex(0xe8f5e9)};
+                                                         : theme::Pair{theme::pal().green, theme::pal().greenLight};
         badge(txt, colors, 48);
         return;
     }
@@ -845,25 +872,25 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
     }
     case Column::Line:
         SelectObject(dc, zoomFonts_.mono);
-        SetTextColor(dc, theme::kText2);
+        SetTextColor(dc, theme::pal().text2);
         break;
     case Column::Time:
         SelectObject(dc, zoomFonts_.mono);
-        SetTextColor(dc, theme::kText1);
+        SetTextColor(dc, theme::pal().text1);
         break;
     case Column::Duration:
         SelectObject(dc, zoomFonts_.mono);
-        SetTextColor(dc, theme::kText1);
+        SetTextColor(dc, theme::pal().text1);
         fmt |= DT_RIGHT;
         break;
     case Column::LogSource:
         SelectObject(dc, zoomFonts_.uiSmall);
-        SetTextColor(dc, theme::kText2);
+        SetTextColor(dc, theme::pal().text2);
         fmt = (fmt & ~DT_END_ELLIPSIS) | DT_PATH_ELLIPSIS;
         break;
     default:
         SelectObject(dc, zoomFonts_.ui);
-        SetTextColor(dc, theme::kText1);
+        SetTextColor(dc, theme::pal().text1);
         break;
     }
 
@@ -1297,15 +1324,24 @@ void MainWindow::syncToolbar() {
 }
 
 void MainWindow::toolbarMenu(POINT pt) {
-    enum { Labels = 1 };
+    enum { Labels = 1, ThemeSystem, ThemeLight, ThemeDark };
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING | (toolbarLabels_ ? MF_CHECKED : 0), Labels, L"Show labels");
+    HMENU themes = CreatePopupMenu();
+    appendThemeItems(themes, ThemeSystem, 1);
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(themes), L"Theme");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
-    DestroyMenu(m);
+    DestroyMenu(m);   // destroys the submenu too
     if (cmd == Labels) {
         toolbarLabels_ = !toolbarLabels_;
         toolbar_.setLabels(toolbarLabels_);
         layout();
+    } else if (cmd == ThemeSystem) {
+        setTheme(theme::Mode::System);
+    } else if (cmd == ThemeLight) {
+        setTheme(theme::Mode::Light);
+    } else if (cmd == ThemeDark) {
+        setTheme(theme::Mode::Dark);
     }
 }
 
@@ -1364,9 +1400,9 @@ void MainWindow::paintStatus(HDC target) {
     auto ob = SelectObject(dc, bmp);
     SetViewportOrgEx(dc, -statusRc_.left, -statusRc_.top, nullptr);
 
-    theme::fillRect(dc, statusRc_, theme::kBg);
+    theme::fillRect(dc, statusRc_, theme::pal().bg);
     RECT line{statusRc_.left, statusRc_.top, statusRc_.right, statusRc_.top + 1};
-    theme::fillRect(dc, line, theme::kBorder);
+    theme::fillRect(dc, line, theme::pal().border);
     SetBkMode(dc, TRANSPARENT);
 
     // right: zoom (click: reset)
@@ -1375,11 +1411,11 @@ void MainWindow::paintStatus(HDC target) {
     SIZE zsz{};
     GetTextExtentPoint32W(dc, zoomText.c_str(), static_cast<int>(zoomText.size()), &zsz);
     zoomRc_ = {statusRc_.right - s(12) - zsz.cx, statusRc_.top + 1, statusRc_.right - s(12), statusRc_.bottom};
-    SetTextColor(dc, zoom_ == 100 ? theme::kText2 : theme::kText1);
+    SetTextColor(dc, zoom_ == 100 ? theme::pal().text2 : theme::pal().text1);
     DrawTextW(dc, zoomText.c_str(), -1, &zoomRc_, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 
     const int textRight = zoomRc_.left - s(24);
-    SetTextColor(dc, theme::kText2);
+    SetTextColor(dc, theme::pal().text2);
     RECT tr{statusRc_.left + s(12), statusRc_.top + 1, textRight, statusRc_.bottom};
     const std::wstring text = statusText();
     DrawTextW(dc, text.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -2367,12 +2403,12 @@ void MainWindow::setSidebarVisible(bool v) {
 
 void MainWindow::paintSidebarCaption(HDC dc) {
     if (!sidebarVisible_) return;
-    theme::fillRect(dc, sideCapRc_, theme::kBg);
+    theme::fillRect(dc, sideCapRc_, theme::pal().bg);
     RECT line{sideCapRc_.left, sideCapRc_.bottom - 1, sideCapRc_.right, sideCapRc_.bottom};
-    theme::fillRect(dc, line, theme::kBorder);
+    theme::fillRect(dc, line, theme::pal().border);
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, fonts_.uiSmallBold);
-    SetTextColor(dc, theme::kText2);
+    SetTextColor(dc, theme::pal().text2);
     RECT t{sideCapRc_.left + s(12), sideCapRc_.top, sideCapRc_.right - s(36), sideCapRc_.bottom};
     std::wstring cap = L"OPEN LOGS";
     if (ws_.size() > 1) cap += L" (" + std::to_wstring(ws_.size()) + L")";
@@ -2381,13 +2417,13 @@ void MainWindow::paintSidebarCaption(HDC dc) {
         const Chip& c = chips_[i];
         if (c.kind != ChipKind::Sidebar || c.index != 1) continue;
         const bool hot = static_cast<int>(i) == hotChip_;
-        theme::fillRound(dc, c.rc, hot ? hex(0xdde3ea) : theme::kBg, hot ? theme::kBorder : theme::kBg, s(6));
+        theme::fillRound(dc, c.rc, hot ? theme::pal().hoverStrong : theme::pal().bg, hot ? theme::pal().border : theme::pal().bg, s(6));
         SelectObject(dc, fonts_.uiBold);
-        SetTextColor(dc, theme::kText2);
+        SetTextColor(dc, theme::pal().text2);
         RECT r = c.rc;
         DrawTextW(dc, L"\u00AB", -1, &r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
     }
-    theme::fillRect(dc, sideSplitRc_, theme::kBorder);
+    theme::fillRect(dc, sideSplitRc_, theme::pal().border);
 }
 
 /// The counters in the header band and the search bar change while loading and live.
@@ -2486,8 +2522,8 @@ void MainWindow::layoutChips(HDC dc) {
 void MainWindow::paintTop(HDC dc, const RECT& client) {
     SetBkMode(dc, TRANSPARENT);
     // Header band
-    theme::fillRect(dc, headerRc_, theme::kHeader);
-    SetTextColor(dc, theme::kHeaderTx);
+    theme::fillRect(dc, headerRc_, theme::pal().header);
+    SetTextColor(dc, theme::pal().headerText);
     std::wstring title, sub;
     if (!doc()) {
         title = L"\U0001F50D LogViewer";
@@ -2531,7 +2567,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     DrawTextW(dc, title.c_str(), -1, &t1, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     RECT t2{left, t1.bottom, limit, headerRc_.bottom - s(4)};
     SelectObject(dc, fonts_.uiSmall);
-    SetTextColor(dc, hex(0xc9d3e0));
+    SetTextColor(dc, theme::pal().headerSub);
     DrawTextW(dc, sub.c_str(), -1, &t2, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (model_) {
         std::wstring tot = std::to_wstring(model_->size()) + L" entries";
@@ -2541,20 +2577,20 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     if (loading()) {
         auto p = model_->progress();
         RECT track{headerRc_.left, headerRc_.bottom - s(3), headerRc_.right, headerRc_.bottom};
-        theme::fillRect(dc, track, hex(0x2c4f7c));
+        theme::fillRect(dc, track, theme::pal().headerTrack);
         RECT bar = track;
         bar.right = bar.left + static_cast<LONG>((track.right - track.left) * p.fraction());
-        theme::fillRect(dc, bar, hex(0x5aa0ff));
+        theme::fillRect(dc, bar, theme::pal().headerBar);
     }
 
     // Toolbar
-    theme::fillRect(dc, toolbarRc_, theme::kCard);
+    theme::fillRect(dc, toolbarRc_, theme::pal().card);
     RECT border{0, toolbarRc_.bottom, client.right, toolbarRc_.bottom + 1};
-    theme::fillRect(dc, border, theme::kBorder);
+    theme::fillRect(dc, border, theme::pal().border);
 
     if (view_) {
         std::wstring cnt = countText();
-        SetTextColor(dc, regexError().empty() ? theme::kText2 : theme::kErrorBad);
+        SetTextColor(dc, regexError().empty() ? theme::pal().text2 : theme::pal().errorText);
         SelectObject(dc, fonts_.uiSmall);
         DrawTextW(dc, cnt.c_str(), -1, &countRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
     }
@@ -2564,7 +2600,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
         if (c.kind == ChipKind::Sidebar && c.index == 1) continue; // in paintSidebarCaption
         const bool hot = static_cast<int>(i) == hotChip_;
         std::wstring text;
-        COLORREF fg = theme::kText2, bg = theme::kCard, br = theme::kBorder;
+        COLORREF fg = theme::pal().text2, bg = theme::pal().card, br = theme::pal().border;
         HFONT font = fonts_.uiBold;
         switch (c.kind) {
         case ChipKind::Level: {
@@ -2572,15 +2608,15 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             text = widen(lv::levelName(l)) + L": " + std::to_wstring(model_->levelCounts()[l]);
             auto col = theme::levelColors(l);
             font = fonts_.uiSmallBold;
-            if (levelExcluded(l)) { fg = hex(0x9fb0c4); bg = theme::kHeader; br = hex(0x5a7494); }
-            else { fg = hex(0xffffff); bg = col.fg; br = col.fg; }
+            if (levelExcluded(l)) { fg = theme::pal().headerMuted; bg = theme::pal().header; br = theme::pal().headerMutedBorder; }
+            else { fg = theme::pal().onSolid; bg = col.fg; br = col.fg; }
             break;
         }
         case ChipKind::Regex: {
             text = L".*";
             font = fonts_.mono;
             bool on = view_ && view_->filter().regex;
-            if (on) { fg = theme::kAccent; bg = theme::kAccentL; br = theme::kAccent; }
+            if (on) { fg = theme::pal().accent; bg = theme::pal().accentLight; br = theme::pal().accent; }
             break;
         }
         case ChipKind::Source: {
@@ -2594,28 +2630,32 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
         }
         case ChipKind::Pause:
             text = paused() ? L"\u25B6 Resume" : L"\u23F8 Live";
-            if (paused()) { fg = hex(0xe67c00); bg = hex(0xfff3e0); br = fg; }
-            else { fg = theme::kGreen; br = theme::kGreen; }
+            if (paused()) {
+                const auto warn = theme::levelColors(Level::Warning);
+                fg = warn.fg; bg = warn.bg; br = fg;
+            } else {
+                fg = theme::pal().green; br = theme::pal().green;
+            }
             if (paused() && doc()->hasPending()) text += L" (+" + std::to_wstring(doc()->pendingCount()) + L")";
             break;
         case ChipKind::Sidebar:
             text = L"\u2630";
             font = fonts_.uiBold;
-            if (sidebarVisible_) { fg = theme::kAccent; bg = theme::kAccentL; br = theme::kAccent; }
+            if (sidebarVisible_) { fg = theme::pal().accent; bg = theme::pal().accentLight; br = theme::pal().accent; }
             break;
         case ChipKind::Open:
             text = L"Open\u2026";
-            fg = theme::kAccent;
-            br = theme::kAccent;
+            fg = theme::pal().accent;
+            br = theme::pal().accent;
             break;
         case ChipKind::Update:
             text = L"\u2B06 Update";
-            fg = theme::kGreen;
-            bg = hex(0xe6f4ea);
-            br = theme::kGreen;
+            fg = theme::pal().green;
+            bg = theme::pal().greenLight;
+            br = theme::pal().green;
             break;
         }
-        if (hot && c.kind != ChipKind::Level && bg == theme::kCard) bg = hex(0xf0f4f8);
+        if (hot && c.kind != ChipKind::Level && bg == theme::pal().card) bg = theme::pal().hover;
         theme::fillRound(dc, c.rc, bg, br, s(c.kind == ChipKind::Level ? 18 : 6));
         SelectObject(dc, font);
         SetTextColor(dc, fg);
@@ -2624,7 +2664,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     }
 
     // Splitter
-    if (detailOpen_) theme::fillRect(dc, splitRc_, theme::kBorder);
+    if (detailOpen_) theme::fillRect(dc, splitRc_, theme::pal().border);
 }
 
 int MainWindow::chipAt(POINT p) const {
@@ -2660,6 +2700,28 @@ void MainWindow::onChip(const Chip& c) {
     case ChipKind::Sidebar: setSidebarVisible(!sidebarVisible_); break;
     case ChipKind::Update: updater::showDialog(hwnd_); break;
     }
+}
+
+void MainWindow::setTheme(theme::Mode mode) {
+    const bool changed = theme::setMode(mode);
+    if (themeMenu_) {
+        const UINT id = sysCommandOf(theme::mode());
+        CheckMenuRadioItem(themeMenu_, kSysThemeSystem, kSysThemeDark, id, MF_BYCOMMAND);
+    }
+    if (changed) applyTheme();
+}
+
+void MainWindow::applyTheme() {
+    theme::applyTitleBar(hwnd_);
+    theme::applyEdit(search_);
+    theme::applyListView(list_, L"Explorer");
+    sidebar_.applyTheme();
+    toolbar_.applyTheme();
+    if (model_) detail_.refresh(*model_);   // the overview keeps badge colours of the old theme
+    detail_.applyTheme();
+    // A popup would keep its colours; it closes on any click anyway
+    if (popup_) PostMessageW(popup_, WM_CLOSE, 0, 0);
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 void MainWindow::showAbout() {
@@ -2919,6 +2981,10 @@ void MainWindow::loadSettings() {
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"Zoom", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
         dw >= 25 && dw <= 500)
         zoom_ = snapZoom(static_cast<int>(dw));
+    sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"Theme", RRF_RT_REG_DWORD, nullptr, &dw, &sz) != ERROR_SUCCESS)
+        dw = static_cast<DWORD>(theme::Mode::System);
+    theme::setMode(static_cast<theme::Mode>(dw));   // unknown values: System
 }
 
 void MainWindow::saveSettings() {
@@ -2949,6 +3015,8 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"ToolbarLabels", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(zoom_);
     RegSetValueExW(key, L"Zoom", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = static_cast<DWORD>(theme::mode());
+    RegSetValueExW(key, L"Theme", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     WINDOWPLACEMENT wp{sizeof(wp)};
     if (GetWindowPlacement(hwnd_, &wp))
         RegSetValueExW(key, L"Placement", 0, REG_BINARY, reinterpret_cast<const BYTE*>(&wp), sizeof(wp));
@@ -3016,6 +3084,9 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         sidebar_.rebuild(ws_); // show the history even before the first load
         if (HMENU sys = GetSystemMenu(hwnd_, FALSE)) {
             AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
+            themeMenu_ = CreatePopupMenu();
+            appendThemeItems(themeMenu_, kSysThemeSystem, kSysThemeLight - kSysThemeSystem);
+            AppendMenuW(sys, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu_), L"&Theme");
             AppendMenuW(sys, MF_STRING, kSysUpdates, L"Check for &updates\u2026");
             AppendMenuW(sys, MF_STRING, kSysAbout, L"&About LogViewer\tF1");
         }
@@ -3028,6 +3099,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 layout();
             });
         detail_.setZoom(zoom_);
+        applyTheme();
         layout();
         return 0;
     }
@@ -3057,10 +3129,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         SelectObject(mem, ob);
         DeleteObject(bmp);
         DeleteDC(mem);
-        if (detailOpen_) theme::fillRect(dc, splitRc_, theme::kBorder);
+        if (detailOpen_) theme::fillRect(dc, splitRc_, theme::pal().border);
         if (!list_ || !IsWindowVisible(list_)) {
             RECT rest{0, h, rc.right, rc.bottom};
-            theme::fillRect(dc, rest, theme::kCard);
+            theme::fillRect(dc, rest, theme::pal().card);
         }
         paintSidebarCaption(dc);
         paintStatus(dc);
@@ -3118,9 +3190,19 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_CTLCOLOREDIT:
         if (reinterpret_cast<HWND>(l) == search_ && !regexError().empty()) {
-            SetBkColor(reinterpret_cast<HDC>(w), hex(0xfff5f5));
-            SetDCBrushColor(reinterpret_cast<HDC>(w), hex(0xfff5f5));
+            HDC dc = reinterpret_cast<HDC>(w);
+            if (theme::isDark()) SetTextColor(dc, theme::pal().text1);
+            SetBkColor(dc, theme::pal().errorBg);
+            SetDCBrushColor(dc, theme::pal().errorBg);
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+        }
+        if (HBRUSH b = theme::ctlColor(m, w, l)) return reinterpret_cast<LRESULT>(b);
+        break;
+    case WM_SETTINGCHANGE:
+        // Windows switched between light and dark apps, or high contrast went on or off
+        if ((l && wcscmp(reinterpret_cast<const wchar_t*>(l), L"ImmersiveColorSet") == 0) ||
+            w == SPI_SETHIGHCONTRAST) {
+            if (theme::refreshSystem()) applyTheme();
         }
         break;
     case WM_SYSCOMMAND:
@@ -3130,6 +3212,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         }
         if ((w & 0xFFF0) == kSysUpdates) {
             updater::showDialog(hwnd_);
+            return 0;
+        }
+        if (auto mode = themeOfSysCommand(static_cast<UINT>(w & 0xFFF0))) {
+            setTheme(*mode);
             return 0;
         }
         break;

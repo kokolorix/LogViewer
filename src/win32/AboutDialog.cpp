@@ -7,6 +7,7 @@
 
 #include "Resource.h"
 #include "Shortcuts.h"
+#include "Theme.h"
 #include "Updater.h"
 #include "Version.h" // generated: tools/GenerateVersion.ps1 or cmake/GenerateVersion.cmake
 
@@ -21,7 +22,6 @@ namespace {
 constexpr UINT_PTR kCopyFeedbackTimer = 1;  // restores the caption of the copy button
 constexpr UINT kCopyFeedbackDelay = 1200;   // that long "Copied" stays on the button (ms)
 constexpr wchar_t kCopyCaption[] = L"&Copy";
-constexpr COLORREF kDirtyTextColor = RGB(176, 0, 0);
 
 bool copyText(HWND owner, const std::wstring& text) {
     if (!OpenClipboard(owner)) return false;
@@ -122,6 +122,7 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
         if (updater::updateAvailable())
             SetDlgItemTextW(dlg, IDC_ABOUT_UPDATES, (L"&Update to " + updater::available().version + L"…").c_str());
         fillShortcutList(GetDlgItem(dlg, IDC_ABOUT_SHORTCUTS));
+        theme::applyDialog(dlg);
         // focus OK; the dialog manager would otherwise take the copy button
         SetFocus(GetDlgItem(dlg, IDOK));
         return FALSE;
@@ -129,11 +130,16 @@ INT_PTR CALLBACK aboutProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
     case WM_CTLCOLORSTATIC:
         if (GetDlgCtrlID(reinterpret_cast<HWND>(l)) == IDC_ABOUT_DIRTY) {
             HDC dc = reinterpret_cast<HDC>(w);
-            SetTextColor(dc, kDirtyTextColor);
+            HBRUSH bg = theme::ctlColor(msg, w, l);
+            SetTextColor(dc, theme::pal().dirty);
             SetBkMode(dc, TRANSPARENT);
-            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
+            return reinterpret_cast<INT_PTR>(bg ? bg : GetSysColorBrush(COLOR_BTNFACE));
         }
-        break;
+        [[fallthrough]];
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+        return reinterpret_cast<INT_PTR>(theme::ctlColor(msg, w, l));
     case WM_TIMER:
         if (w == kCopyFeedbackTimer) {
             KillTimer(dlg, kCopyFeedbackTimer);

@@ -67,11 +67,14 @@ void FilterPopup::createChildren() {
     search_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 0,
                               0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdSearch)), inst, nullptr);
     SendMessageW(search_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search\u2026"));
+    theme::applyEdit(search_);
 
     list_ = CreateWindowExW(0, WC_LISTVIEWW, L"",
                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_NOCOLUMNHEADER |
                                 LVS_SINGLESEL | LVS_SHOWSELALWAYS,
                             0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdList)), inst, nullptr);
+    // Theme before LVS_EX_CHECKBOXES: the check box images are drawn from the theme set at that moment
+    theme::applyListView(list_, nullptr);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     LVCOLUMNW col{};
     col.mask = LVCF_WIDTH | LVCF_FMT;
@@ -86,6 +89,8 @@ void FilterPopup::createChildren() {
     ok_ = CreateWindowExW(0, WC_BUTTONW, L"OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 0, 0, 0,
                           hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), inst, nullptr);
     for (HWND h : {search_, list_, cancel_, ok_}) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    theme::applyButton(cancel_);
+    theme::applyButton(ok_);
     repopulate();
 }
 
@@ -216,6 +221,19 @@ LRESULT FilterPopup::handle(UINT m, WPARAM w, LPARAM l) {
         }
         break;
     }
+    case WM_ERASEBKGND:
+        if (!theme::isDark()) break;   // class brush (window colour)
+        {
+            RECT rc;
+            GetClientRect(hwnd_, &rc);
+            theme::fillRect(reinterpret_cast<HDC>(w), rc, theme::pal().card);
+        }
+        return 1;
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+        if (HBRUSH b = theme::ctlColor(m, w, l)) return reinterpret_cast<LRESULT>(b);
+        break;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(hwnd_, &ps);

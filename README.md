@@ -171,6 +171,12 @@ Spalten: `level`, `process`, `thread`, `function`, `file`; Blätter: `text "…"
 
 Spaltenbreiten, Fensterposition, Breite des Detailbereichs, Breite und Sichtbarkeit der Seitenleiste sowie der Verlauf (`RecentFiles`, die gemerkten Filter in `RecentFilters`) liegen unter `HKCU\Software\LogViewer`.
 
+### Dunkles Design
+
+Im Systemmenü (Klick aufs Fenstersymbol oder Alt+Leertaste) unter „Theme“ und per Rechtsklick auf die Werkzeugleiste: „Use Windows setting“ (Standard, folgt „App-Modus“ in den Windows-Farbeinstellungen und wechselt sofort mit), „Light“ oder „Dark“. Die Wahl steht in `HKCU\Software\LogViewer\Theme` (0 = Windows, 1 = hell, 2 = dunkel).
+
+Dunkel werden Tabelle, Kopfzeile der Tabelle, Detailbereich, Seitenleiste, Werkzeugleiste, Filter-Popup, Kontext- und Systemmenüs, Scrollbalken, Tooltips, Titelleiste und die Dialoge „About“ und „Updates“. Hell bleiben Meldungsfenster (`MessageBox`) und der Datei-öffnen-Dialog, die Windows selbst zeichnet. Bei aktivem Kontrastmodus bleibt LogViewer bei „Use Windows setting“ hell. Dunkle Steuerelemente und Menüs brauchen Windows 10 1903 oder neuer; auf älteren Versionen ist nur das selbst Gezeichnete dunkel.
+
 ## lvdump (CLI zum Kern)
 
 ```

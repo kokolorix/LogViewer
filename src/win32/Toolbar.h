@@ -33,6 +33,7 @@ public:
     void layout(int width);                     ///< At the top over the full width.
     /// @brief Recreates the icons for the new DPI.
     void onDpiChanged(HFONT font);
+    void applyTheme();                          ///< Glyphs and tooltips in the current theme.
 
     void setChecked(WORD cmd, bool on);                   ///< Shows an on/off button as pressed.
     void setEnabled(WORD cmd, bool on);                   ///< Enables or greys a button.
@@ -45,6 +46,10 @@ public:
 
 private:
     void createImages();
+    /// Background of a button in custom draw state @p state (CDIS_*).
+    static COLORREF buttonBackground(UINT state);
+    /// Dark theme: paints the dropdown arrow light over the one of the visual style.
+    void paintDropArrow(const NMTBCUSTOMDRAW& cd) const;
     void addButtons();   ///< (Re)creates the buttons for the current labels setting.
 
     HWND hwnd_ = nullptr;

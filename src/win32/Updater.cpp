@@ -7,6 +7,7 @@
 
 #include "Credentials.h"
 #include "Resource.h"
+#include "Theme.h"
 #include "Version.h" // generated: tools/GenerateVersion.ps1 or cmake/GenerateVersion.cmake
 #include "core/Json.h"
 
@@ -869,7 +870,7 @@ std::wstring dialogSource(HWND dlg) {
     return trimmed(text);
 }
 
-INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM) {
+INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
     case WM_INITDIALOG: {
         g_dialog = dlg;
@@ -877,6 +878,7 @@ INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM) {
         SendDlgItemMessageW(dlg, IDC_UPDATE_SOURCE, EM_SETCUEBANNER, TRUE,
                             reinterpret_cast<LPARAM>(L"Folder of the running LogViewer.exe"));
         SetDlgItemTextW(dlg, IDC_UPDATE_RUNNING, (L"Running: " + updater::running().describe()).c_str());
+        theme::applyDialog(dlg);
         showState(dlg);
         // Opened with a build found (chip, system menu): the button is what is wanted
         if (g_state.status == Status::Available) {
@@ -887,6 +889,11 @@ INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM) {
         return TRUE;
     }
     case kMsgChanged: showState(dlg); return TRUE;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+        return reinterpret_cast<INT_PTR>(theme::ctlColor(msg, w, l));
     case WM_COMMAND:
         switch (LOWORD(w)) {
         case IDC_UPDATE_CHECK: startCheck(dialogSource(dlg), true); return TRUE;

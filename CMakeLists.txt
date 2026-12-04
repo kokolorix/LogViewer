@@ -71,12 +71,14 @@ if(WIN32)
         src/win32/Credentials.cpp
         src/win32/CommandLine.cpp
         src/win32/SingleInstance.cpp
+        src/win32/Theme.cpp
         res/LogViewer.rc
     )
     add_dependencies(LogViewer lv_version)
     target_include_directories(LogViewer PRIVATE "${LV_GENERATED_DIR}")
     target_link_libraries(LogViewer PRIVATE lvcore comctl32 comdlg32 shell32 uxtheme advapi32 ole32 uuid
-        bcrypt winhttp version) # Updater: SHA-256, HTTPS, version resource
+        bcrypt winhttp version # Updater: SHA-256, HTTPS, version resource
+        dwmapi)                # Theme: dark title bar
     if(MSVC)
         # The manifest comes from the .rc file
         target_link_options(LogViewer PRIVATE /MANIFEST:NO)

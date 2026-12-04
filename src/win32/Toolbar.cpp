@@ -182,8 +182,8 @@ bool Toolbar::create(HWND parent, int id, HFONT font, bool labels) {
 
 void Toolbar::createImages() {
     const UINT dpi = dpiOf(GetParent(hwnd_));
-    HIMAGELIST img = glyphImages(dpi, theme::kText2);
-    HIMAGELIST dis = glyphImages(dpi, hex(0xa8b0bc));
+    HIMAGELIST img = glyphImages(dpi, theme::pal().text2);
+    HIMAGELIST dis = glyphImages(dpi, theme::pal().disabled);
     glyphs_ = img && dis;
     SendMessageW(hwnd_, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(glyphs_ ? img : nullptr));
     SendMessageW(hwnd_, TB_SETDISABLEDIMAGELIST, 0, reinterpret_cast<LPARAM>(glyphs_ ? dis : nullptr));
@@ -261,6 +261,13 @@ void Toolbar::onDpiChanged(HFONT font) {
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
+void Toolbar::applyTheme() {
+    if (!hwnd_) return;
+    createImages();   // the glyphs are rendered in the text colour of the theme
+    theme::applyTooltip(reinterpret_cast<HWND>(SendMessageW(hwnd_, TB_GETTOOLTIPS, 0, 0)));
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
 void Toolbar::setChecked(WORD cmd, bool on) {
     if (hwnd_) SendMessageW(hwnd_, TB_CHECKBUTTON, cmd, MAKELPARAM(on ? TRUE : FALSE, 0));
 }
@@ -276,6 +283,47 @@ RECT Toolbar::buttonRect(WORD cmd) const {
     return r;
 }
 
+COLORREF Toolbar::buttonBackground(UINT state) {
+    const theme::Palette& p = theme::pal();
+    COLORREF bg = p.card;
+    if (state & CDIS_CHECKED) bg = p.accentLight;
+    if (state & CDIS_HOT) bg = (state & CDIS_CHECKED) ? p.accentHot : p.hover;
+    if (state & CDIS_SELECTED) bg = p.pressed;
+    return bg;
+}
+
+void Toolbar::paintDropArrow(const NMTBCUSTOMDRAW& cd) const {
+    const auto index = SendMessageW(hwnd_, TB_COMMANDTOINDEX, cd.nmcd.dwItemSpec, 0);
+    if (index < 0) return;
+    // TB_GETITEMDROPDOWNRECT answers for every button, so ask the style first
+    TBBUTTON button{};
+    if (!SendMessageW(hwnd_, TB_GETBUTTON, static_cast<WPARAM>(index), reinterpret_cast<LPARAM>(&button)) ||
+        !(button.fsStyle & BTNS_DROPDOWN) || (button.fsStyle & BTNS_WHOLEDROPDOWN))
+        return;   // no separate dropdown part
+    RECT dd{};
+    if (!SendMessageW(hwnd_, TB_GETITEMDROPDOWNRECT, static_cast<WPARAM>(index), reinterpret_cast<LPARAM>(&dd)))
+        return;
+    const int dpi = static_cast<int>(dpiOf(hwnd_));
+    auto s = [dpi](int v) { return MulDiv(v, dpi, 96); };
+    // Cover the dark arrow; the inset keeps the rounded border of a hot or checked button
+    RECT inner = dd;
+    InflateRect(&inner, -s(2), -s(3));
+    theme::fillRect(cd.nmcd.hdc, inner, buttonBackground(cd.nmcd.uItemState));
+    // Small triangle pointing down, centred in the dropdown part
+    const int w = s(7) | 1, h = (w + 1) / 2;
+    const int x = (dd.left + dd.right - w) / 2, y = (dd.top + dd.bottom - h) / 2;
+    const POINT tri[3] = {{x, y}, {x + w, y}, {x + w / 2, y + h}};
+    const COLORREF c = (cd.nmcd.uItemState & CDIS_DISABLED) ? theme::pal().disabled : theme::pal().text1;
+    HDC dc = cd.nmcd.hdc;
+    SetDCBrushColor(dc, c);
+    SetDCPenColor(dc, c);
+    auto ob = SelectObject(dc, GetStockObject(DC_BRUSH));
+    auto op = SelectObject(dc, GetStockObject(DC_PEN));
+    Polygon(dc, tri, 3);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+}
+
 bool Toolbar::onNotify(NMHDR* hdr, LRESULT& result) {
     switch (hdr->code) {
     case NM_CUSTOMDRAW: {
@@ -284,25 +332,30 @@ bool Toolbar::onNotify(NMHDR* hdr, LRESULT& result) {
             // Background like the search bar below, a line at the bottom
             RECT rc{};
             GetClientRect(hwnd_, &rc);
-            theme::fillRect(cd->nmcd.hdc, rc, theme::kCard);
+            theme::fillRect(cd->nmcd.hdc, rc, theme::pal().card);
             RECT line{rc.left, rc.bottom - 1, rc.right, rc.bottom};
-            theme::fillRect(cd->nmcd.hdc, line, theme::kBorder);
+            theme::fillRect(cd->nmcd.hdc, line, theme::pal().border);
             result = CDRF_NOTIFYITEMDRAW;
             return true;
         }
         if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
             // Buttons that are on in the accent colour (like the chips), otherwise as usual
             const UINT st = cd->nmcd.uItemState;
-            COLORREF bg = theme::kCard;
-            if (st & CDIS_CHECKED) bg = theme::kAccentL;
-            if (st & CDIS_HOT) bg = (st & CDIS_CHECKED) ? hex(0xc7ddf8) : hex(0xeef2f6);
-            if (st & CDIS_SELECTED) bg = hex(0xbcd4f2);
-            if (bg != theme::kCard) {
+            const COLORREF bg = buttonBackground(st);
+            if (bg != theme::pal().card) {
                 const int rad = MulDiv(4, static_cast<int>(dpiOf(hwnd_)), 96);
-                theme::fillRound(cd->nmcd.hdc, cd->nmcd.rc, bg, (st & CDIS_CHECKED) ? theme::kAccent : bg, rad);
+                theme::fillRound(cd->nmcd.hdc, cd->nmcd.rc, bg, (st & CDIS_CHECKED) ? theme::pal().accent : bg, rad);
             }
-            cd->clrText = (st & CDIS_DISABLED) ? hex(0xa8b0bc) : (st & CDIS_CHECKED) ? theme::kAccent : theme::kText1;
+            cd->clrText = (st & CDIS_DISABLED) ? theme::pal().disabled : (st & CDIS_CHECKED) ? theme::pal().accent : theme::pal().text1;
             result = TBCDRF_NOEDGES | TBCDRF_NOBACKGROUND | TBCDRF_USECDCOLORS | TBCDRF_NOOFFSET;
+            // The dropdown arrow comes from the visual style, which draws it black whatever the
+            // text colour: in the dark theme it is painted over afterwards
+            if (theme::isDark()) result |= CDRF_NOTIFYPOSTPAINT;
+            return true;
+        }
+        if (cd->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT) {
+            paintDropArrow(*cd);
+            result = CDRF_DODEFAULT;
             return true;
         }
         result = CDRF_DODEFAULT;

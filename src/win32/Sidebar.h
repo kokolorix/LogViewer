@@ -96,6 +96,8 @@ public:
     HWND hwnd() const { return tree_; }
     /// @brief Sets the font (DPI change).
     void setFont(HFONT font);
+    /// @brief Colours, scroll bars and tooltips of the current theme.
+    void applyTheme();
     /// @brief History for the section "Recent"; @p missing[i]: file(s) of entry i not found (grey).
     void setRecent(const lv::RecentFiles* recent, std::vector<char> missing);
 

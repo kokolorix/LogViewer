@@ -62,6 +62,13 @@ HWND DetailPane::create(HWND parent, const theme::Fonts* fonts, const theme::Fon
     return hwnd_;
 }
 
+void DetailPane::applyTheme() {
+    if (!hwnd_) return;
+    theme::applyScrollable(body_.hwnd(), nullptr);
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    InvalidateRect(body_.hwnd(), nullptr, FALSE);
+}
+
 void DetailPane::setZoom(int percent) {
     zoom_ = percent;
     applyFonts();
@@ -135,7 +142,7 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
         if (!e.field(Field::Status).empty()) {
             theme::Pair c = e.level == lv::Level::Error || e.level == lv::Level::Warning
                                 ? theme::levelColors(e.level)
-                                : theme::Pair{theme::kGreen, hex(0xe8f5e9)};
+                                : theme::Pair{theme::pal().green, theme::pal().greenLight};
             overview_.push_back({L"STATUS", widenCell(e.field(Field::Status)), true, c});
         }
         add(L"METHOD", e.field(Field::Method));
@@ -362,9 +369,9 @@ void DetailPane::paintTitle(HDC dc) {
     RECT rc;
     GetClientRect(hwnd_, &rc);
     RECT hdr{0, 0, rc.right, s(34)};
-    theme::fillRect(dc, hdr, theme::kHeader);
+    theme::fillRect(dc, hdr, theme::pal().header);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, theme::kHeaderTx);
+    SetTextColor(dc, theme::pal().headerText);
     auto of = SelectObject(dc, fonts_->uiBold);
     RECT tr = hdr;
     tr.left += s(12);
@@ -372,15 +379,15 @@ void DetailPane::paintTitle(HDC dc) {
     DrawTextW(dc, title_.empty() ? L"Details" : title_.c_str(), -1, &tr,
               DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     RECT mr = maxRect(), cr = closeRect();
-    if (hotButton_ == 1) theme::fillRect(dc, mr, hex(0x34557f));
-    if (hotButton_ == 2) theme::fillRect(dc, cr, hex(0xab3535));
+    if (hotButton_ == 1) theme::fillRect(dc, mr, theme::pal().headerHotMax);
+    if (hotButton_ == 2) theme::fillRect(dc, cr, theme::pal().headerHotClose);
     DrawTextW(dc, maximized_ ? L"⧉" : L"⊞", -1, &mr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     DrawTextW(dc, L"✕", -1, &cr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     SelectObject(dc, of);
 }
 
 void DetailPane::paintBody(HDC dc, const RECT& client) {
-    theme::fillRect(dc, client, theme::kCard);
+    theme::fillRect(dc, client, theme::pal().card);
     SetBkMode(dc, TRANSPARENT);
     const int pad = zs(14), labelW = zs(110);
     const int dy = -scrollY_;
@@ -395,8 +402,8 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
         if (r.bottom < client.top || r.top > client.bottom) continue;
         switch (it.kind) {
         case Item::Header: {
-            theme::fillRect(dc, r, static_cast<int>(i) == hotItem_ ? hex(0xcfe0fb) : theme::kAccentL);
-            SetTextColor(dc, theme::kAccent);
+            theme::fillRect(dc, r, static_cast<int>(i) == hotItem_ ? theme::pal().accentHot : theme::pal().accentLight);
+            SetTextColor(dc, theme::pal().accent);
             SelectObject(dc, bodyFonts_->uiSmallBold);
             RECT tr = r;
             tr.left += zs(10);
@@ -408,7 +415,7 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
         }
         case Item::Body: {
             RECT line{r.left, r.bottom, r.right, r.bottom + 1};
-            theme::fillRect(dc, line, hex(0xe2e8f0));
+            theme::fillRect(dc, line, theme::pal().sectionLine);
             RECT tr{r.left + pad, r.top + zs(8), r.right - pad, r.bottom - zs(8)};
             if (it.index == Overview) {
                 int y = tr.top;
@@ -416,7 +423,7 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
                 for (auto& f : overview_) {
                     RECT lr{tr.left, y, tr.left + labelW, y + rowH};
                     SelectObject(dc, bodyFonts_->uiSmallBold);
-                    SetTextColor(dc, theme::kText2);
+                    SetTextColor(dc, theme::pal().text2);
                     DrawTextW(dc, f.label.c_str(), -1, &lr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
                     if (f.badge) {
                         SIZE sz{};
@@ -429,7 +436,7 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
                         y += rowH;
                     } else {
                         SelectObject(dc, bodyFonts_->mono);
-                        SetTextColor(dc, theme::kText1);
+                        SetTextColor(dc, theme::pal().text1);
                         RECT vr{tr.left + labelW, y + zs(2), tr.right, tr.bottom};
                         RECT calc = vr;
                         DrawTextW(dc, f.value.c_str(), -1, &calc,
@@ -440,7 +447,7 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
                 }
             } else if (const std::wstring* text = textOf(it.index)) {
                 SelectObject(dc, bodyFonts_->mono);
-                SetTextColor(dc, theme::kText1);
+                SetTextColor(dc, theme::pal().text1);
                 const std::wstring& t = *text;
                 DrawTextW(dc, t.c_str(), -1, &tr, DT_WORDBREAK | DT_EDITCONTROL | DT_EXPANDTABS | DT_NOPREFIX);
             }
@@ -448,25 +455,25 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
         }
         case Item::StackRow: {
             const auto& f = frames_[static_cast<std::size_t>(it.index)];
-            if (static_cast<int>(i) == hotItem_) theme::fillRect(dc, r, hex(0xf0f4f8));
+            if (static_cast<int>(i) == hotItem_) theme::fillRect(dc, r, theme::pal().hover);
             SelectObject(dc, bodyFonts_->mono);
             RECT nr{r.left + pad, r.top, r.left + pad + zs(26), r.bottom};
             RECT mr{nr.right + zs(8), r.top, nr.right + zs(8) + zs(150), r.bottom};
             RECT fr{mr.right + zs(8), r.top, r.right - pad, r.bottom};
             const UINT fmt = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
             if (f.number.empty()) {
-                SetTextColor(dc, theme::kText1);
+                SetTextColor(dc, theme::pal().text1);
                 RECT all{r.left + pad, r.top, r.right - pad, r.bottom};
                 std::wstring raw = widen(f.raw);
                 DrawTextW(dc, raw.c_str(), -1, &all, fmt);
                 break;
             }
             std::wstring num = widen(f.number), mod = widen(f.module), fn = widen(f.function);
-            SetTextColor(dc, theme::kText2);
+            SetTextColor(dc, theme::pal().text2);
             DrawTextW(dc, num.c_str(), -1, &nr, fmt | DT_RIGHT);
-            SetTextColor(dc, theme::kAccent);
+            SetTextColor(dc, theme::pal().accent);
             DrawTextW(dc, mod.c_str(), -1, &mr, fmt);
-            SetTextColor(dc, theme::kText1);
+            SetTextColor(dc, theme::pal().text1);
             SIZE sz{};
             GetTextExtentPoint32W(dc, fn.c_str(), static_cast<int>(fn.size()), &sz);
             RECT fnr = fr;
@@ -475,7 +482,7 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
             if (!f.location.empty() && fnr.right + zs(12) < fr.right) {
                 RECT lr{fnr.right + zs(12), r.top, fr.right, r.bottom};
                 std::wstring loc = widen(f.location);
-                SetTextColor(dc, f.file.empty() ? theme::kText2 : hex(0x2b6cb0));
+                SetTextColor(dc, f.file.empty() ? theme::pal().text2 : theme::pal().link);
                 DrawTextW(dc, loc.c_str(), -1, &lr, (fmt & ~DT_END_ELLIPSIS) | DT_PATH_ELLIPSIS);
             }
             break;
