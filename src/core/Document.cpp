@@ -24,14 +24,14 @@ bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
 }
 
 LogDocument::LogDocument(std::vector<std::filesystem::path> files, std::optional<Encoding> forced, FilterState filter,
-                         SortState sort)
+                         std::optional<SortState> sort)
     : id_(nextId_++), forced_(forced) {
     addFiles(files);
     model_ = std::make_unique<LogModel>();
     for (const auto& f : files_) model_->addFile(f, forced_);
     view_ = std::make_unique<LogView>(*model_);
     setFilter(std::move(filter));
-    view_->setSort(sort);
+    view_->setSort(sort ? *sort : defaultSort(files_.size()));
 }
 
 std::string LogDocument::title() const {
@@ -71,7 +71,9 @@ bool LogDocument::removeFile(const std::filesystem::path& file) {
 
 void LogDocument::reset() {
     FilterState filter = view_ ? view_->filter() : FilterState{};
-    SortState sort = view_ ? view_->sort() : SortState{};
+    SortState sort = view_ ? view_->sort() : defaultSort(files_.size());
+    // Files added or removed: a default order follows the new file count, a chosen one stays
+    if (sort == defaultSort(1) || sort == defaultSort(2)) sort = defaultSort(files_.size());
     view_.reset();
     model_ = std::make_unique<LogModel>();
     for (const auto& f : files_) model_->addFile(f, forced_);

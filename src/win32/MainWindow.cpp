@@ -761,11 +761,11 @@ void MainWindow::restore(const Snapshot& sn, Keep keep) {
     suppressSel_ = false;
 
     const auto& st = view_->sort();
-    const bool byTime = st.column == Column::Time;
+    const bool follow = lv::sortFollowsNewEntries(st);
     if (keep == Keep::Anchor) {
-        if (byTime && st.descending && sn.atTop) {
+        if (follow && st.descending && sn.atTop) {
             if (n) ListView_EnsureVisible(list_, 0, FALSE);           // newest on top: stay at the top
-        } else if (byTime && !st.descending && sn.atBottom) {
+        } else if (follow && !st.descending && sn.atBottom) {
             if (n) ListView_EnsureVisible(list_, n - 1, FALSE);       // tail -f
         } else if (sn.top) {
             if (auto row = view_->rowOf(*sn.top)) {
@@ -915,7 +915,7 @@ void MainWindow::onListNotify(NMHDR* hdr, LRESULT& /*result*/) {
         Column c = listColumns_.at(static_cast<std::size_t>(nm->iSubItem));
         lv::SortState st = view_->sort();
         if (st.column == c) st.descending = !st.descending;
-        else st = {c, c == Column::Time};
+        else st = {c, lv::sortFollowsNewEntries({c, true})};   // time and line: newest first
         applySort(st);
         break;
     }
