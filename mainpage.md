@@ -3,8 +3,9 @@
 LogViewer ist ein nativer Windows-Viewer für die Tab-separierten Debug-Logs
 von ClipWatch, infraDATA und den anderen Werkzeugen (Spalten `Zeit Prozess
 Thread LogLevel Duration(ms) Message Function LogSource Detail Callstack`),
-für EfConnector-Logs (XML, SOAP- und REST-Variante) und für die Logs des
-BrServer-Applikationsservers (`BrServerLog_*.log`).
+für EfConnector-Logs (XML, SOAP- und REST-Variante), für die Logs des
+BrServer-Applikationsservers (`BrServerLog_*.log`) und für den SQL-Trace der
+SQLite-Datenbankschicht (`SQLite-<pid>.log`).
 
 Er ersetzt den HTML-Viewer aus `Debug-Log.ps1`: gleiche Farben, gleiche
 Filter, aber ohne HTML-Generierung, ohne 50.000-Zeilen-Limit und mit echtem

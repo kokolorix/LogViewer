@@ -323,6 +323,97 @@ static void testBrServer() {
     }
 }
 
+/**
+ * SQLite trace: recognised by its header, operation split off the message,
+ * process id from the file name, CR CR LF inside statements as one line break.
+ */
+static void testSqlite() {
+    LogModel m;
+    m.addFile(g_data / "SQLite-4711.log");
+    m.poll();
+    CHECK_EQ(m.size(), std::size_t(6));
+    CHECK(m.format() == LogFormat::Sqlite);
+    CHECK_EQ(m.levelCounts()[Level::Info], std::size_t(6));
+
+    const auto& q = m.entry(0);
+    CHECK_EQ(q.line, 2u);
+    CHECK_EQ(q.field(Field::Time), std::string_view("2026-12-03 20:54:06.939"));
+    CHECK_EQ(q.field(Field::Process), std::string_view("4711"));   // from the file name
+    CHECK_EQ(q.field(Field::Thread), std::string_view("53700"));
+    CHECK(q.hasDuration && q.duration == 66423.0);
+    CHECK_EQ(q.field(Field::Function), std::string_view("Command(Dbx.SQL)"));
+    const auto msg = q.field(Field::Message);
+    CHECK(msg.rfind("SELECT D.ID AS ID,", 0) == 0);
+    CHECK(msg.find("\r\r") == std::string_view::npos);              // CR CR LF joined
+    CHECK(msg.find("group by ID_Document\r\nunion all\r\nselect") != std::string_view::npos);
+    CHECK(msg.find("\r\n ORDER BY D.ID DESC") != std::string_view::npos); // plain CRLF kept
+    CHECK(q.field(Field::Callstack).empty());
+
+    // Callstack with frames separated by bare CRs, modules padded with single blanks
+    const auto& d = m.entry(1);
+    CHECK_EQ(d.field(Field::Function), std::string_view("DbNameVonTabelle"));
+    CHECK_EQ(d.field(Field::Message), std::string_view("SELECT * FROM Containers WHERE 0=1"));
+    CHECK(!d.hasDuration);
+    auto frames = parseCallstack(d.field(Field::Callstack));
+    CHECK_EQ(frames.size(), std::size_t(7));
+    if (frames.size() == 7) {
+        CHECK_EQ(frames[0].module, std::string("DBXSQLite.bpl"));
+        CHECK_EQ(frames[1].module, std::string("DbxCommonDriver370.bpl"));
+        CHECK_EQ(frames[1].function,
+                 std::string("DataDbxmetadatacommandfactoryTDBXMetaDataCommandDerivedExecuteQuery$qqrv"));
+        CHECK_EQ(frames[6].function, std::string("RtlGetAppContainerNamedObjectPath"));
+    }
+
+    // ": " later in the message does not move the split point
+    const auto& o = m.entry(3);
+    CHECK_EQ(o.field(Field::Function), std::string_view("OpenDatabase"));
+    CHECK_EQ(o.field(Field::Message), std::string_view("D:\\Data\\Sample\\Sample.s3db, BusyTimeout: 5000"));
+    CHECK(parseCallstack(m.entry(4).field(Field::Callstack)).empty()); // callstack of a bare CR
+
+    // The date makes the next morning sort after the evening
+    CHECK(m.entry(5).timeKey > q.timeKey);
+    CHECK_EQ(m.lastTimeText(), std::string("2026-12-04 09:53:02.165"));
+
+    // The operation is a filter column
+    LogView v(m);
+    FilterState f;
+    f.excluded[static_cast<std::size_t>(FilterColumn::Function)].insert("DbNameVonTabelle");
+    v.setFilter(f);
+    CHECK_EQ(v.size(), std::size_t(4));
+
+    CHECK(columnsFor(LogFormat::Sqlite, false) ==
+          (std::vector<Column>{Column::Line, Column::Time, Column::Level, Column::Process, Column::Thread,
+                               Column::Duration, Column::Function, Column::Message}));
+    CHECK_EQ(columnTitle(Column::Function, LogFormat::Sqlite), std::string_view("Operation"));
+    CHECK_EQ(formatName(LogFormat::Sqlite), std::string_view("SQLite"));
+
+    // Same result in small chunks (CR CR LF and the CRs of the callstack at chunk borders)
+    std::string raw = readAll(g_data / "SQLite-4711.log");
+    auto whole = feedAll(raw, raw.size());
+    CHECK_EQ(whole.size(), std::size_t(6));
+    for (std::size_t chunk : {1u, 2u, 3u, 7u, 64u}) {
+        auto parts = feedAll(raw, chunk);
+        bool same = parts.size() == whole.size();
+        for (std::size_t i = 0; same && i < parts.size(); ++i) same = parts[i].text == whole[i].text;
+        CHECK(same);
+    }
+
+    // Only the exact header set is the SQLite trace: with a process column it stays TSV,
+    // and the message is not split.
+    SourceReader r("SQLite-99.log", "x", 0);
+    auto b = r.feed("Timestamp\tProcess\tThread\tLevel\tDuration\tMessage\tCallstack\r\n"
+                    "2026-12-03 10:00:00.000\t1\t2\tINFO\t\t\"Command(Dbx.SQL): select 1\"\t\"\"\r\n", true);
+    CHECK(r.format() == LogFormat::Tsv);
+    CHECK(b.entries.size() == 1 && b.entries[0].field(Field::Function).empty());
+    // No "word: " prefix (blank in front of the colon): message unchanged; no pid in the name: no process
+    SourceReader r2("trace.log", "x", 0);
+    b = r2.feed("Timestamp\tThread\tLevel\tDuration\tMessage\tCallstack\r\n"
+                "2026-12-03 10:00:00.000\t2\tINFO\t\t\"select 'a: b'\"\t\"\"\r\n", true);
+    CHECK(r2.format() == LogFormat::Sqlite);
+    CHECK(b.entries.size() == 1 && b.entries[0].field(Field::Function).empty() &&
+          b.entries[0].field(Field::Message) == "select 'a: b'" && b.entries[0].field(Field::Process).empty());
+}
+
 static void testEncodings() {
     const std::string umlaut = "Gr\xC3\xB6\xC3\x9F" "e \xE2\x82\xAC";   // "Größe €" in UTF-8
     const std::string hdr = "Zeit\tProzess\tThread\tLogLevel\tDuration(ms)\tMessage\r\n";
@@ -1517,6 +1608,7 @@ int main(int argc, char** argv) {
     testChunkedFeedIsIdentical();
     testTsvLineEnds();
     testBrServer();
+    testSqlite();
     testEncodings();
     testView();
     testTailingAndRotation();

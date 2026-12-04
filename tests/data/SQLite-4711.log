@@ -1,0 +1,21 @@
+Timestamp	Thread	Level	Duration	Message	Callstack
+2026-12-03 20:54:06.939	53700	INFO	66423	"Command(Dbx.SQL): SELECT D.ID AS ID, L.LinkCount AS LinkCount
+ FROM Documents D
+ LEFT OUTER JOIN (select ID_Document, count(*) as LinkCount from DocumentLinks group by ID_Document
+union all
+select ID_Document, count(*) as LinkCount from FormLinks group by ID_Document
+) AS L ON L.ID_Document = D.ID
+ WHERE D.ID IN (1003, 1002, 1001)
+ ORDER BY D.ID DESC"	""
+2026-12-03 20:54:06.939	53700	INFO		"DbNameVonTabelle: SELECT * FROM Containers WHERE 0=1"	" 1 # DBXSQLite.bpl          TDBXSQLiteMetaDataReaderFetchCollection$qqrx20SystemUnicodeString 2 # DbxCommonDriver370.bpl DataDbxmetadatacommandfactoryTDBXMetaDataCommandDerivedExecuteQuery$qqrv 3 # dbexpress370.bpl       DataSqlexprTCustomSQLDataSetInternalOpen$qqrv 4 # dbrtl370.bpl           DataDbTDataSetOpen$qqrv 5 # AppKomp.bpl            TAppDataSetProviderInternalGetRecords$qqriri 6 # KERNEL32.DLL           BaseThreadInitThunk 7 # ntdll.dll              RtlGetAppContainerNamedObjectPath"
+2026-12-03 20:54:06.939	53700	INFO		"DbNameVonTabelle: SELECT * FROM Containers WHERE 0=1"	" 1 # DBXSQLite.bpl          TDBXSQLiteMetaDataReaderFetchCollection$qqrx20SystemUnicodeString 2 # DbxCommonDriver370.bpl DataDbxmetadatacommandfactoryTDBXMetaDataCommandDerivedExecuteQuery$qqrv 3 # dbexpress370.bpl       DataSqlexprTCustomSQLDataSetInternalOpen$qqrv 4 # dbrtl370.bpl           DataDbTDataSetOpen$qqrv 5 # AppKomp.bpl            TAppDataSetProviderInternalGetRecords$qqriri 6 # KERNEL32.DLL           BaseThreadInitThunk 7 # ntdll.dll              RtlGetAppContainerNamedObjectPath"
+2026-12-03 20:56:59.021	23612	INFO		"OpenDatabase: D:\Data\Sample\Sample.s3db, BusyTimeout: 5000"	" 1 # AppKomp.bpl           TAppDbConnectionCreate$qrx20SystemUnicodeString 2 # AppServer.exe         MainrdmFinalize 3 # KERNEL32.DLL          BaseThreadInitThunk"
+2026-12-03 20:56:59.030	23612	INFO	1	"Command(Dbx.SQL): select sql from sqlite_master where type = 'index' and lower(tbl_name) = 'containers'"	""
+2026-12-04 09:53:02.165	53700	INFO	5193520	"Command(Dbx.SQL): SELECT D.ID AS ID, L.LinkCount AS LinkCount
+ FROM Documents D
+ LEFT OUTER JOIN (select ID_Document, count(*) as LinkCount from DocumentLinks group by ID_Document
+union all
+select ID_Document, count(*) as LinkCount from FormLinks group by ID_Document
+) AS L ON L.ID_Document = D.ID
+ WHERE D.ID IN (1003, 1002, 1001)
+ ORDER BY D.ID DESC"	""

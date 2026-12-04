@@ -58,6 +58,7 @@ std::string_view columnTitle(Column c, LogFormat f) {
         default: break;
         }
     }
+    if (f == LogFormat::Sqlite && c == Column::Function) return "Operation";
     switch (c) {
     case Column::Line:      return "Line";
     case Column::Time:      return "Time";
@@ -93,6 +94,9 @@ std::vector<Column> columnsFor(LogFormat f, bool multiFile) {
     case LogFormat::BrServer:  // no duration; category, client and app name in the TSV fields
         v = {C::Line, C::Time, C::Level, C::Process, C::Thread, C::Function, C::Message, C::Detail,
              C::LogSource};
+        break;
+    case LogFormat::Sqlite:  // no function, source or detail columns; the operation takes Function's place
+        v = {C::Line, C::Time, C::Level, C::Process, C::Thread, C::Duration, C::Function, C::Message};
         break;
     }
     if (multiFile) v.push_back(C::File);

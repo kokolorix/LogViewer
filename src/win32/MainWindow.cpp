@@ -124,7 +124,7 @@ bool isEdit(HWND h) {
 
 MainWindow::MainWindow() {
     for (std::size_t i = 0; i < lv::kColumnCount; ++i)
-        colWidth96_[i] = efColWidth96_[i] = brColWidth96_[i] = kDefaultWidth[i];
+        colWidth96_[i] = efColWidth96_[i] = brColWidth96_[i] = sqlColWidth96_[i] = kDefaultWidth[i];
     // EfConnector: time with date, operation/resource and arguments/query wider
     efColWidth96_[static_cast<std::size_t>(Column::Time)] = 165;
     efColWidth96_[static_cast<std::size_t>(Column::Function)] = 260;
@@ -137,6 +137,14 @@ MainWindow::MainWindow() {
     brColWidth96_[static_cast<std::size_t>(Column::Message)] = 520;
     brColWidth96_[static_cast<std::size_t>(Column::Detail)] = 190;
     brColWidth96_[static_cast<std::size_t>(Column::LogSource)] = 130;
+    // SQLite: time with date; process and thread are numbers, the operation is short
+    // ("Command(Dbx.SQL)"), the statement gets the rest
+    sqlColWidth96_[static_cast<std::size_t>(Column::Time)] = 165;
+    sqlColWidth96_[static_cast<std::size_t>(Column::Process)] = 60;
+    sqlColWidth96_[static_cast<std::size_t>(Column::Thread)] = 70;
+    sqlColWidth96_[static_cast<std::size_t>(Column::Duration)] = 90;
+    sqlColWidth96_[static_cast<std::size_t>(Column::Function)] = 140;
+    sqlColWidth96_[static_cast<std::size_t>(Column::Message)] = 640;
 }
 
 const std::string MainWindow::kNoError;
@@ -2454,6 +2462,7 @@ void MainWindow::loadSettings() {
     loadWidths(L"ColumnWidths", colWidth96_);
     loadWidths(L"EfColumnWidths", efColWidth96_);
     loadWidths(L"BrColumnWidths", brColWidth96_);
+    loadWidths(L"SqlColumnWidths", sqlColWidth96_);
     DWORD sz = 0;
     DWORD dw = 0;
     sz = sizeof(dw);
@@ -2494,6 +2503,8 @@ void MainWindow::saveSettings() {
                    sizeof(efColWidth96_));
     RegSetValueExW(key, L"BrColumnWidths", 0, REG_BINARY, reinterpret_cast<const BYTE*>(brColWidth96_.data()),
                    sizeof(brColWidth96_));
+    RegSetValueExW(key, L"SqlColumnWidths", 0, REG_BINARY, reinterpret_cast<const BYTE*>(sqlColWidth96_.data()),
+                   sizeof(sqlColWidth96_));
     DWORD dw = static_cast<DWORD>(detailWidth96_);
     RegSetValueExW(key, L"DetailWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(sidebarWidth96_);

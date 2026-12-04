@@ -74,10 +74,10 @@ void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_
             case Column::Line: return 5;
             case Column::Time: return 23;
             case Column::Thread: return 8;
-            case Column::Duration: return 6;
+            case Column::Duration: return m.format() == LogFormat::Sqlite ? 8 : 6;
             case Column::Status: return 12;
             case Column::Method: return 6;
-            case Column::Function: return m.format() == LogFormat::BrServer ? 16 : 34;
+            case Column::Function: return m.format() == LogFormat::BrServer ? 16 : m.format() == LogFormat::Sqlite ? 18 : 34;
             case Column::Level: return 7;
             case Column::Process: return 7;
             case Column::Detail: return 26;
@@ -113,7 +113,7 @@ void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_
 
 /// Prints all fields and the parsed callstack of the entry with this line number.
 void printDetail(const LogModel& m, std::uint32_t line) {
-    // Column titles depend on the format (BrServer: Category, App, Client), padded like "Process ".
+    // Column titles depend on the format (BrServer: Category, App, Client; SQLite: Operation), padded like "Process ".
     auto label = [&m](Column c) {
         std::string t(columnTitle(c, m.format()));
         if (t.size() < 8) t.resize(8, ' ');

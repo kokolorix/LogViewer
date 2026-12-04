@@ -214,6 +214,7 @@ std::string_view formatName(LogFormat f) {
     case LogFormat::EfSoap: return "EfConnector SOAP";
     case LogFormat::EfRest: return "EfConnector REST";
     case LogFormat::BrServer: return "BrServer";
+    case LogFormat::Sqlite:   return "SQLite";
     }
     return {};
 }
