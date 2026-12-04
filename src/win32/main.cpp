@@ -17,11 +17,22 @@
 
 #include "MainWindow.h"
 #include "Updater.h"
+#include "core/CoreLayout.h"
 
 #include <shellapi.h>
 
 /// @brief Entry point: command line, DPI awareness, COM, main window, message loop.
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
+    // Stale lvcore.lib (only the EXE rebuilt after a core header changed): the
+    // program would crash later at a random place, typically on Reload. See CoreLayout.h.
+    if (lv::coreLayout() != lv::libraryCoreLayout()) {
+        MessageBoxW(nullptr,
+                    L"lvcore.lib does not match LogViewer.exe: the core library was built with "
+                    L"older headers.\n\nRebuild the solution (not only the LogViewer project).",
+                    L"LogViewer", MB_ICONERROR | MB_OK);
+        return 1;
+    }
+
     std::vector<std::wstring> args;
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
