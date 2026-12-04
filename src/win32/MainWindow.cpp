@@ -551,6 +551,28 @@ void MainWindow::setPaused(bool p) {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void MainWindow::setViewCleared(bool clear) {
+    Doc* d = doc();
+    if (!d) return;
+    if (!clear && !d->cleared()) return;
+    Snapshot snap = snapshot();
+    if (clear) {
+        closeDetail();   // its entry is hidden now
+        d->clearView();
+        // Nothing left to anchor to: stick to the edge where new entries arrive
+        snap = {};
+        snap.atTop = view_->sort().descending;
+        snap.atBottom = !snap.atTop;
+    } else {
+        d->showAll();
+    }
+    d->selection.retainVisible(d->view());
+    restore(snap, clear ? Keep::Anchor : Keep::Selection);
+    sidebar_.updateDoc(*d, true);
+    syncToolbar();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 bool MainWindow::levelExcluded(Level l) const {
     if (!model_ || !view_) return false;
     const auto& pool = model_->pool(FilterColumn::Level);
@@ -1226,8 +1248,9 @@ void MainWindow::syncToolbar() {
     toolbar_.setChecked(IDM_COPY_HEADER, copyHeader_);
     toolbar_.setChecked(IDM_CELLS, cellMode_);
     const bool has = doc() != nullptr;
-    for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_DETAIL, IDM_PAUSE, IDM_REGEX, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
+    for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_DETAIL, IDM_PAUSE, IDM_CLEAR_VIEW, IDM_REGEX, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
         toolbar_.setEnabled(cmd, has);
+    toolbar_.setEnabled(IDM_SHOW_ALL, cleared());
 }
 
 void MainWindow::toolbarMenu(POINT pt) {
@@ -1347,7 +1370,7 @@ void MainWindow::contextMenu(POINT pt) {
     std::wstring shown = value.empty() ? L"(empty)" : widenCell(value);
     if (shown.size() > 40) shown = shown.substr(0, 39) + L"\u2026";
 
-    enum { CopyRow = 1, CopyAlt, CopyCell, OnlyThis, HideThis, ResetFilters, SelectAll, OptHeader, OptCells, OpenSource };
+    enum { CopyRow = 1, CopyAlt, CopyCell, OnlyThis, HideThis, ResetFilters, ClearView, ShowAll, SelectAll, OptHeader, OptCells, OpenSource };
     const auto st = doc()->selection.stats(*view_, displayColumns(), cellMode_);
     std::wstring copyText = cellMode_ ? (st.cells == 1 ? std::wstring(L"Copy cell") : L"Copy " + plural(st.cells, L"cell", L"cells"))
                                       : (st.rows == 1 ? std::wstring(L"Copy row") : L"Copy " + plural(st.rows, L"row", L"rows"));
@@ -1363,6 +1386,8 @@ void MainWindow::contextMenu(POINT pt) {
     }
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, ResetFilters, L"Reset all filters");
+    AppendMenuW(m, MF_STRING, ClearView, L"Clear view\tCtrl+L");
+    if (cleared()) AppendMenuW(m, MF_STRING, ShowAll, L"Show all\tCtrl+Shift+L");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, SelectAll, L"Select all\tCtrl+A");
     AppendMenuW(m, MF_STRING | (copyHeader_ ? MF_CHECKED : 0), OptHeader, L"Include column headers when copying");
@@ -1395,6 +1420,8 @@ void MainWindow::contextMenu(POINT pt) {
         break;
     }
     case ResetFilters: SendMessageW(hwnd_, WM_COMMAND, IDM_RESET_FILTERS, 0); break;
+    case ClearView: setViewCleared(true); break;
+    case ShowAll: setViewCleared(false); break;
     case OpenSource: openSourceOf(entry); break;
     }
 }
@@ -1654,7 +1681,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
 
     enum {
         MOpen = 1, MToggle, MNegate, MCopy, MPasteAdd, MPasteAnd, MPasteOr, MNextAnd, MNextOr, MSwitchOp, MUngroup,
-        MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClose,
+        MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClearView, MShowAll, MClose,
     };
     HMENU m = CreatePopupMenu();
     if (!ref) {
@@ -1702,6 +1729,8 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         AppendMenuW(m, MF_STRING, MAddFiles, L"Add files to this log…");
         AppendMenuW(m, MF_STRING, MReload, L"Reload\tF5");
         AppendMenuW(m, MF_STRING, MPause, paused() ? L"Resume" : L"Pause");
+        AppendMenuW(m, MF_STRING, MClearView, L"Clear view\tCtrl+L");
+        if (cleared()) AppendMenuW(m, MF_STRING, MShowAll, L"Show all\tCtrl+Shift+L");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, MClose, L"Close log\tCtrl+W");
     } else {
@@ -1779,6 +1808,8 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         if (doc()) reloadDoc(*doc());
         break;
     case MPause: setPaused(!paused()); break;
+    case MClearView: setViewCleared(true); break;
+    case MShowAll: setViewCleared(false); break;
     case MClose: closeDoc(r.doc); break;
     }
 }
@@ -1933,10 +1964,21 @@ std::wstring MainWindow::chipSignature() const {
     }
     sig += widen(regexError()) + L'|';
     sig += paused() ? L'P' : L'L';
+    if (cleared()) sig += std::to_wstring(doc()->clearedCount()) + L'C';
     sig += updater::updateAvailable() ? L'U' : L'-';
     for (auto& c : sig)
         if (c >= L'1' && c <= L'9') c = L'0';
     return sig;
+}
+
+/// "shown / total" in the toolbar; after Clear view also how many are hidden by it, so an
+/// empty table is not mistaken for a filter that matches nothing.
+std::wstring MainWindow::countText() const {
+    if (!view_) return {};
+    if (!regexError().empty()) return widen(regexError());
+    std::wstring t = std::to_wstring(view_->size()) + L" / " + std::to_wstring(model_->size());
+    if (cleared()) t += L"  (" + std::to_wstring(doc()->clearedCount()) + L" cleared)";
+    return t;
 }
 
 void MainWindow::refreshChips() {
@@ -1987,8 +2029,7 @@ void MainWindow::layoutChips(HDC dc) {
     std::wstring pauseText = paused() ? L"\u25B6 Resume" : L"\u23F8 Live";
     add(ChipKind::Pause, 0, pauseText, fonts_.uiBold);
 
-    std::wstring cnt = view_ ? std::to_wstring(view_->size()) + L" / " + std::to_wstring(model_->size()) : L"";
-    if (!regexError().empty()) cnt = widen(regexError());
+    std::wstring cnt = countText();
     int cw = std::min<int>(textW(fonts_.uiSmall, cnt) + s(8), s(320));
     countRc_ = {x - cw, toolbarRc_.top, x, toolbarRc_.bottom};
     x -= cw + s(8);
@@ -2070,9 +2111,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     theme::fillRect(dc, border, theme::kBorder);
 
     if (view_) {
-        std::wstring cnt = regexError().empty()
-                               ? std::to_wstring(view_->size()) + L" / " + std::to_wstring(model_->size())
-                               : widen(regexError());
+        std::wstring cnt = countText();
         SetTextColor(dc, regexError().empty() ? theme::kText2 : theme::kErrorBad);
         SelectObject(dc, fonts_.uiSmall);
         DrawTextW(dc, cnt.c_str(), -1, &countRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
@@ -2661,6 +2700,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case IDM_PAUSE: setPaused(!paused()); return 0;
+        case IDM_CLEAR_VIEW: setViewCleared(true); return 0;
+        case IDM_SHOW_ALL: setViewCleared(false); return 0;
         case IDM_DETAIL: detailOpen_ ? closeDetail() : openDetail(); return 0;
         case IDM_ABOUT: showAbout(); return 0;
         case IDM_ZOOM_IN: zoomStep(1); return 0;

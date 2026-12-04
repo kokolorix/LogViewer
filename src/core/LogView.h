@@ -171,6 +171,22 @@ public:
     /// @brief Row of an entry by binary search, or @c std::nullopt if it is filtered out.
     std::optional<std::size_t> rowOf(std::uint32_t entryIndex) const;
 
+    /**
+     * @brief Hides all entries with an index below @p first and rebuilds.
+     *
+     * This is "Clear view": the user wants to watch what happens from now on
+     * without truncating the file the application is still writing to. Since
+     * LogModel only appends, everything that existed at the moment of
+     * clearing has a smaller index than everything that arrives later, so a
+     * single index is an exact boundary, also for merged logs, and costs
+     * nothing per entry. It is kept apart from FilterState on purpose: it is
+     * not a filter the user builds, copies or pastes, and resetting the
+     * filters must not bring the cleared entries back.
+     */
+    void setFirstEntry(std::uint32_t first);
+    /// @brief Smallest visible entry index; 0 = nothing cleared.
+    std::uint32_t firstEntry() const { return firstEntry_; }
+
     /// @brief Display text of a cell (UTF-8); Line is formatted, File is the source tag.
     std::string cellText(std::size_t row, Column c) const;
     /// @brief Display text of a cell of @p e (UTF-8).
@@ -221,6 +237,7 @@ private:
     /// Per column: id -> excluded. @c char instead of @c bool, so the vector is a plain array, not bits.
     std::array<std::vector<char>, kFilterColumnCount> excludedIds_;
     std::vector<std::uint32_t> rows_;
+    std::uint32_t firstEntry_ = 0;   ///< See setFirstEntry().
 };
 
 } // namespace lv

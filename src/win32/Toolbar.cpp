@@ -19,7 +19,7 @@ namespace {
 
 /// Icons in the order of the image list.
 enum Image : int {
-    ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgPause, ImgFind, ImgRegex, ImgReset, ImgCopy,
+    ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgPause, ImgClearView, ImgShowAll, ImgFind, ImgRegex, ImgReset, ImgCopy,
     ImgHeader, ImgSelectAll, ImgCells, ImgAbout, ImgCount
 };
 
@@ -31,6 +31,8 @@ constexpr wchar_t kGlyphs[ImgCount] = {
     L'\xE8A0',  // OpenPane: sidebar
     L'\xE90D',  // DockRight: detail pane
     L'\xE769',  // Pause
+    L'\xE74D',  // Delete (trash can): clear view
+    L'\xE7B3',  // RedEye: show all again
     L'\xE721',  // Search
     L'\xE943',  // Code: regular expression
     L'\xE894',  // Clear: reset filters
@@ -61,6 +63,8 @@ constexpr Button kButtons[] = {
     {IDM_SIDEBAR, ImgSidebar, kCheck, L"Sidebar", L"Show / hide the sidebar"},
     {IDM_DETAIL, ImgDetail, kCheck, L"Details", L"Show / hide the details of the current row"},
     {IDM_PAUSE, ImgPause, kCheck, L"Pause", L"Pause live updates (new entries are collected)"},
+    {IDM_CLEAR_VIEW, ImgClearView, kPush, L"Clear", L"Clear the view: hide all entries so far, show only new ones (the file stays unchanged)"},
+    {IDM_SHOW_ALL, ImgShowAll, kPush, L"Show all", L"Show the cleared entries again"},
     {0, 0, BTNS_SEP, nullptr, nullptr},
     {IDM_FIND, ImgFind, kPush, L"Search", L"Search"},
     {IDM_REGEX, ImgRegex, kCheck, L"Regex", L"Search with a regular expression"},
@@ -172,17 +176,7 @@ bool Toolbar::create(HWND parent, int id, HFONT font, bool labels) {
     SendMessageW(hwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
     createImages();
 
-    TBBUTTON buttons[std::size(kButtons)]{};
-    for (std::size_t i = 0; i < std::size(kButtons); ++i) {
-        const Button& b = kButtons[i];
-        buttons[i].iBitmap = b.cmd ? (glyphs_ ? b.image : I_IMAGENONE) : 0;
-        buttons[i].idCommand = b.cmd;
-        buttons[i].fsState = TBSTATE_ENABLED;
-        buttons[i].fsStyle = b.style;
-        buttons[i].iString = reinterpret_cast<INT_PTR>(b.text);
-    }
-    SendMessageW(hwnd_, TB_ADDBUTTONSW, std::size(buttons), reinterpret_cast<LPARAM>(buttons));
-    applyLabels();
+    addButtons();
     return true;
 }
 
@@ -206,26 +200,42 @@ void Toolbar::createImages() {
     SendMessageW(hwnd_, TB_SETEXTENDEDSTYLE, 0, ex);
 }
 
-void Toolbar::applyLabels() {
-    // Mixed buttons: text only with BTNS_SHOWTEXT. Without icons the text is all there is.
-    const int count = static_cast<int>(SendMessageW(hwnd_, TB_BUTTONCOUNT, 0, 0));
-    for (int i = 0; i < count; ++i) {
-        TBBUTTONINFOW info{};
-        info.cbSize = sizeof(info);
-        info.dwMask = TBIF_BYINDEX | TBIF_STYLE;
-        if (SendMessageW(hwnd_, TB_GETBUTTONINFOW, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&info)) < 0 ||
-            (info.fsStyle & BTNS_SEP))
-            continue;
-        const bool show = labels_ || !glyphs_;
-        info.fsStyle = static_cast<BYTE>(show ? (info.fsStyle | BTNS_SHOWTEXT) : (info.fsStyle & ~BTNS_SHOWTEXT));
-        SendMessageW(hwnd_, TB_SETBUTTONINFOW, static_cast<WPARAM>(i), reinterpret_cast<LPARAM>(&info));
+void Toolbar::addButtons() {
+    // Buttons are always added anew instead of switching BTNS_SHOWTEXT with
+    // TB_SETBUTTONINFO: the toolbar measures a BTNS_AUTOSIZE button when it is
+    // added, and a style change afterwards does not make it measure the text
+    // again, so the labels stayed invisible although "Show labels" was on.
+    // Checked and enabled states survive the rebuild.
+    const int old = static_cast<int>(SendMessageW(hwnd_, TB_BUTTONCOUNT, 0, 0));
+    BYTE states[std::size(kButtons)]{};
+    for (std::size_t i = 0; i < std::size(kButtons); ++i) {
+        const LRESULT st = old ? SendMessageW(hwnd_, TB_GETSTATE, kButtons[i].cmd, 0) : -1;
+        states[i] = (kButtons[i].cmd && st != -1) ? static_cast<BYTE>(st) : static_cast<BYTE>(TBSTATE_ENABLED);
     }
+    for (int i = old - 1; i >= 0; --i) SendMessageW(hwnd_, TB_DELETEBUTTON, static_cast<WPARAM>(i), 0);
+
+    // Mixed buttons: text only with BTNS_SHOWTEXT. Without icons the text is all there is.
+    const bool show = labels_ || !glyphs_;
+    TBBUTTON buttons[std::size(kButtons)]{};
+    for (std::size_t i = 0; i < std::size(kButtons); ++i) {
+        const Button& b = kButtons[i];
+        buttons[i].iBitmap = b.cmd ? (glyphs_ ? b.image : I_IMAGENONE) : 0;
+        buttons[i].idCommand = b.cmd;
+        buttons[i].fsState = states[i];
+        buttons[i].fsStyle = static_cast<BYTE>(b.cmd && show ? (b.style | BTNS_SHOWTEXT) : b.style);
+        buttons[i].iString = reinterpret_cast<INT_PTR>(b.text);
+    }
+    SendMessageW(hwnd_, TB_ADDBUTTONSW, std::size(buttons), reinterpret_cast<LPARAM>(buttons));
     SendMessageW(hwnd_, TB_AUTOSIZE, 0, 0);
 }
 
 void Toolbar::setLabels(bool on) {
+    if (on == labels_) return;
     labels_ = on;
-    if (hwnd_) applyLabels();
+    if (hwnd_) {
+        addButtons();
+        InvalidateRect(hwnd_, nullptr, TRUE);
+    }
 }
 
 int Toolbar::height() const {
@@ -247,7 +257,7 @@ void Toolbar::onDpiChanged(HFONT font) {
     SendMessageW(hwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
     createImages();
     SendMessageW(hwnd_, TB_SETBUTTONSIZE, 0, 0);
-    applyLabels();
+    addButtons();   // measures the buttons again with the new font
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
 

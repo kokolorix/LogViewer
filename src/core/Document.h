@@ -88,6 +88,8 @@ public:
      *
      * Filter and sort order are kept, because they are what the user set up;
      * selection and position are reset, because the entries they refer to are gone.
+     * A cleared view (clearView()) shows everything again: reloading reads the
+     * file from the start, and that is what the user asked for.
      */
     void reset();
 
@@ -102,7 +104,10 @@ public:
      * New entries reach the view only with flush() (pause, throttling while
      * loading). On ApplyResult::invalidated the view is rebuilt right away,
      * even when paused, and the remembered anchor is dropped: the view's
-     * entry indices would otherwise point at removed entries.
+     * entry indices would otherwise point at removed entries. The boundary
+     * of clearView() is moved down by the number of removed entries below it,
+     * so a rotated file shows its new content while the other files of a
+     * merged log stay cleared.
      */
     LogModel::ApplyResult apply(std::uint16_t source, SourceReader::Batch&& batch);
     /// @brief Changes waiting for flush()?
@@ -120,6 +125,26 @@ public:
     bool setFilter(FilterState f);
     /// @brief Message of the last invalid regex, empty if the filter is valid.
     const std::string& regexError() const { return regexError_; }
+
+    /**
+     * @brief Clears the view: hides every entry read so far, the file stays as it is.
+     *
+     * Meant for following one operation in a live log: clear, trigger the
+     * operation, and only its entries are shown. Entries waiting for flush()
+     * (pause, throttling) are cleared too, because they were read before the
+     * click even if they were not on screen yet. Filter and sort order are
+     * untouched; the anchor is dropped, its entries are gone from the view.
+     *
+     * Entries replaced in place later (EfConnector: the response to a call
+     * that was still running) stay hidden: the call started before clearing.
+     */
+    void clearView();
+    /// @brief Undoes clearView(): shows all entries again.
+    void showAll();
+    /// @brief Has the view been cleared (are entries hidden by clearView())?
+    bool cleared() const { return view_->firstEntry() > 0; }
+    /// @brief Number of entries hidden by clearView() (independent of the filter).
+    std::size_t clearedCount() const { return view_->firstEntry(); }
 
     bool paused = false;            ///< Pause: collect new entries, do not flush().
     ViewAnchor anchor;              ///< Remembered position while the log is not active.

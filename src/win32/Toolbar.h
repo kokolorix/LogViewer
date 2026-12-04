@@ -45,7 +45,7 @@ public:
 
 private:
     void createImages();
-    void applyLabels();
+    void addButtons();   ///< (Re)creates the buttons for the current labels setting.
 
     HWND hwnd_ = nullptr;
     HIMAGELIST images_ = nullptr, disabled_ = nullptr;

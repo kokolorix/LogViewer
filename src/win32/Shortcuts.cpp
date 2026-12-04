@@ -18,6 +18,8 @@ constexpr Command kCommands[] = {
     {IDM_NEXT, ShortcutGroup::Logs, L"Next log"},
     {IDM_PREV, ShortcutGroup::Logs, L"Previous log"},
     {IDM_PAUSE, ShortcutGroup::Logs, L"Pause / resume live updates"},
+    {IDM_CLEAR_VIEW, ShortcutGroup::Logs, L"Clear view: hide all entries so far (the file stays unchanged)"},
+    {IDM_SHOW_ALL, ShortcutGroup::Logs, L"Show all entries again after clearing"},
     {IDM_SIDEBAR, ShortcutGroup::Logs, L"Show / hide sidebar"},
     {IDM_ABOUT, ShortcutGroup::Logs, L"About LogViewer"},
     {IDM_FIND, ShortcutGroup::Search, L"Search"},
@@ -49,6 +51,7 @@ constexpr KeyBinding kBindings[] = {
     {FVIRTKEY | FCONTROL, VK_OEM_PLUS, IDM_ZOOM_IN},   {FVIRTKEY | FCONTROL, VK_ADD, IDM_ZOOM_IN},
     {FVIRTKEY | FCONTROL, VK_OEM_MINUS, IDM_ZOOM_OUT}, {FVIRTKEY | FCONTROL, VK_SUBTRACT, IDM_ZOOM_OUT},
     {FVIRTKEY | FCONTROL, '0', IDM_ZOOM_RESET},        {FVIRTKEY | FCONTROL, VK_NUMPAD0, IDM_ZOOM_RESET},
+    {FVIRTKEY | FCONTROL, 'L', IDM_CLEAR_VIEW},        {FVIRTKEY | FCONTROL | FSHIFT, 'L', IDM_SHOW_ALL},
 };
 
 constexpr OtherKey kOther[] = {

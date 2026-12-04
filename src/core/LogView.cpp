@@ -271,7 +271,7 @@ void LogView::rebuild() {
     resolveExcluded();
     rows_.clear();
     const auto& es = model_.entries();
-    for (std::uint32_t i = 0; i < es.size(); ++i)
+    for (std::uint32_t i = firstEntry_; i < es.size(); ++i)
         if (accept(es[i])) rows_.push_back(i);
     std::sort(rows_.begin(), rows_.end(), [this](auto a, auto b) { return less(a, b); });
 }
@@ -280,11 +280,16 @@ void LogView::appendFrom(std::size_t firstNew) {
     resolveExcluded(); // new values (e.g. the first TRACE) may already be excluded
     const auto& es = model_.entries();
     auto mid = static_cast<std::ptrdiff_t>(rows_.size());
-    for (auto i = static_cast<std::uint32_t>(firstNew); i < es.size(); ++i)
+    for (auto i = std::max(static_cast<std::uint32_t>(firstNew), firstEntry_); i < es.size(); ++i)
         if (accept(es[i])) rows_.push_back(i);
     auto cmpf = [this](auto a, auto b) { return less(a, b); };
     std::sort(rows_.begin() + mid, rows_.end(), cmpf);
     std::inplace_merge(rows_.begin(), rows_.begin() + mid, rows_.end(), cmpf);
+}
+
+void LogView::setFirstEntry(std::uint32_t first) {
+    firstEntry_ = first;
+    rebuild();
 }
 
 std::optional<std::size_t> LogView::rowOf(std::uint32_t entryIndex) const {
