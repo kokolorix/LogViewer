@@ -67,7 +67,7 @@ inline std::wstring widenMultiline(std::string_view s) {
 }
 
 /// @brief 0xRRGGBB (as in CSS) -> COLORREF, so the colours can be copied from the HTML viewer.
-inline COLORREF hex(unsigned rgb) { return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF); }
+constexpr COLORREF hex(unsigned rgb) { return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF); }
 
 /// @brief DPI of a window (per-monitor aware), 96 if unknown.
 inline UINT dpiOf(HWND h) {

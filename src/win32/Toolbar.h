@@ -33,6 +33,7 @@ public:
     void layout(int width);                     ///< At the top over the full width.
     /// @brief Recreates the icons for the new DPI.
     void onDpiChanged(HFONT font);
+    void applyTheme();                          ///< Glyphs and tooltips in the current theme.
 
     void setChecked(WORD cmd, bool on);                   ///< Shows an on/off button as pressed.
     void setEnabled(WORD cmd, bool on);                   ///< Enables or greys a button.

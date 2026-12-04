@@ -182,8 +182,8 @@ bool Toolbar::create(HWND parent, int id, HFONT font, bool labels) {
 
 void Toolbar::createImages() {
     const UINT dpi = dpiOf(GetParent(hwnd_));
-    HIMAGELIST img = glyphImages(dpi, theme::kText2);
-    HIMAGELIST dis = glyphImages(dpi, hex(0xa8b0bc));
+    HIMAGELIST img = glyphImages(dpi, theme::pal().text2);
+    HIMAGELIST dis = glyphImages(dpi, theme::pal().disabled);
     glyphs_ = img && dis;
     SendMessageW(hwnd_, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(glyphs_ ? img : nullptr));
     SendMessageW(hwnd_, TB_SETDISABLEDIMAGELIST, 0, reinterpret_cast<LPARAM>(glyphs_ ? dis : nullptr));
@@ -261,6 +261,15 @@ void Toolbar::onDpiChanged(HFONT font) {
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
+void Toolbar::applyTheme() {
+    if (!hwnd_) return;
+    createImages();   // the glyphs are rendered in the text colour of the theme
+    // Background and buttons are custom drawn; the theme only matters for the dropdown arrow of "Open"
+    theme::applyScrollable(hwnd_, nullptr);
+    theme::applyTooltip(reinterpret_cast<HWND>(SendMessageW(hwnd_, TB_GETTOOLTIPS, 0, 0)));
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
 void Toolbar::setChecked(WORD cmd, bool on) {
     if (hwnd_) SendMessageW(hwnd_, TB_CHECKBUTTON, cmd, MAKELPARAM(on ? TRUE : FALSE, 0));
 }
@@ -284,24 +293,24 @@ bool Toolbar::onNotify(NMHDR* hdr, LRESULT& result) {
             // Background like the search bar below, a line at the bottom
             RECT rc{};
             GetClientRect(hwnd_, &rc);
-            theme::fillRect(cd->nmcd.hdc, rc, theme::kCard);
+            theme::fillRect(cd->nmcd.hdc, rc, theme::pal().card);
             RECT line{rc.left, rc.bottom - 1, rc.right, rc.bottom};
-            theme::fillRect(cd->nmcd.hdc, line, theme::kBorder);
+            theme::fillRect(cd->nmcd.hdc, line, theme::pal().border);
             result = CDRF_NOTIFYITEMDRAW;
             return true;
         }
         if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
             // Buttons that are on in the accent colour (like the chips), otherwise as usual
             const UINT st = cd->nmcd.uItemState;
-            COLORREF bg = theme::kCard;
-            if (st & CDIS_CHECKED) bg = theme::kAccentL;
-            if (st & CDIS_HOT) bg = (st & CDIS_CHECKED) ? hex(0xc7ddf8) : hex(0xeef2f6);
-            if (st & CDIS_SELECTED) bg = hex(0xbcd4f2);
-            if (bg != theme::kCard) {
+            COLORREF bg = theme::pal().card;
+            if (st & CDIS_CHECKED) bg = theme::pal().accentLight;
+            if (st & CDIS_HOT) bg = (st & CDIS_CHECKED) ? theme::pal().accentHot : theme::pal().hover;
+            if (st & CDIS_SELECTED) bg = theme::pal().pressed;
+            if (bg != theme::pal().card) {
                 const int rad = MulDiv(4, static_cast<int>(dpiOf(hwnd_)), 96);
-                theme::fillRound(cd->nmcd.hdc, cd->nmcd.rc, bg, (st & CDIS_CHECKED) ? theme::kAccent : bg, rad);
+                theme::fillRound(cd->nmcd.hdc, cd->nmcd.rc, bg, (st & CDIS_CHECKED) ? theme::pal().accent : bg, rad);
             }
-            cd->clrText = (st & CDIS_DISABLED) ? hex(0xa8b0bc) : (st & CDIS_CHECKED) ? theme::kAccent : theme::kText1;
+            cd->clrText = (st & CDIS_DISABLED) ? theme::pal().disabled : (st & CDIS_CHECKED) ? theme::pal().accent : theme::pal().text1;
             result = TBCDRF_NOEDGES | TBCDRF_NOBACKGROUND | TBCDRF_USECDCOLORS | TBCDRF_NOOFFSET;
             return true;
         }

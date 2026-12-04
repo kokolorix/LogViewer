@@ -75,6 +75,8 @@ public:
     void clear();
     /// @brief Fonts changed (DPI or zoom): re-layout.
     void applyFonts();
+    /// @brief Scroll bar of the body in the current theme; repaints. Call refresh() before for the badge colours.
+    void applyTheme();
     /// @brief Scales the content (not the caption); recreate the body fonts before.
     void setZoom(int percent);
     /// @brief Shows the maximise button as active or not.

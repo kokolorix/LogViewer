@@ -278,6 +278,10 @@ private:
     int chipAt(POINT p) const;
     void onChip(const Chip& c);
     void updateTitle();
+    /// Theme choice from the system or toolbar menu: switches, re-themes and repaints.
+    void setTheme(theme::Mode mode);
+    /// Brings all windows and controls to the current theme (start, switch, Windows setting changed).
+    void applyTheme();
     void showAbout();       ///< About dialog (system menu, F1); from there possibly the update dialog.
     void onUpdaterChanged();                          ///< Update chip, system menu.
     std::vector<std::wstring> restartArguments() const; ///< Open logs as command line for the restart after an update.
@@ -369,6 +373,7 @@ private:
     bool copyHeader_ = false;            ///< setting: copy column headers too
     RECT statusRc_{};
     Toolbar toolbar_;
+    HMENU themeMenu_ = nullptr;          ///< Theme submenu of the system menu (owned by it).
     bool toolbarLabels_ = true;          ///< setting: labels next to the icons
 };
 
