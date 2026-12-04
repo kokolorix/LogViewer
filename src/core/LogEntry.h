@@ -67,11 +67,20 @@ enum class LogFormat : std::uint8_t {
     Tsv,      ///< Tab-separated debug log (ClipWatch and the other tools).
     EfSoap,   ///< EfConnector log, SOAP flavour.
     EfRest,   ///< EfConnector log, REST flavour.
+    /**
+     * Tab-separated log of the BrServer application server. Same parser as
+     * Tsv, but its own columns: Datum and Zeit separately, a category
+     * instead of a function, the client connection (IP, port, protocol) and
+     * the callstack after the message without a separating tab. The reader
+     * maps all of that onto the TSV fields; the format only changes column
+     * titles and which columns are shown.
+     */
+    BrServer,
 };
 /// @brief Display name of a format for the UI.
 std::string_view formatName(LogFormat f);
 /// @brief @c true for both EfConnector flavours, which share columns and detail pane.
-constexpr bool isEfConnector(LogFormat f) { return f != LogFormat::Tsv; }
+constexpr bool isEfConnector(LogFormat f) { return f == LogFormat::EfSoap || f == LogFormat::EfRest; }
 /**
  * @brief Parses a level text, case insensitive.
  *

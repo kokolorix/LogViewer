@@ -66,10 +66,10 @@ void printHeader(const LogModel& m, const LogView& v) {
 
 /// Prints the rows [from, to) of the view as a fixed-width table.
 void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_t to) {
-    if (isEfConnector(m.format())) {
+    if (m.format() != LogFormat::Tsv) {
         // columns as in the UI (columnsFor), fixed widths
         auto cols = columnsFor(m.format(), m.multiFile());
-        auto width = [](Column c) -> int {
+        auto width = [&m](Column c) -> int {
             switch (c) {
             case Column::Line: return 5;
             case Column::Time: return 23;
@@ -77,7 +77,11 @@ void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_
             case Column::Duration: return 6;
             case Column::Status: return 12;
             case Column::Method: return 6;
-            case Column::Function: return 34;
+            case Column::Function: return m.format() == LogFormat::BrServer ? 16 : 34;
+            case Column::Level: return 7;
+            case Column::Process: return 7;
+            case Column::Detail: return 26;
+            case Column::LogSource: return 16;
             default: return 40;
             }
         };
@@ -109,6 +113,12 @@ void printRows(const LogModel& m, const LogView& v, std::size_t from, std::size_
 
 /// Prints all fields and the parsed callstack of the entry with this line number.
 void printDetail(const LogModel& m, std::uint32_t line) {
+    // Column titles depend on the format (BrServer: Category, App, Client), padded like "Process ".
+    auto label = [&m](Column c) {
+        std::string t(columnTitle(c, m.format()));
+        if (t.size() < 8) t.resize(8, ' ');
+        return t;
+    };
     for (const auto& e : m.entries()) {
         if (e.line != line) continue;
         if (isEfConnector(m.format())) {
@@ -127,10 +137,11 @@ void printDetail(const LogModel& m, std::uint32_t line) {
                   << " - [" << m.source(e.source).tag << "]\n"
                   << "  Process : " << e.field(Field::Process) << "\n"
                   << "  Thread  : " << e.field(Field::Thread) << "\n"
-                  << "  Function: " << e.field(Field::Function) << "\n"
-                  << "  Source  : " << e.field(Field::LogSource) << "\n"
+                  << "  " << label(Column::Function) << ": " << e.field(Field::Function) << "\n"
+                  << "  " << label(Column::LogSource) << ": " << e.field(Field::LogSource) << "\n"
                   << "  Message : " << e.field(Field::Message) << "\n";
-        if (!e.field(Field::Detail).empty()) std::cout << "  Detail  : " << e.field(Field::Detail) << "\n";
+        if (!e.field(Field::Detail).empty())
+            std::cout << "  " << label(Column::Detail) << ": " << e.field(Field::Detail) << "\n";
         auto frames = parseCallstack(e.field(Field::Callstack));
         if (!frames.empty()) std::cout << "  Callstack:\n";
         for (auto& f : frames) {

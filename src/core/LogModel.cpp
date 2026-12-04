@@ -157,13 +157,37 @@ constexpr std::size_t kSigBytes = 64;
 /// Sample size for encoding detection, as in Detect-FileEncoding.
 constexpr std::size_t kSniffBytes = 100'000;
 
-/// A known column header name (German and English spellings of the writers).
-struct HeaderName { std::string_view name; Field field; };
+/**
+ * @brief Header columns that have no LogEntry field of their own.
+ *
+ * The BrServer logs split what the other writers keep in one column (date and
+ * time) or write columns no other writer has (the client connection). Rather
+ * than widening every entry by fields that are empty for all other logs, the
+ * reader folds them into the existing fields: the date becomes part of
+ * Field::Time (so entries across midnight sort right), IP, port and protocol
+ * become Field::Detail.
+ */
+enum class Extra : std::uint8_t { Date, ClientIp, ClientPort, Protocol, Count };
+
+/**
+ * @brief A known column header name (German and English spellings of the writers).
+ *
+ * @c brServer marks names only the BrServer writer uses; one of them in the
+ * header is what identifies the format (LogFormat::BrServer), since its file
+ * names and the first bytes look like any other TSV log.
+ */
+struct HeaderName {
+    std::string_view name;
+    std::optional<Field> field;   ///< Target field, or empty for an Extra column.
+    Extra extra = Extra::Count;   ///< Extra column when #field is empty.
+    bool brServer = false;
+};
 /// Header names mapped to fields; compared case-insensitively, first match wins.
 constexpr HeaderName kHeaderNames[] = {
     {"zeit", Field::Time},          {"time", Field::Time},           {"timestamp", Field::Time},
     {"prozess", Field::Process},    {"process", Field::Process},     {"pid", Field::Process},
-    {"thread", Field::Thread},      {"tid", Field::Thread},
+    {"prozessid", Field::Process},  {"processid", Field::Process},
+    {"thread", Field::Thread},      {"tid", Field::Thread},          {"threadid", Field::Thread},
     {"loglevel", Field::Level},     {"level", Field::Level},         {"severity", Field::Level},
     {"duration(ms)", Field::Duration}, {"dauer(ms)", Field::Duration}, {"duration", Field::Duration},
     {"message", Field::Message},    {"meldung", Field::Message},     {"msg", Field::Message},
@@ -171,6 +195,14 @@ constexpr HeaderName kHeaderNames[] = {
     {"logsource", Field::LogSource}, {"quelle", Field::LogSource},   {"source", Field::LogSource},
     {"detail", Field::Detail},      {"details", Field::Detail},
     {"callstack", Field::Callstack}, {"stack", Field::Callstack},    {"stacktrace", Field::Callstack},
+    {"datum", std::nullopt, Extra::Date}, {"date", std::nullopt, Extra::Date},
+    // BrServer: the category is its filterable "what happened" column, which is
+    // what Function is for the other logs; the application name is its source.
+    {"kategorie", Field::Function, Extra::Count, true}, {"category", Field::Function, Extra::Count, true},
+    {"appname", Field::LogSource, Extra::Count, true},
+    {"ipadresse", std::nullopt, Extra::ClientIp, true}, {"ipaddress", std::nullopt, Extra::ClientIp, true},
+    {"clientport", std::nullopt, Extra::ClientPort, true},
+    {"protokoll", std::nullopt, Extra::Protocol, true}, {"protocol", std::nullopt, Extra::Protocol, true},
 };
 
 /// Empty or a number (also with a decimal comma): fits the Duration column.
@@ -184,12 +216,12 @@ bool durationLike(std::string_view s) {
     return ec == std::errc{} && p == tmp.data() + tmp.size();
 }
 
-/// Field of a header name, or @c std::nullopt for an unknown column.
-std::optional<Field> headerField(std::string_view s) {
+/// Entry of a header name, or @c nullptr for an unknown column.
+const HeaderName* headerName(std::string_view s) {
     s = trim(s);
     for (auto& h : kHeaderNames)
-        if (ieq(s, h.name)) return h.field;
-    return std::nullopt;
+        if (ieq(s, h.name)) return &h;
+    return nullptr;
 }
 
 } // namespace
@@ -219,6 +251,7 @@ void SourceReader::restart() {
     headerDone_ = false;
     orderChecked_ = false;
     for (std::size_t i = 0; i < kFieldCount; ++i) fieldCol_[i] = i < kTsvFieldCount ? static_cast<int>(i) : -1;
+    extraCol_.fill(-1);
     nextLine_ = 1;
 }
 
@@ -316,10 +349,19 @@ SourceReader::Batch SourceReader::feed(std::string_view bytes, bool final) {
 }
 
 void SourceReader::mapHeader(const std::vector<std::string>& fields) {
+    static_assert(std::tuple_size_v<decltype(extraCol_)> == static_cast<std::size_t>(Extra::Count));
     fieldCol_.fill(-1);
-    for (std::size_t c = 0; c < fields.size(); ++c)
-        if (auto f = headerField(fields[c]); f && fieldCol_[static_cast<std::size_t>(*f)] < 0)
-            fieldCol_[static_cast<std::size_t>(*f)] = static_cast<int>(c);
+    extraCol_.fill(-1);
+    bool brServer = false;
+    for (std::size_t c = 0; c < fields.size(); ++c) {
+        const HeaderName* h = headerName(fields[c]);
+        if (!h) continue;
+        brServer |= h->brServer;
+        int& col = h->field ? fieldCol_[static_cast<std::size_t>(*h->field)]
+                            : extraCol_[static_cast<std::size_t>(h->extra)];
+        if (col < 0) col = static_cast<int>(c);
+    }
+    if (brServer) format_ = LogFormat::BrServer;
 }
 
 /**
@@ -355,7 +397,7 @@ void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out
     if (!headerDone_) {
         headerDone_ = true;
         int known = 0;
-        for (auto& f : fields) known += headerField(f).has_value();
+        for (auto& f : fields) known += headerName(f) != nullptr;
         // Two known names: a single match could be a message that happens to read "Time".
         if (known >= 2) { mapHeader(fields); return; }
         // no header: default order (fieldCol_ from restart())
@@ -367,7 +409,39 @@ void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out
         int c = fieldCol_[i];
         if (c >= 0 && static_cast<std::size_t>(c) < fields.size()) v[i] = fields[c];
     }
+    foldExtras(fields, v);
     out.entries.push_back(makeEntry(v, line));
+}
+
+/**
+ * Folds the Extra columns into the fields (see Extra for why): "date time"
+ * into Time, "ip:port protocol" into Detail unless the file has a Detail
+ * column of its own. The composed texts live in members, so @p v may point
+ * into them until makeEntry() has copied the fields.
+ */
+void SourceReader::foldExtras(const std::vector<std::string>& fields,
+                              std::array<std::string_view, kFieldCount>& v) {
+    auto extra = [&](Extra x) {
+        const int c = extraCol_[static_cast<std::size_t>(x)];
+        return c >= 0 && static_cast<std::size_t>(c) < fields.size() ? trim(fields[c]) : std::string_view{};
+    };
+    auto& time = v[static_cast<std::size_t>(Field::Time)];
+    if (auto date = extra(Extra::Date); !date.empty()) {
+        timeBuf_.assign(date);
+        if (!time.empty()) { timeBuf_ += ' '; timeBuf_.append(time); }
+        time = timeBuf_;
+    }
+    auto& detail = v[static_cast<std::size_t>(Field::Detail)];
+    if (fieldCol_[static_cast<std::size_t>(Field::Detail)] < 0) {
+        const auto ip = extra(Extra::ClientIp), port = extra(Extra::ClientPort), proto = extra(Extra::Protocol);
+        detailBuf_.assign(ip);
+        if (!port.empty()) { detailBuf_ += ':'; detailBuf_.append(port); }
+        if (!proto.empty()) {
+            if (!detailBuf_.empty()) detailBuf_ += ' ';
+            detailBuf_.append(proto);
+        }
+        if (!detailBuf_.empty()) detail = detailBuf_;
+    }
 }
 
 LogEntry SourceReader::makeEntry(const EfCall& call) {

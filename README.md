@@ -1,7 +1,14 @@
 # LogViewer
 
 Nativer Viewer für Tab-separierte Debug-Logs (Spalten `Zeit Prozess Thread LogLevel Duration(ms) Message Function LogSource Detail Callstack`)
-und für EfConnector-Logs (XML, SOAP- und REST-Variante).
+für EfConnector-Logs (XML, SOAP- und REST-Variante) und für BrServer-Logs (`BrServerLog_*.log`).
+
+## BrServer-Logs
+
+Erkannt am Header (`Datum Zeit ProzessId ThreadId LogLevel Kategorie IpAdresse ClientPort Protokoll AppName Meldung Callstack`).
+Datum und Zeit werden zu einer Zeitspalte zusammengefasst (Sortierung über Mitternacht stimmt), **Category** ist filterbar,
+**Client** zeigt `IP:Port Protokoll`, **App** den AppName. Der Callstack steht in der Datei ohne Tab direkt nach der
+Meldung, die Frames durch nacktes CR getrennt; er erscheint trotzdem im Callstack-Bereich der Details.
 
 ## EfConnector-Logs
 
