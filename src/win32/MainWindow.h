@@ -281,6 +281,8 @@ private:
     void showAbout();       ///< About dialog (system menu, F1); from there possibly the update dialog.
     void onUpdaterChanged();                          ///< Update chip, system menu.
     std::vector<std::wstring> restartArguments() const; ///< Open logs as command line for the restart after an update.
+    void openRequest(const std::vector<std::wstring>& args); ///< Opens the files of a second start (canonical command line, see SingleInstance.h).
+    void bringToFront();    ///< Restores the window if minimised and makes it the foreground window.
 
     // --- Actions ---
     void copySelection(bool invertHeader = false, bool table = false);   ///< Ctrl+C or Ctrl+Shift+C.
@@ -322,6 +324,7 @@ private:
     std::optional<DragItem> dragOut_;   ///< Drag started in the sidebar, while it runs.
     std::optional<DragItem> dragIn_;    ///< Drag over the sidebar (ours or from another program).
     std::optional<std::pair<DragItem, DropPlan>> pendingDrop_;   ///< Carried out via a posted message.
+    std::vector<std::vector<std::wstring>> openRequests_;          ///< Command lines of second starts, opened via a posted message.
     std::vector<char> recentMissing_;
     DetailPane detail_;
     bool detailOpen_ = false;

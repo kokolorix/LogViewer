@@ -90,6 +90,7 @@ dort schon.
 | Sidebar.h, DetailPane.h, FilterPopup.h, Toolbar.h | Teile des Hauptfensters |
 | Shortcuts.h, AboutDialog.h | Tastenkürzel an einer Stelle, About-Dialog |
 | Updater.h, Credentials.h | Selbst-Update, Update-Quelle im Credential Manager |
+| CommandLine.h, SingleInstance.h | Kommandozeile; Dateien eines zweiten Starts an die laufende Instanz übergeben |
 | lvdump.cpp | Kommandozeilen-Frontend für den Kern |
 
 ## Datenfluss: Laden und Tailing
@@ -283,6 +284,19 @@ desselben Commits oder ein Dirty-Build unterscheidbar sind. Die laufende EXE
 wird umbenannt statt überschrieben, weil Windows das für ein laufendes Image
 erlaubt. Die Update-Quelle liegt im Credential Manager, weil ein
 pCloud-Freigabelink ein Geheimnis ist.
+
+### Eine laufende Instanz öffnet die Dateien
+
+`LogViewer.exe a.log` übergibt die Dateien per `WM_COPYDATA` an das zuletzt
+benutzte LogViewer-Fenster (gefunden über die Fensterklasse) und endet. Die
+Kommandozeile geht in kanonischer Form hinüber (absolute Pfade, jedes Log als
+`--log`), damit der Empfänger weder Arbeitsverzeichnis noch `-m` des Senders
+kennen muss; beide Seiten benutzen denselben Parser. Der Empfänger öffnet erst
+nach einem `PostMessage`, damit ein Meldungsfenster beim Öffnen den Sender
+nicht blockiert. Ein benannter Mutex serialisiert gleichzeitige Starts (der
+Explorer startet bei Mehrfachauswahl einen Prozess je Datei), bis der erste
+sein Fenster hat. Ohne Dateien, mit `-n` oder beim Neustart nach einem Update
+startet ein eigenes Fenster.
 
 ## Persistenz
 

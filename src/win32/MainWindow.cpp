@@ -6,10 +6,12 @@
 #include "MainWindow.h"
 
 #include "AboutDialog.h"
+#include "CommandLine.h"
 #include "DragDrop.h"
 #include "FilterPopup.h"
 #include "Resource.h"
 #include "Shortcuts.h"
+#include "SingleInstance.h"
 #include "Updater.h"
 
 #include <commdlg.h>
@@ -33,7 +35,7 @@ using lv::Level;
 
 namespace {
 
-constexpr wchar_t kClass[] = L"LvMainWindow";
+constexpr const wchar_t* kClass = kMainWindowClass; // a second start finds the window by it
 constexpr wchar_t kRegKey[] = L"Software\\LogViewer";
 constexpr int kIdList = 1;
 constexpr int kIdSearch = 2;
@@ -44,6 +46,7 @@ constexpr UINT kMsgSidebarToggle = WM_APP + 2;   // checkbox toggled
 constexpr UINT kMsgSidebarDelete = WM_APP + 3;   // Del
 constexpr UINT kMsgSidebarOpenRecent = WM_APP + 4; // click/Enter on an entry of the history
 constexpr UINT kMsgSidebarDrop = WM_APP + 5;     // drop: carried out after DoDragDrop has returned
+constexpr UINT kMsgOpenRequests = WM_APP + 6;   // files from a second start: opened after WM_COPYDATA has returned
 
 /// Sidebar node of a filter (quick filter or rule)?
 bool isFilterNode(const SidebarRef& r) {
@@ -168,6 +171,8 @@ bool MainWindow::create(std::vector<std::vector<std::filesystem::path>> logs, st
     CreateWindowExW(WS_EX_ACCEPTFILES, kClass, L"LogViewer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
                     CW_USEDEFAULT, 1600, 900, nullptr, nullptr, GetModuleHandleW(nullptr), this);
     if (!hwnd_) return false;
+    // Files from a second start even if this instance runs elevated (UIPI would drop WM_COPYDATA)
+    ChangeWindowMessageFilterEx(hwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
 
     // Window position from the registry
     WINDOWPLACEMENT wp{sizeof(wp)};
@@ -2679,16 +2684,8 @@ std::vector<std::wstring> MainWindow::restartArguments() const {
     // The active log last, so it is active again after the restart.
     std::vector<std::wstring> args;
     if (forced_) {
-        // Names parseEncodingName understands (encodingName returns display names)
-        const wchar_t* name = L"utf-8";
-        switch (*forced_) {
-        case lv::Encoding::Cp1252: name = L"cp1252"; break;
-        case lv::Encoding::Utf16LE: name = L"utf-16le"; break;
-        case lv::Encoding::Utf16BE: name = L"utf-16be"; break;
-        default: break;
-        }
         args.push_back(L"-e");
-        args.push_back(name);
+        args.push_back(encodingArgument(*forced_));
     }
     auto add = [&](const lv::LogDocument& d) {
         if (d.files().size() == 1) {
@@ -2704,6 +2701,20 @@ std::vector<std::wstring> MainWindow::restartArguments() const {
         if (&ws_.at(i) != ws_.active()) add(ws_.at(i));
     if (ws_.active()) add(*ws_.active());
     return args;
+}
+
+void MainWindow::bringToFront() {
+    if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
+    // Allowed because the sender passed its foreground right on (AllowSetForegroundWindow)
+    SetForegroundWindow(hwnd_);
+}
+
+void MainWindow::openRequest(const std::vector<std::wstring>& args) {
+    const CommandLine cl = parseCommandLine(args);
+    // -e of the second start applies to its files only, not to what this window opens later
+    const auto keep = std::exchange(forced_, cl.forced ? cl.forced : forced_);
+    for (const auto& group : cl.logs) openFiles(group, group.size() > 1 ? Open::Merge : Open::Separate);
+    forced_ = keep;
 }
 
 void MainWindow::updateTitle() {
@@ -3237,6 +3248,19 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case kMsgSidebarDrop:
         if (auto d = std::exchange(pendingDrop_, std::nullopt)) executeDrop(d->first, d->second);
+        return 0;
+    case WM_COPYDATA:
+        // A second start hands over its files (SingleInstance.h). Only queue them here: the
+        // sender waits for the answer, and opening may show a message box.
+        if (auto args = receiveArguments(reinterpret_cast<const COPYDATASTRUCT*>(l))) {
+            openRequests_.push_back(std::move(*args));
+            PostMessageW(hwnd_, kMsgOpenRequests, 0, 0);
+            bringToFront();
+            return TRUE;
+        }
+        break;
+    case kMsgOpenRequests:
+        for (auto& args : std::exchange(openRequests_, {})) openRequest(args);
         return 0;
     case WM_CONTEXTMENU:
         if (reinterpret_cast<HWND>(w) == sidebar_.hwnd()) {

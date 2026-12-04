@@ -69,6 +69,8 @@ if(WIN32)
         src/win32/AboutDialog.cpp
         src/win32/Updater.cpp
         src/win32/Credentials.cpp
+        src/win32/CommandLine.cpp
+        src/win32/SingleInstance.cpp
         res/LogViewer.rc
     )
     add_dependencies(LogViewer lv_version)
