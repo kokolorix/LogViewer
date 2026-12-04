@@ -201,6 +201,128 @@ static void testChunkedFeedIsIdentical() {
     }
 }
 
+/// Line end rules of TsvParser: CR-only files keep CR as record end, CRLF files treat a bare CR as data.
+static void testTsvLineEnds() {
+    std::vector<std::vector<std::string>> recs;
+    auto collect = [&](const std::vector<std::string>& f) { recs.push_back(f); };
+
+    // Old Mac style: the first record ends with a bare CR -> CR stays a record end.
+    TsvParser p1;
+    p1.parse("a\tb\rc\td\r", collect, true);
+    CHECK_EQ(recs.size(), std::size_t(2));
+    CHECK(!p1.lfTerminated());
+
+    // CRLF file: a bare CR in an unquoted field is data, the CR of the CRLF is not.
+    recs.clear();
+    TsvParser p2;
+    p2.parse("h1\th2\r\nx\ty1\ry2\r\n", collect, true);
+    CHECK(p2.lfTerminated());
+    CHECK_EQ(recs.size(), std::size_t(2));
+    CHECK_EQ(recs[1].size(), std::size_t(2));
+    CHECK_EQ(recs[1][1], std::string("y1\ry2"));
+
+    // BrServer: "message" CR callstack, without a tab -> two fields.
+    recs.clear();
+    TsvParser p3;
+    p3.parse("Meldung\tCallstack\r\n\"msg\"\r1 # a.exe f\r2 # b.dll g\r\r\n", collect, true);
+    CHECK_EQ(recs.size(), std::size_t(2));
+    CHECK_EQ(recs[1].size(), std::size_t(2));
+    CHECK_EQ(recs[1][0], std::string("msg"));
+    CHECK_EQ(recs[1][1], std::string("1 # a.exe f\r2 # b.dll g"));
+
+    // Tailing: a closing quote followed by a CR at the end of the text is not decided yet.
+    recs.clear();
+    TsvParser p4;
+    std::string t = "A\tB\r\n\"msg\"\r";
+    std::size_t used = p4.parse(t, collect, false);
+    CHECK_EQ(recs.size(), std::size_t(1)); // only the header
+    t.erase(0, used);
+    t += "1 # a.exe f\r\n";
+    p4.parse(t, collect, false);
+    CHECK_EQ(recs.size(), std::size_t(2));
+    CHECK_EQ(recs.back().size(), std::size_t(2));
+}
+
+/// BrServer log: own header, date + time, client columns, callstack after the message.
+static void testBrServer() {
+    LogModel m;
+    m.addFile(g_data / "BrServerLog_2026-12-03-21-43-06.log");
+    m.poll();
+    // One entry per record, not one per callstack frame (each frame ends with a bare CR).
+    CHECK_EQ(m.size(), std::size_t(8));
+    CHECK(m.format() == LogFormat::BrServer);
+    CHECK(!isEfConnector(LogFormat::BrServer));
+    CHECK(*m.reader(0).encoding() == Encoding::Cp1252);
+    CHECK_EQ(m.levelCounts()[Level::Warning], std::size_t(2));
+    CHECK_EQ(m.levelCounts()[Level::Info], std::size_t(6));
+
+    const auto& w = m.entry(0);
+    CHECK_EQ(w.line, 2u);
+    CHECK_EQ(w.field(Field::Time), std::string_view("2026-12-03 21:43:07.265"));
+    CHECK_EQ(w.field(Field::Process), std::string_view("3204"));
+    CHECK_EQ(w.field(Field::Thread), std::string_view("42948"));
+    CHECK(w.level == Level::Warning);
+    CHECK_EQ(w.field(Field::Function), std::string_view("Status"));          // Kategorie
+    CHECK_EQ(w.field(Field::LogSource), std::string_view("BrServerApp.exe")); // AppName
+    CHECK_EQ(w.field(Field::Message), std::string_view("[demo_Server]: Dossier-Synchronisation ist deaktiviert"));
+    CHECK(w.field(Field::Detail).empty()); // no client columns in this record
+    auto frames = parseCallstack(w.field(Field::Callstack));
+    CHECK_EQ(frames.size(), std::size_t(10));
+    if (frames.size() == 10) {
+        CHECK_EQ(frames[0].number, std::string("1"));
+        CHECK_EQ(frames[0].module, std::string("BrServerApp.exe"));
+        CHECK_EQ(frames[0].function, std::string("MainrdmFinalize"));
+        CHECK_EQ(frames[6].module, std::string("BOOST_THREAD-BCB32C-MT-X32-1_70.DLL"));
+        CHECK_EQ(frames[6].function, std::string("0x67F012D9"));
+        CHECK_EQ(frames[9].number, std::string("10"));
+        CHECK_EQ(frames[9].function, std::string("RtlGetAppContainerNamedObjectPath"));
+    }
+
+    // Record with IpAdresse/ClientPort/Protokoll and without AppName
+    const auto& c = m.entry(4);
+    CHECK_EQ(c.line, 6u);
+    CHECK_EQ(c.field(Field::Detail), std::string_view("192.168.0.10:60431 tcp/ip"));
+    CHECK(c.field(Field::LogSource).empty());
+    CHECK_EQ(parseCallstack(c.field(Field::Callstack)).size(), std::size_t(11));
+    // Modules separated from the function by a single blank only
+    const auto& a = m.entry(2);
+    auto af = parseCallstack(a.field(Field::Callstack));
+    CHECK(!af.empty() && af[0].module == "IndyCore370.bpl");
+
+    // Windows-1252 "ö" decoded; the date makes entries after midnight sort after the evening.
+    const auto& l = m.entry(7);
+    CHECK(l.field(Field::Message).rfind("L\xC3\xB6sche Verbindung", 0) == 0);
+    CHECK(l.timeKey > w.timeKey);
+    CHECK_EQ(m.firstTimeText(), std::string("2026-12-03 21:43:07.265"));
+    CHECK_EQ(m.lastTimeText(), std::string("2026-12-04 08:50:37.031"));
+
+    // Searchable by category and client
+    LogView v(m);
+    FilterState f;
+    f.search = "tcp/ip";
+    v.setFilter(f);
+    CHECK_EQ(v.size(), std::size_t(2));
+
+    CHECK(columnsFor(LogFormat::BrServer, false) ==
+          (std::vector<Column>{Column::Line, Column::Time, Column::Level, Column::Process, Column::Thread,
+                               Column::Function, Column::Message, Column::Detail, Column::LogSource}));
+    CHECK_EQ(columnTitle(Column::Function, LogFormat::BrServer), std::string_view("Category"));
+    CHECK_EQ(columnTitle(Column::Detail, LogFormat::BrServer), std::string_view("Client"));
+    CHECK_EQ(columnTitle(Column::LogSource, LogFormat::BrServer), std::string_view("App"));
+    CHECK_EQ(formatName(LogFormat::BrServer), std::string_view("BrServer"));
+
+    // Same result in small chunks: the CR after the closing quote may sit at a chunk border.
+    std::string raw = readAll(g_data / "BrServerLog_2026-12-03-21-43-06.log");
+    auto whole = feedAll(raw, raw.size());
+    CHECK_EQ(whole.size(), std::size_t(8));
+    for (std::size_t chunk : {1u, 2u, 3u, 7u, 64u}) {
+        auto parts = feedAll(raw, chunk);
+        bool same = parts.size() == whole.size();
+        for (std::size_t i = 0; same && i < parts.size(); ++i) same = parts[i].text == whole[i].text;
+        CHECK(same);
+    }
+}
+
 static void testEncodings() {
     const std::string umlaut = "Gr\xC3\xB6\xC3\x9F" "e \xE2\x82\xAC";   // "Größe €" in UTF-8
     const std::string hdr = "Zeit\tProzess\tThread\tLogLevel\tDuration(ms)\tMessage\r\n";
@@ -1393,6 +1515,8 @@ int main(int argc, char** argv) {
     testSampleParse();
     testSwappedDurationMessage();
     testChunkedFeedIsIdentical();
+    testTsvLineEnds();
+    testBrServer();
     testEncodings();
     testView();
     testTailingAndRotation();

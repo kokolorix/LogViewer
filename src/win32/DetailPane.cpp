@@ -163,16 +163,21 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
     add(L"THREAD", e.field(Field::Thread));
     if (!e.field(Field::Level).empty())
         overview_.push_back({L"LEVEL", widenCell(e.field(Field::Level)), true, theme::levelColors(e.level)});
+    // BrServer keeps category, app name and client connection in these fields
+    // (see SourceReader); the client is short, so it goes into the overview
+    // instead of a Detail section of its own.
+    const bool br = fmt == lv::LogFormat::BrServer;
     add(L"DURATION (MS)", e.field(Field::Duration));
-    add(L"FUNCTION", e.field(Field::Function));
-    add(L"SOURCE", e.field(Field::LogSource));
+    add(br ? L"CATEGORY" : L"FUNCTION", e.field(Field::Function));
+    add(br ? L"APP" : L"SOURCE", e.field(Field::LogSource));
+    if (br) add(L"CLIENT", e.field(Field::Detail));
     if (model.multiFile()) {
         const auto& src = model.source(e.source);
         overview_.push_back({L"FILE", widen(src.tag), true, theme::sourceColors(src.colorIndex)});
         overview_.push_back({L"PATH", src.path.wstring()});
     }
     message_ = multiline(e.field(Field::Message));
-    detail_ = multiline(e.field(Field::Detail));
+    if (!br) detail_ = multiline(e.field(Field::Detail));
     frames_ = lv::parseCallstack(e.field(Field::Callstack));
     scrollY_ = 0;
     hotItem_ = -1;

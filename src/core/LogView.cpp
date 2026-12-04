@@ -50,6 +50,14 @@ std::string_view columnTitle(Column c, LogFormat f) {
         default: break;
         }
     }
+    if (f == LogFormat::BrServer) {
+        switch (c) {
+        case Column::Function:  return "Category";
+        case Column::Detail:    return "Client";
+        case Column::LogSource: return "App";
+        default: break;
+        }
+    }
     switch (c) {
     case Column::Line:      return "Line";
     case Column::Time:      return "Time";
@@ -81,6 +89,10 @@ std::vector<Column> columnsFor(LogFormat f, bool multiFile) {
         break;
     case LogFormat::EfRest:  // line, thread, duration, HTTP status, method, resource, query (+ time)
         v = {C::Line, C::Time, C::Thread, C::Duration, C::Status, C::Method, C::Function, C::Message};
+        break;
+    case LogFormat::BrServer:  // no duration; category, client and app name in the TSV fields
+        v = {C::Line, C::Time, C::Level, C::Process, C::Thread, C::Function, C::Message, C::Detail,
+             C::LogSource};
         break;
     }
     if (multiFile) v.push_back(C::File);

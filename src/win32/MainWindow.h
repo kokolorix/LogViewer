@@ -264,8 +264,10 @@ private:
     lv::LogFormat listFormat_ = lv::LogFormat::Tsv;        ///< format the columns were created for
     std::array<int, lv::kColumnCount> colWidth96_{};       ///< widths at 96 DPI (TSV logs)
     std::array<int, lv::kColumnCount> efColWidth96_{};     ///< ditto for EfConnector logs (own columns)
-    /// Width set of the current format: TSV and EfConnector logs have different columns.
+    std::array<int, lv::kColumnCount> brColWidth96_{};     ///< ditto for BrServer logs (date in Time, category, client)
+    /// Width set of the current format: TSV, EfConnector and BrServer logs fill the columns differently.
     std::array<int, lv::kColumnCount>& widths96() {
+        if (listFormat_ == lv::LogFormat::BrServer) return brColWidth96_;
         return lv::isEfConnector(listFormat_) ? efColWidth96_ : colWidth96_;
     }
     std::vector<Chip> chips_;

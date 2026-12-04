@@ -9,11 +9,18 @@
  * - inside quotes tabs, CR and LF may occur (callstacks use a bare CR);
  * - end of record: LF, CRLF or a single CR outside quotes;
  * - empty lines are skipped.
+ *
+ * One exception to the last-but-one rule, see TsvParser::lfTerminated():
+ * once the first record has ended with LF or CRLF, a bare CR no longer ends
+ * a record. The BrServer logs depend on that: they write the callstack
+ * without quotes and without a tab after the quoted message, its frames
+ * separated by bare CRs, and end the record with CRLF.
  */
 
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,6 +67,21 @@ public:
         return consumed;
     }
 
+    /**
+     * @brief Do records end at LF only (bare CR is data)?
+     *
+     * Decided by the first record of the text: if it ends with LF or CRLF,
+     * the file evidently uses those as line ends, and a bare CR is then
+     * treated as data, also outside quotes. A file whose first record ends
+     * with a bare CR (old Mac style) keeps CR as record end.
+     *
+     * In this mode a closing quote followed by a bare CR also ends the
+     * field, as a tab would: BrServer writes @c "message"CR followed by the
+     * callstack frames, with the tab before the Callstack column missing.
+     * Gluing the frames onto the message instead would lose the column.
+     */
+    bool lfTerminated() const { return lfOnly_.value_or(false); }
+
 private:
     /// Outcome of parseRecord().
     enum class Result {
@@ -71,6 +93,8 @@ private:
     Result parseRecord(std::string_view text, std::size_t pos, bool final, std::size_t& next);
 
     std::vector<std::string> fields_;   ///< Fields of the current record, reused between records.
+    /// Line end convention, see lfTerminated(); empty until the first record is complete.
+    std::optional<bool> lfOnly_;
 };
 
 } // namespace lv

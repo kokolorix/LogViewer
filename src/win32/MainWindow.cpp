@@ -123,11 +123,20 @@ bool isEdit(HWND h) {
 } // namespace
 
 MainWindow::MainWindow() {
-    for (std::size_t i = 0; i < lv::kColumnCount; ++i) colWidth96_[i] = efColWidth96_[i] = kDefaultWidth[i];
+    for (std::size_t i = 0; i < lv::kColumnCount; ++i)
+        colWidth96_[i] = efColWidth96_[i] = brColWidth96_[i] = kDefaultWidth[i];
     // EfConnector: time with date, operation/resource and arguments/query wider
     efColWidth96_[static_cast<std::size_t>(Column::Time)] = 165;
     efColWidth96_[static_cast<std::size_t>(Column::Function)] = 260;
     efColWidth96_[static_cast<std::size_t>(Column::Message)] = 520;
+    // BrServer: time with date; category and client are short, the message carries the information
+    brColWidth96_[static_cast<std::size_t>(Column::Time)] = 165;
+    brColWidth96_[static_cast<std::size_t>(Column::Process)] = 60;
+    brColWidth96_[static_cast<std::size_t>(Column::Thread)] = 70;
+    brColWidth96_[static_cast<std::size_t>(Column::Function)] = 130;
+    brColWidth96_[static_cast<std::size_t>(Column::Message)] = 520;
+    brColWidth96_[static_cast<std::size_t>(Column::Detail)] = 190;
+    brColWidth96_[static_cast<std::size_t>(Column::LogSource)] = 130;
 }
 
 const std::string MainWindow::kNoError;
@@ -2444,6 +2453,7 @@ void MainWindow::loadSettings() {
     };
     loadWidths(L"ColumnWidths", colWidth96_);
     loadWidths(L"EfColumnWidths", efColWidth96_);
+    loadWidths(L"BrColumnWidths", brColWidth96_);
     DWORD sz = 0;
     DWORD dw = 0;
     sz = sizeof(dw);
@@ -2482,6 +2492,8 @@ void MainWindow::saveSettings() {
                    sizeof(colWidth96_));
     RegSetValueExW(key, L"EfColumnWidths", 0, REG_BINARY, reinterpret_cast<const BYTE*>(efColWidth96_.data()),
                    sizeof(efColWidth96_));
+    RegSetValueExW(key, L"BrColumnWidths", 0, REG_BINARY, reinterpret_cast<const BYTE*>(brColWidth96_.data()),
+                   sizeof(brColWidth96_));
     DWORD dw = static_cast<DWORD>(detailWidth96_);
     RegSetValueExW(key, L"DetailWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(sidebarWidth96_);

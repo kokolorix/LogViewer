@@ -1,0 +1,2 @@
+# Test logs are compared byte by byte (CRLF, bare CR, Windows-1252): never convert line ends.
+tests/data/** -text

@@ -29,8 +29,8 @@ Der Kern (`src/core`, `lvcore`) ist reines C++20 ohne Plattformabhängigkeit und
 | Datei | Aufgabe | Entsprechung im PS-Skript |
 |---|---|---|
 | `Encoding.*` | BOM, UTF-8-Validierung, Fallback 1252, zusätzlich UTF-16 ohne BOM und „ASCII bis zum ersten Umlaut“; inkrementeller Decoder (halbe Sequenzen an Chunk-Grenzen) | `Detect-FileEncoding` |
-| `TsvParser.*` | Tab-CSV mit Quotes, `""`, eingebettetem CR/LF (Callstacks nutzen nacktes CR); liefert nur vollständige Datensätze → Tailing-fähig | `ConvertFrom-Csv -Delimiter "`t"` |
-| `LogModel.*` | Quellen + Tags (`ClipWatch.exe-Debug.log` → `ClipWatch`), Header-Mapping per Name (DE/EN), Interning der Filterspalten, Level-Counts, Zeitspanne, Rotation/Truncate-Erkennung | `MakeFileTag`, `$levelCounts`, `-Update` |
+| `TsvParser.*` | Tab-CSV mit Quotes, `""`, eingebettetem CR/LF (Callstacks nutzen nacktes CR); endet der erste Datensatz mit (CR)LF, ist ein nacktes CR danach Daten (BrServer: `"Meldung"` CR Callstack-Frames ohne Tab); liefert nur vollständige Datensätze → Tailing-fähig | `ConvertFrom-Csv -Delimiter "`t"` |
+| `LogModel.*` | Quellen + Tags (`ClipWatch.exe-Debug.log` → `ClipWatch`), Header-Mapping per Name (DE/EN), BrServer-Logs am Header erkannt (Datum+Zeit → Zeit, Kategorie → Function, AppName → LogSource, IP/Port/Protokoll → Detail), Interning der Filterspalten, Level-Counts, Zeitspanne, Rotation/Truncate-Erkennung | `MakeFileTag`, `$levelCounts`, `-Update` |
 | `LogView.*` | Filter (Ausschlusslisten je Spalte, Default TRACE aus), Volltext/Regex über die sichtbaren Spalten, Sortierung mit Totalordnung (Zeit → Quelle → Zeile), `appendFrom()` per `inplace_merge`, `rowOf()` für Selektion | `applyF`, `doSort`, `_cf` |
 | `Callstack.*` | Frames → Nr / Modul / Funktion / Datei / Zeile | `fCS` |
 | `EfConnector.*` | EfConnector-XML-Logs: `EfParser` liefert vollständige `<Log>`-Elemente (Tailing-fähig, ohne DOM), `EfAssembler` paart Abfrage/Antwort je Prozess+Thread; Pretty-Printer für XML/JSON; Abbildung auf die `LogEntry`-Felder (`efFields`) | `EfConnectorLog-html.xslt` |
