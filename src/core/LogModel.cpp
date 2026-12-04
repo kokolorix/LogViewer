@@ -9,6 +9,7 @@
 #include <cctype>
 #include <charconv>
 #include <fstream>
+#include <iterator>
 #include <regex>
 
 namespace lv {
@@ -216,6 +217,69 @@ bool durationLike(std::string_view s) {
     return ec == std::errc{} && p == tmp.data() + tmp.size();
 }
 
+/**
+ * @brief Is this the header of the SQLite trace (LogFormat::Sqlite)?
+ *
+ * Exactly the columns Timestamp, Thread, Level, Duration, Message and
+ * Callstack, in any order. Unlike BrServer, the trace has no column name of
+ * its own: each one also occurs in other logs. Only the complete set,
+ * without a process column, is specific enough; a writer that adds a column
+ * falls back to the plain TSV view, which still shows everything.
+ */
+bool isSqliteHeader(const std::vector<std::string>& fields) {
+    static constexpr std::string_view kNames[] = {"timestamp", "thread", "level", "duration", "message", "callstack"};
+    constexpr std::size_t kCount = std::size(kNames);
+    if (fields.size() != kCount) return false;
+    std::array<bool, kCount> seen{};
+    for (auto& f : fields) {
+        std::size_t k = 0;
+        while (k < kCount && !ieq(trim(f), kNames[k])) ++k;
+        if (k == kCount || seen[k]) return false;
+        seen[k] = true;
+    }
+    return true;
+}
+
+/**
+ * @brief Process id from a file name like "SQLite-42260.log".
+ *
+ * The SQLite trace writes one file per process and puts the process id only
+ * into the file name. Shown in the Process column, it tells the processes
+ * apart when several of these files are merged.
+ * @return The digits after the last '-' of the stem, or empty.
+ */
+std::string processFromFileName(const std::filesystem::path& p) {
+    const std::string stem = p.stem().string();
+    const auto dash = stem.rfind('-');
+    if (dash == std::string::npos || dash + 1 == stem.size()) return {};
+    for (std::size_t i = dash + 1; i < stem.size(); ++i)
+        if (!std::isdigit(static_cast<unsigned char>(stem[i]))) return {};
+    return stem.substr(dash + 1);
+}
+
+/**
+ * @brief Splits "Command(Dbx.SQL): SELECT ..." into operation and statement.
+ *
+ * Every message of the SQLite trace starts with what was done
+ * ("Command(Dbx.SQL)", "DbNameVonTabelle", "OpenDatabase") followed by ": ".
+ * As its own column the operation can be filtered like a function, and the
+ * message column starts with the statement instead of the same prefix in
+ * every row. The prefix must be a single word (no blanks, quotes, at most
+ * 64 characters), so a statement that merely contains ": " is not split.
+ * @return The operation, or empty if @p msg has no such prefix; @p msg is then unchanged.
+ */
+std::string_view splitOperation(std::string_view& msg) {
+    constexpr std::size_t kMaxOp = 64;
+    const auto colon = msg.substr(0, kMaxOp + 2).find(": ");
+    if (colon == std::string_view::npos || colon == 0) return {};
+    const std::string_view op = msg.substr(0, colon);
+    if (!std::isalpha(static_cast<unsigned char>(op.front()))) return {};
+    for (char c : op)
+        if (std::isspace(static_cast<unsigned char>(c)) || c == '"' || c == '\'') return {};
+    msg = trim(msg.substr(colon + 2));
+    return op;
+}
+
 /// Entry of a header name, or @c nullptr for an unknown column.
 const HeaderName* headerName(std::string_view s) {
     s = trim(s);
@@ -362,6 +426,10 @@ void SourceReader::mapHeader(const std::vector<std::string>& fields) {
         if (col < 0) col = static_cast<int>(c);
     }
     if (brServer) format_ = LogFormat::BrServer;
+    else if (isSqliteHeader(fields)) {
+        format_ = LogFormat::Sqlite;
+        processBuf_ = processFromFileName(path_);
+    }
 }
 
 /**
@@ -410,6 +478,7 @@ void SourceReader::emitRecord(const std::vector<std::string>& fields, Batch& out
         if (c >= 0 && static_cast<std::size_t>(c) < fields.size()) v[i] = fields[c];
     }
     foldExtras(fields, v);
+    if (format_ == LogFormat::Sqlite) foldSqlite(v);
     out.entries.push_back(makeEntry(v, line));
 }
 
@@ -442,6 +511,36 @@ void SourceReader::foldExtras(const std::vector<std::string>& fields,
         }
         if (!detailBuf_.empty()) detail = detailBuf_;
     }
+}
+
+/**
+ * SQLite trace: operation out of the message into Function (see
+ * splitOperation()), the process id from the file name into Process.
+ *
+ * The statements contain CR CR LF where the SQL text had a line break: the
+ * writer turns the LF of a CRLF into CRLF once more. Taken literally that is
+ * two line breaks and the detail pane shows every UNION on a line of its own
+ * between blank lines; a run of CRs before an LF is therefore read as one
+ * line break. The joined statement lives in #messageBuf_ until makeEntry()
+ * has copied it.
+ */
+void SourceReader::foldSqlite(std::array<std::string_view, kFieldCount>& v) {
+    auto& process = v[static_cast<std::size_t>(Field::Process)];
+    if (process.empty()) process = processBuf_;
+    auto& msg = v[static_cast<std::size_t>(Field::Message)];
+    auto& func = v[static_cast<std::size_t>(Field::Function)];
+    if (func.empty()) func = splitOperation(msg);
+    if (msg.find("\r\r") == std::string_view::npos) return;
+    messageBuf_.clear();
+    for (std::size_t i = 0; i < msg.size(); ++i) {
+        if (msg[i] == '\r') {
+            std::size_t j = i;
+            while (j < msg.size() && msg[j] == '\r') ++j;
+            if (j < msg.size() && msg[j] == '\n') { messageBuf_ += "\r\n"; i = j; continue; }
+        }
+        messageBuf_ += msg[i];
+    }
+    msg = messageBuf_;
 }
 
 LogEntry SourceReader::makeEntry(const EfCall& call) {

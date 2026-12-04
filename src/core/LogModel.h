@@ -85,8 +85,8 @@ std::string makeFileTag(const std::filesystem::path& p);
  * The format is decided at the first non-blank character: @c '<' means an
  * EfConnector XML log, anything else a tab-separated log. The file extension
  * is not reliable for these logs, the content is.
- * Among the tab-separated logs, the header tells BrServer logs apart
- * (LogFormat::BrServer, see mapHeader()).
+ * Among the tab-separated logs, the header tells BrServer and SQLite logs
+ * apart (LogFormat::BrServer, LogFormat::Sqlite, see mapHeader()).
  */
 class SourceReader {
 public:
@@ -175,6 +175,7 @@ private:
     void mapHeader(const std::vector<std::string>& fields);
     void checkColumnOrder(const std::vector<std::string>& fields);
     void foldExtras(const std::vector<std::string>& fields, std::array<std::string_view, kFieldCount>& v);
+    void foldSqlite(std::array<std::string_view, kFieldCount>& v);
 
     std::filesystem::path path_;
     std::string tag_;
@@ -197,6 +198,8 @@ private:
     std::array<int, 4> extraCol_{};       ///< Date, client IP, port, protocol -> column (or -1); see foldExtras().
     std::string timeBuf_;                 ///< "date time" of the current record, see foldExtras().
     std::string detailBuf_;               ///< "ip:port protocol" of the current record, see foldExtras().
+    std::string processBuf_;              ///< SQLite: process id from the file name, see mapHeader().
+    std::string messageBuf_;              ///< SQLite: statement with joined line breaks, see foldSqlite().
     bool orderChecked_ = false;           ///< Duration/Message order checked against the content.
     std::uint32_t nextLine_ = 1;
 };

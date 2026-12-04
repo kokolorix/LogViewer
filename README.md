@@ -1,7 +1,8 @@
 # LogViewer
 
 Nativer Viewer für Tab-separierte Debug-Logs (Spalten `Zeit Prozess Thread LogLevel Duration(ms) Message Function LogSource Detail Callstack`)
-für EfConnector-Logs (XML, SOAP- und REST-Variante) und für BrServer-Logs (`BrServerLog_*.log`).
+für EfConnector-Logs (XML, SOAP- und REST-Variante), für BrServer-Logs (`BrServerLog_*.log`) und für den SQL-Trace
+der SQLite-Datenbankschicht (`SQLite-<pid>.log`).
 
 ## BrServer-Logs
 
@@ -9,6 +10,14 @@ Erkannt am Header (`Datum Zeit ProzessId ThreadId LogLevel Kategorie IpAdresse C
 Datum und Zeit werden zu einer Zeitspalte zusammengefasst (Sortierung über Mitternacht stimmt), **Category** ist filterbar,
 **Client** zeigt `IP:Port Protokoll`, **App** den AppName. Der Callstack steht in der Datei ohne Tab direkt nach der
 Meldung, die Frames durch nacktes CR getrennt; er erscheint trotzdem im Callstack-Bereich der Details.
+
+## SQLite-Trace
+
+Erkannt am Header (genau `Timestamp Thread Level Duration Message Callstack`). Der Präfix der Meldung
+(`Command(Dbx.SQL)`, `DbNameVonTabelle`, `OpenDatabase`) wird zur filterbaren Spalte **Operation**, die Meldung zeigt nur
+noch das Statement. **Process** kommt aus dem Dateinamen (`SQLite-42260.log` → `42260`), damit mehrere Prozesse
+zusammengeführt unterscheidbar bleiben. Die CR CR LF, die der Writer in mehrzeiligen Statements schreibt, gelten als ein
+Zeilenumbruch.
 
 ## EfConnector-Logs
 

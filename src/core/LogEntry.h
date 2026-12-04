@@ -76,6 +76,16 @@ enum class LogFormat : std::uint8_t {
      * titles and which columns are shown.
      */
     BrServer,
+    /**
+     * Tab-separated SQL trace of the SQLite database layer (files
+     * @c SQLite-<pid>.log). Same parser as Tsv; the reader splits the
+     * operation off the message ("Command(Dbx.SQL): SELECT ..." becomes
+     * operation and statement), takes the process id from the file name,
+     * which is the only place it is written, and joins the CR CR LF line
+     * breaks inside the statements into one. Detected by its header, see
+     * SourceReader.
+     */
+    Sqlite,
 };
 /// @brief Display name of a format for the UI.
 std::string_view formatName(LogFormat f);

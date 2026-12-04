@@ -43,7 +43,7 @@ enum class Column : std::uint8_t {
 /// Number of display columns.
 constexpr std::size_t kColumnCount = static_cast<std::size_t>(Column::Count);
 
-/// @brief Column title per format: for EfConnector logs Function is e.g. "Operation" or "Resource", for BrServer "Category".
+/// @brief Column title per format: for EfConnector logs Function is e.g. "Operation" or "Resource", for BrServer "Category", for SQLite "Operation".
 std::string_view columnTitle(Column c, LogFormat f = LogFormat::Tsv);
 /// @brief Filter column behind a display column (the ▼ in the header), if it has one.
 std::optional<FilterColumn> filterColumnOf(Column c);

@@ -168,7 +168,8 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
     // instead of a Detail section of its own.
     const bool br = fmt == lv::LogFormat::BrServer;
     add(L"DURATION (MS)", e.field(Field::Duration));
-    add(br ? L"CATEGORY" : L"FUNCTION", e.field(Field::Function));
+    // SQLite: Function holds the operation split off the message (see SourceReader)
+    add(br ? L"CATEGORY" : fmt == lv::LogFormat::Sqlite ? L"OPERATION" : L"FUNCTION", e.field(Field::Function));
     add(br ? L"APP" : L"SOURCE", e.field(Field::LogSource));
     if (br) add(L"CLIENT", e.field(Field::Detail));
     if (model.multiFile()) {
