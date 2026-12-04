@@ -152,13 +152,12 @@ void FilterPopup::syncAllCheck() {
 }
 
 void FilterPopup::commit() {
-    std::set<std::string> excluded;
-    for (auto& i : items_)
-        if (!i.checked) excluded.insert(i.value);
+    std::set<std::string> shown, hidden;
+    for (auto& i : items_) (i.checked ? shown : hidden).insert(i.value);
     auto cb = std::move(onOk_);
     closing_ = true;
     DestroyWindow(hwnd_);
-    if (cb) cb(std::move(excluded));
+    if (cb) cb(std::move(shown), std::move(hidden));
 }
 
 LRESULT FilterPopup::handle(UINT m, WPARAM w, LPARAM l) {

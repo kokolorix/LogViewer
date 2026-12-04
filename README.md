@@ -126,7 +126,7 @@ Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dat
 
 Die letzten 15 geöffneten Logs (einzelne Dateien und zusammengeführte Logs) stehen im Menü am Pfeil neben „Open“ in der Werkzeugleiste (Ziffern 1–9 als Tasten) und im Abschnitt „Recent“ unten in der Seitenleiste; dort fehlen die gerade offenen. Nicht mehr vorhandene Dateien erscheinen grau mit „(not found)“ und werden beim Öffnen aus dem Verlauf entfernt; „Remove missing files from history“ räumt alle auf einmal ab. Rechtsklick auf einen Eintrag: öffnen, ins aktive Log einmischen, entfernen, Verlauf leeren.
 
-Jeder Eintrag merkt sich die Filter, die das Log zuletzt hatte; beim erneuten Öffnen (aus dem Verlauf, per Dialog oder Kommandozeile) sind sie wieder da. In der Seitenleiste lassen sich die gemerkten Filter eines geschlossenen Logs aufklappen (grau, nur lesend) und per Drag & Drop oder „Add to the current log“ in ein offenes Log übernehmen. Ein Standardfilter wird nicht mehr angelegt – TRACE ist sichtbar, bis man es ausblendet.
+Jeder Eintrag merkt sich die Filter, die das Log zuletzt hatte; beim erneuten Öffnen (aus dem Verlauf, per Dialog oder Kommandozeile) sind sie wieder da. In der Seitenleiste lassen sich die gemerkten Filter eines geschlossenen Logs aufklappen (grau, nur lesend) und per Drag & Drop oder „Add to the current log“ in ein offenes Log übernehmen. Ein Standardfilter wird nicht mehr angelegt – TRACE ist sichtbar, bis man es ausblendet. Im Spaltenfilter speichert LogViewer die kürzere Form: wenige Haken ergeben `function in [...]` (später auftauchende Werte bleiben ausgeblendet), wenige fehlende Haken `function not in [...]`.
 
 ### Seitenleiste: offene Logs und Filter
 

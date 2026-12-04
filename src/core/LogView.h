@@ -89,6 +89,17 @@ struct FilterState {
      * it arrives.
      */
     std::array<std::set<std::string>, kFilterColumnCount> excluded;
+    /**
+     * @brief Allow list per filter column: if set, only these values pass.
+     *
+     * The column popup stores whichever form is shorter: ticking 1 of 80
+     * functions gives "function in [x]" instead of a 79-value exclusion
+     * list, which is unreadable in the sidebar and lets every function that
+     * appears later (tailing, a file merged in) slip through. Ticking 79 of
+     * 80 keeps the exclusion list, where new values stay visible. At most one
+     * of #excluded and #included is used per column (see setVisibleValues()).
+     */
+    std::array<std::optional<std::set<std::string>>, kFilterColumnCount> included;
     /// @brief Additional filter rules (sidebar: paste, combine), ANDed with search and exclusion lists.
     std::vector<FilterNode> rules;
 
@@ -96,8 +107,25 @@ struct FilterState {
     // most logs do not write TRACE at all, so the rule was mostly noise in the
     // sidebar. A default-constructed FilterState shows everything.
 
-    /// @brief Nothing filtered (no search, no exclusions, no rules)?
+    /// @brief Nothing filtered (no search, no exclusions, no allow lists, no rules)?
     bool empty() const;
+    /// @brief Does column @p c restrict anything (exclusion or allow list)?
+    bool columnFiltered(FilterColumn c) const;
+    /// @brief Is value @p v of column @p c hidden by the quick filter?
+    bool hidden(FilterColumn c, const std::string& v) const;
+    /**
+     * @brief Hides or shows a single value (level badges, source chips, "Hide this value").
+     *
+     * Edits whichever list the column uses, so an allow list stays an allow list.
+     */
+    void setHidden(FilterColumn c, const std::string& v, bool hide);
+    /**
+     * @brief Column popup result: @p shown ticked, @p hiddenValues not ticked.
+     *
+     * Picks the shorter form (allow list if fewer values are ticked than not),
+     * see #included.
+     */
+    void setVisibleValues(FilterColumn c, std::set<std::string> shown, std::set<std::string> hiddenValues);
     friend bool operator==(const FilterState&, const FilterState&) = default;
 };
 

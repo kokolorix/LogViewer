@@ -617,28 +617,23 @@ void MainWindow::setViewCleared(bool clear) {
 bool MainWindow::levelExcluded(Level l) const {
     if (!model_ || !view_) return false;
     const auto& pool = model_->pool(FilterColumn::Level);
-    const auto& ex = view_->filter().excluded[fc(FilterColumn::Level)];
+    const auto& f = view_->filter();
     bool any = false;
     for (std::uint32_t i = 0; i < pool.size(); ++i) {
         if (lv::parseLevel(pool.value(i)) != l) continue;
         any = true;
-        if (!ex.count(pool.value(i))) return false;
+        if (!f.hidden(FilterColumn::Level, pool.value(i))) return false;
     }
-    return any || ex.count(std::string(lv::levelName(l)));
+    return any || f.hidden(FilterColumn::Level, std::string(lv::levelName(l)));
 }
 
 void MainWindow::toggleLevel(Level l) {
     auto f = view_->filter();
-    auto& ex = f.excluded[fc(FilterColumn::Level)];
     const auto& pool = model_->pool(FilterColumn::Level);
     bool exclude = !levelExcluded(l);
     for (std::uint32_t i = 0; i < pool.size(); ++i)
-        if (lv::parseLevel(pool.value(i)) == l) {
-            if (exclude) ex.insert(pool.value(i));
-            else ex.erase(pool.value(i));
-        }
-    if (exclude) ex.insert(std::string(lv::levelName(l)));
-    else ex.erase(std::string(lv::levelName(l)));
+        if (lv::parseLevel(pool.value(i)) == l) f.setHidden(FilterColumn::Level, pool.value(i), exclude);
+    f.setHidden(FilterColumn::Level, std::string(lv::levelName(l)), exclude);
     applyFilter(std::move(f));
 }
 
@@ -696,7 +691,7 @@ void MainWindow::updateHeaderMarkers() {
         if (view_->sort().column == c) hd.fmt |= view_->sort().descending ? HDF_SORTDOWN : HDF_SORTUP;
         // Active column filter: marker in the title (like .cf-btn.active)
         std::wstring title = widen(lv::columnTitle(c, listFormat_));
-        if (auto f = lv::filterColumnOf(c); f && !view_->filter().excluded[fc(*f)].empty()) title += L" \u25CF";
+        if (auto f = lv::filterColumnOf(c); f && view_->filter().columnFiltered(*f)) title += L" \u25CF";
         hd.mask = HDI_FORMAT | HDI_TEXT;
         hd.pszText = title.data();
         Header_SetItem(header, static_cast<int>(i), &hd);
@@ -1451,16 +1446,16 @@ void MainWindow::contextMenu(POINT pt) {
     case OptCells: setCellMode(!cellMode_); break;
     case OnlyThis: {
         auto f = view_->filter();
-        auto& ex = f.excluded[fc(*fcol)];
-        ex.clear();
+        std::set<std::string> others;
         for (auto& v : view_->distinctValues(*fcol))
-            if (v.value != value) ex.insert(v.value);
+            if (v.value != value) others.insert(v.value);
+        f.setVisibleValues(*fcol, {value}, std::move(others));
         applyFilter(std::move(f));
         break;
     }
     case HideThis: {
         auto f = view_->filter();
-        f.excluded[fc(*fcol)].insert(value);
+        f.setHidden(*fcol, value, true);
         applyFilter(std::move(f));
         break;
     }
@@ -1486,9 +1481,9 @@ void MainWindow::openFilterPopup(int listColumn) {
     FilterColumn f = *fcol;
     popup_ = FilterPopup::show(
         hwnd_, r, widen(lv::columnTitle(col, listFormat_)), view_->distinctValues(f), fonts_.ui,
-        [this, f](std::set<std::string> excluded) {
+        [this, f](std::set<std::string> shown, std::set<std::string> hidden) {
             auto st = view_->filter();
-            st.excluded[fc(f)] = std::move(excluded);
+            st.setVisibleValues(f, std::move(shown), std::move(hidden));
             applyFilter(std::move(st));
         },
         [this] { popup_ = nullptr; });
@@ -2589,7 +2584,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             auto& src = model_->source(static_cast<std::uint16_t>(c.index));
             text = widen(src.tag);
             font = fonts_.uiSmallBold;
-            bool off = view_->filter().excluded[fc(FilterColumn::Source)].count(src.tag) > 0;
+            bool off = view_->filter().hidden(FilterColumn::Source, src.tag);
             auto col = theme::sourceColors(src.colorIndex);
             if (!off) { fg = col.fg; bg = col.bg; br = col.fg; }
             break;
@@ -2647,9 +2642,8 @@ void MainWindow::onChip(const Chip& c) {
     }
     case ChipKind::Source: {
         auto f = view_->filter();
-        auto& ex = f.excluded[fc(FilterColumn::Source)];
         const auto& tag = model_->source(static_cast<std::uint16_t>(c.index)).tag;
-        if (!ex.erase(tag)) ex.insert(tag);
+        f.setHidden(FilterColumn::Source, tag, !f.hidden(FilterColumn::Source, tag));
         applyFilter(std::move(f));
         break;
     }

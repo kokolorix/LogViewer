@@ -625,6 +625,30 @@ static void testMultiFileMerge() {
     f.search = "client";
     v.setFilter(f);
     CHECK_EQ(v.size(), std::size_t(1)); // c2 is TRACE -> hidden
+
+    // Column popup: few ticks become an allow list ("function in [g]"), many an exclusion list
+    f = FilterState{};
+    f.setVisibleValues(FilterColumn::Function, {"g"}, {"f", "h", "k"});
+    CHECK(f.included[static_cast<std::size_t>(FilterColumn::Function)].has_value());
+    CHECK(f.excluded[static_cast<std::size_t>(FilterColumn::Function)].empty());
+    CHECK_EQ(serialize(quickPartNode(f, quickParts(f)[0])), std::string("function in [\"g\"]"));
+    v.setFilter(f);
+    CHECK_EQ(v.size(), std::size_t(2));   // c1, c2
+    CHECK(f.hidden(FilterColumn::Function, "new"));   // values appearing later stay hidden
+    f.setHidden(FilterColumn::Function, "f", false); // edits the allow list
+    v.setFilter(f);
+    CHECK_EQ(v.size(), std::size_t(4));
+    f.setVisibleValues(FilterColumn::Function, {"f", "g", "h"}, {"k"});
+    CHECK(!f.included[static_cast<std::size_t>(FilterColumn::Function)]);
+    CHECK_EQ(f.excluded[static_cast<std::size_t>(FilterColumn::Function)].size(), std::size_t(1));
+    f.setVisibleValues(FilterColumn::Function, {"f", "g"}, {});
+    CHECK(f.empty());
+    auto rt = FilterState{};
+    rt.setVisibleValues(FilterColumn::Thread, {"5"}, {"1", "2"});
+    auto back = parseFilterState(serializeFilterState(rt));
+    CHECK(back && *back == rt);
+    clearQuickPart(rt, quickParts(rt)[0]);
+    CHECK(rt.empty());
     fs::remove_all(dir);
 }
 

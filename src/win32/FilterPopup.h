@@ -24,7 +24,8 @@ namespace lvw {
 class FilterPopup : public Window<FilterPopup> {
 public:
     /// Called with the unchecked values (the new exclusion list of the column).
-    using OnOk = std::function<void(std::set<std::string> excluded)>;
+    /// OK: the ticked and the unticked values (the caller picks the shorter form, see lv::FilterState::included).
+    using OnOk = std::function<void(std::set<std::string> shown, std::set<std::string> hidden)>;
     /// Called when the popup is gone, after OK or cancel.
     using OnClosed = std::function<void()>;
 
