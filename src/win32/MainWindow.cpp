@@ -408,7 +408,6 @@ void MainWindow::bindActive() {
 
 void MainWindow::showActiveDoc() {
     if (popup_) DestroyWindow(popup_);
-    clickToggle_.reset();
     setupColumns();            // file column only for merged logs
     if (Doc* d = doc()) {
         if (!d->paused && d->hasPending()) d->flush();
@@ -879,7 +878,6 @@ void MainWindow::onListNotify(NMHDR* hdr, LRESULT& /*result*/) {
             selectionChanged();
         }
         auto e = selectedEntry();
-        if (e != clickToggle_) clickToggle_.reset(); // other row (mouse or keyboard)
         if (detailOpen_ && e) detail_.show(*model_, *e);
         InvalidateRect(hwnd_, &statusRc_, FALSE);
         break;
@@ -921,6 +919,8 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
             }
             return 0;
         }
+        // Decide before selectAt() changes the selection, see #clickOnSole_
+        clickOnSole_ = !shift && !ctrl && isSoleSelection(hit->row, hit->column);
         selectAt(hit->row, hit->column, shift, ctrl);
         selDragging_ = true;
         dragMoved_ = false;
@@ -952,15 +952,10 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
             const bool click = !dragMoved_ && dragPlain_;
             ReleaseCapture(); // -> WM_CAPTURECHANGED ends the drag
             if (click) {
-                // The first click opens the details, another click on the same row (cell) closes them.
-                auto e = selectedEntry();
-                if (detailOpen_ && e && e == clickToggle_ && (!cellMode_ || clickToggleCol_ == caretCol_)) {
-                    closeDetail();
-                } else {
-                    openDetail();
-                    clickToggle_ = e;
-                    clickToggleCol_ = caretCol_;
-                }
+                // A click opens the details; another click on the row (cell) that already was
+                // the only selection closes them again.
+                if (detailOpen_ && clickOnSole_) closeDetail();
+                else openDetail();
             }
         }
         return 0;
@@ -1105,6 +1100,14 @@ void MainWindow::selectAt(int row, Column col, bool shift, bool ctrl) {
     caretCol_ = col;
     setCaret(row);
     selectionChanged();
+}
+
+bool MainWindow::isSoleSelection(int row, Column col) const {
+    const auto* sel = selection();
+    if (!sel || !view_ || row < 0 || static_cast<std::size_t>(row) >= view_->size()) return false;
+    if (sel->entryCount() != 1) return false;
+    const auto e = view_->entryAt(static_cast<std::size_t>(row));
+    return cellMode_ ? sel->mask(e) == lv::columnBit(col) : sel->contains(e);
 }
 
 void MainWindow::dragTo(int row, Column col) {
@@ -1839,7 +1842,6 @@ void MainWindow::openDetail() {
 }
 
 void MainWindow::closeDetail() {
-    clickToggle_.reset();
     if (!detailOpen_) return;
     detailOpen_ = false;
     detailMax_ = false;
