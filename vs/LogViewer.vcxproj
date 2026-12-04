@@ -119,6 +119,8 @@ if errorlevel 1 exit /b 1
     <ClCompile Include="..\src\win32\AboutDialog.cpp" />
     <ClCompile Include="..\src\win32\Updater.cpp" />
     <ClCompile Include="..\src\win32\Credentials.cpp" />
+    <ClCompile Include="..\src\win32\CommandLine.cpp" />
+    <ClCompile Include="..\src\win32\SingleInstance.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\win32\MainWindow.h" />
@@ -132,6 +134,8 @@ if errorlevel 1 exit /b 1
     <ClInclude Include="..\src\win32\AboutDialog.h" />
     <ClInclude Include="..\src\win32\Updater.h" />
     <ClInclude Include="..\src\win32\Credentials.h" />
+    <ClInclude Include="..\src\win32\CommandLine.h" />
+    <ClInclude Include="..\src\win32\SingleInstance.h" />
     <ClInclude Include="..\src\win32\Resource.h" />
     <ClInclude Include="..\src\win32\Theme.h" />
     <ClInclude Include="..\src\win32\Util.h" />

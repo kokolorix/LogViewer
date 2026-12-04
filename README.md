@@ -93,11 +93,15 @@ der in `LogViewer.version.json` der Update-Quelle; ein größerer Wert ist ein n
 ## LogViewer.exe
 
 ```
-LogViewer.exe [-e utf-8|1252|utf-16le] [-m|--merge] [datei1.log datei2.log ...] [--log "a.log|b.log" ...]
+LogViewer.exe [-n|--new] [-e utf-8|1252|utf-16le] [-m|--merge] [datei1.log datei2.log ...] [--log "a.log|b.log" ...]
 ```
 
 Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dateien zu einem Log zusammengeführt (nach Zeit sortiert),
 `--log` führt die durch `|` getrennten Dateien zu einem Log zusammen.
+
+Läuft LogViewer schon, öffnen sich die Dateien im zuletzt benutzten Fenster, das in den Vordergrund kommt; der neue Prozess
+endet sofort. Das gilt auch für mehrere Dateien, die der Explorer gleichzeitig öffnet. `-n`/`--new` öffnet stattdessen ein
+eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur für die übergebenen Dateien.
 
 | Taste / Aktion | Wirkung |
 |---|---|
