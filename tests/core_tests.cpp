@@ -1,5 +1,6 @@
 // Minimal tests without a framework (can later be ported 1:1 to GoogleTest/Catch2).
 #include "../src/core/Callstack.h"
+#include "../src/core/CoreLayout.h"
 #include "../src/core/Document.h"
 #include "../src/core/EfConnector.h"
 #include "../src/core/Filter.h"
@@ -1504,6 +1505,11 @@ static void testClearView() {
     CHECK_EQ(doc.view().size(), std::size_t(3));
 }
 
+/// The test program and lvcore must see the same layout of the core types (see CoreLayout.h).
+static void testCoreLayout() {
+    CHECK(coreLayout() == libraryCoreLayout());
+}
+
 int main(int argc, char** argv) {
     // Test data: argument, otherwise LV_TEST_DATA (CMake), otherwise "data" next to the EXE (the VS project copies it there)
     if (argc > 1) g_data = argv[1];
@@ -1512,6 +1518,11 @@ int main(int argc, char** argv) {
 #else
     else g_data = fs::absolute(fs::path(argv[0])).parent_path() / "data";
 #endif
+    testCoreLayout();   // first: with a stale lvcore every other test would corrupt memory
+    if (g_fail) {
+        std::cout << "lvcore does not match the test program (built with older headers): rebuild lvcore\n";
+        return 1;
+    }
     testSampleParse();
     testSwappedDurationMessage();
     testChunkedFeedIsIdentical();

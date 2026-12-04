@@ -20,6 +20,7 @@
  */
 
 #include "../src/core/Callstack.h"
+#include "../src/core/CoreLayout.h"
 #include "../src/core/EfConnector.h"
 #include "../src/core/LogView.h"
 
@@ -168,6 +169,10 @@ std::optional<Column> columnByName(std::string_view n) {
 
 /// Parses the options, loads, prints; with -f keeps polling and prints new rows.
 int main(int argc, char** argv) {
+    if (coreLayout() != libraryCoreLayout()) {   // stale lvcore, see CoreLayout.h
+        std::cerr << "lvdump: lvcore does not match this program (built with older headers); rebuild lvcore.\n";
+        return 2;
+    }
     LogModel model;
     FilterState filter = FilterState::defaults();
     SortState sort;
