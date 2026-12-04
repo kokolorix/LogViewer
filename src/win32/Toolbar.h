@@ -46,6 +46,10 @@ public:
 
 private:
     void createImages();
+    /// Background of a button in custom draw state @p state (CDIS_*).
+    static COLORREF buttonBackground(UINT state);
+    /// Dark theme: paints the dropdown arrow light over the one of the visual style.
+    void paintDropArrow(const NMTBCUSTOMDRAW& cd) const;
     void addButtons();   ///< (Re)creates the buttons for the current labels setting.
 
     HWND hwnd_ = nullptr;
