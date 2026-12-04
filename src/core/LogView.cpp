@@ -5,6 +5,8 @@
 
 #include "LogView.h"
 
+#include "Json.h"
+
 #include <algorithm>
 #include <regex>
 
@@ -224,9 +226,16 @@ void LogView::resolveExcluded() {
     for (std::size_t c = 0; c < kFilterColumnCount; ++c) {
         const auto& pool = model_.pool(static_cast<FilterColumn>(c));
         auto& v = excludedIds_[c];
-        v.assign(pool.size(), 0);
-        for (const auto& s : filter_.excluded[c])
-            if (auto id = pool.find(s)) v[*id] = 1;
+        if (const auto& inc = filter_.included[c]) {
+            // Allow list: everything else is excluded, also values that appear later (resolved again then)
+            v.assign(pool.size(), 1);
+            for (const auto& s : *inc)
+                if (auto id = pool.find(s)) v[*id] = 0;
+        } else {
+            v.assign(pool.size(), 0);
+            for (const auto& s : filter_.excluded[c])
+                if (auto id = pool.find(s)) v[*id] = 1;
+        }
     }
     for (auto& r : rules_) resolve(r);
 }
@@ -345,7 +354,7 @@ std::vector<LogView::ValueCount> LogView::distinctValues(FilterColumn c) const {
     std::vector<ValueCount> out;
     for (std::uint32_t id = 0; id < pool.size(); ++id)
         if (counts[id])
-            out.push_back({pool.value(id), counts[id], filter_.excluded[ci].count(pool.value(id)) > 0});
+            out.push_back({pool.value(id), counts[id], filter_.hidden(c, pool.value(id))});
     std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.value < b.value; });
     return out;
 }
@@ -354,18 +363,23 @@ std::vector<QuickPart> quickParts(const FilterState& f) {
     std::vector<QuickPart> out;
     if (!f.search.empty()) out.push_back({true, FilterColumn::Level});
     for (std::size_t c = 0; c < kFilterColumnCount; ++c)
-        if (!f.excluded[c].empty()) out.push_back({false, static_cast<FilterColumn>(c)});
+        if (f.columnFiltered(static_cast<FilterColumn>(c))) out.push_back({false, static_cast<FilterColumn>(c)});
     return out;
 }
 
 FilterNode quickPartNode(const FilterState& f, QuickPart p) {
     if (p.search) return FilterNode::text(f.search, f.regex);
-    return FilterNode::valuesIn(p.column, f.excluded[static_cast<std::size_t>(p.column)], true);
+    const auto c = static_cast<std::size_t>(p.column);
+    if (f.included[c]) return FilterNode::valuesIn(p.column, *f.included[c], false);
+    return FilterNode::valuesIn(p.column, f.excluded[c], true);
 }
 
 void clearQuickPart(FilterState& f, QuickPart p) {
     if (p.search) f.search.clear();
-    else f.excluded[static_cast<std::size_t>(p.column)].clear();
+    else {
+        f.excluded[static_cast<std::size_t>(p.column)].clear();
+        f.included[static_cast<std::size_t>(p.column)].reset();
+    }
 }
 
 std::size_t pinQuickPart(FilterState& f, QuickPart p) {
@@ -380,6 +394,160 @@ FilterNode combinedFilter(const FilterState& f) {
     for (auto p : quickParts(f)) all.push_back(quickPartNode(f, p));
     for (const auto& r : f.rules) all.push_back(r);
     return FilterNode::group(Combine::And, std::move(all));
+}
+
+bool FilterState::empty() const {
+    return search.empty() && rules.empty() &&
+           std::all_of(excluded.begin(), excluded.end(), [](const auto& s) { return s.empty(); }) &&
+           std::none_of(included.begin(), included.end(), [](const auto& s) { return s.has_value(); });
+}
+
+bool FilterState::columnFiltered(FilterColumn c) const {
+    const auto i = static_cast<std::size_t>(c);
+    return included[i].has_value() || !excluded[i].empty();
+}
+
+bool FilterState::hidden(FilterColumn c, const std::string& v) const {
+    const auto i = static_cast<std::size_t>(c);
+    if (included[i]) return !included[i]->count(v);
+    return excluded[i].count(v) > 0;
+}
+
+void FilterState::setHidden(FilterColumn c, const std::string& v, bool hide) {
+    const auto i = static_cast<std::size_t>(c);
+    if (included[i]) {
+        if (hide) included[i]->erase(v);
+        else included[i]->insert(v);
+    } else if (hide) {
+        excluded[i].insert(v);
+    } else {
+        excluded[i].erase(v);
+    }
+}
+
+void FilterState::setVisibleValues(FilterColumn c, std::set<std::string> shown, std::set<std::string> hiddenValues) {
+    const auto i = static_cast<std::size_t>(c);
+    excluded[i].clear();
+    included[i].reset();
+    if (hiddenValues.empty()) return;   // everything ticked: no filter
+    // Ties go to the exclusion list: there new values stay visible
+    if (shown.size() < hiddenValues.size()) included[i] = std::move(shown);
+    else excluded[i] = std::move(hiddenValues);
+}
+
+namespace {
+
+/// Appends @p s as a JSON string literal; control characters escaped, so the result stays on one line.
+void jsonString(std::string& out, std::string_view s) {
+    out += '"';
+    for (char c : s) {
+        const auto u = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (u < 0x20) {
+            static const char* hex = "0123456789abcdef";
+            out += "\\u00";
+            out += hex[u >> 4];
+            out += hex[u & 15];
+        } else {
+            out += c;   // UTF-8 passes through unchanged
+        }
+    }
+    out += '"';
+}
+
+} // namespace
+
+std::string serializeFilterState(const FilterState& f) {
+    if (f.empty()) return {};
+    std::string out = "{";
+    bool first = true;
+    auto key = [&](std::string_view k) {
+        if (!first) out += ',';
+        first = false;
+        jsonString(out, k);
+        out += ':';
+    };
+    if (!f.search.empty()) {
+        key("search");
+        jsonString(out, f.search);
+        key("regex");
+        out += f.regex ? "true" : "false";
+    }
+    // Per column a list of values: "excluded" (hidden) and "included" (allow lists)
+    auto valueMap = [&](std::string_view name, auto&& listOf) {
+        bool any = false;
+        for (std::size_t c = 0; c < kFilterColumnCount; ++c) {
+            const std::set<std::string>* values = listOf(c);
+            if (!values) continue;
+            if (!any) {
+                key(name);
+                out += '{';
+            } else {
+                out += ',';
+            }
+            any = true;
+            jsonString(out, filterColumnKey(static_cast<FilterColumn>(c)));
+            out += ":[";
+            bool firstValue = true;
+            for (const auto& v : *values) {
+                if (!firstValue) out += ',';
+                firstValue = false;
+                jsonString(out, v);
+            }
+            out += ']';
+        }
+        if (any) out += '}';
+    };
+    valueMap("excluded", [&](std::size_t c) { return f.excluded[c].empty() ? nullptr : &f.excluded[c]; });
+    valueMap("included", [&](std::size_t c) { return f.included[c] ? &*f.included[c] : nullptr; });
+    if (!f.rules.empty()) {
+        // One filter text per rule: the filter language stays the one format for trees
+        key("rules");
+        out += '[';
+        for (std::size_t i = 0; i < f.rules.size(); ++i) {
+            if (i) out += ',';
+            jsonString(out, serialize(f.rules[i]));
+        }
+        out += ']';
+    }
+    out += '}';
+    return out;
+}
+
+std::optional<FilterState> parseFilterState(std::string_view text) {
+    FilterState f;
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+    if (text.empty()) return f;
+    auto v = json::parse(text);
+    if (!v || !v->isObject()) return std::nullopt;
+    f.search = v->getString("search");
+    f.regex = v->getBool("regex");
+    auto readMap = [&](std::string_view name, auto&& listFor) {
+        const auto* map = v->find(name);
+        if (!map || !map->isObject()) return;
+        for (std::size_t i = 0; i < map->size(); ++i) {
+            auto col = parseFilterColumnKey(map->keyAt(i));
+            const auto* list = map->at(i);
+            if (!col || !list || !list->isArray()) continue;   // column of a newer version
+            std::set<std::string>& values = listFor(static_cast<std::size_t>(*col));
+            for (std::size_t k = 0; k < list->size(); ++k)
+                if (list->at(k)->type() == json::Value::Type::String) values.insert(list->at(k)->string());
+        }
+    };
+    readMap("excluded", [&](std::size_t c) -> std::set<std::string>& { return f.excluded[c]; });
+    readMap("included", [&](std::size_t c) -> std::set<std::string>& { return f.included[c].emplace(); });
+    if (const auto* rules = v->find("rules"); rules && rules->isArray()) {
+        for (std::size_t i = 0; i < rules->size(); ++i) {
+            const auto* r = rules->at(i);
+            if (r->type() != json::Value::Type::String) return std::nullopt;
+            auto n = parseFilter(r->string());
+            if (!n) return std::nullopt;
+            f.rules.push_back(std::move(*n));
+        }
+    }
+    return f;
 }
 
 } // namespace lv

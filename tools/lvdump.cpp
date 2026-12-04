@@ -169,7 +169,10 @@ std::optional<Column> columnByName(std::string_view n) {
 /// Parses the options, loads, prints; with -f keeps polling and prints new rows.
 int main(int argc, char** argv) {
     LogModel model;
-    FilterState filter = FilterState::defaults();
+    // lvdump keeps hiding TRACE by default (--all-levels shows it): a dump is
+    // read in full, unlike the UI, where an unused default rule is just noise
+    FilterState filter;
+    filter.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("TRACE");
     SortState sort;
     std::size_t maxRows = 50;
     bool follow = false;

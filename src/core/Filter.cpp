@@ -5,6 +5,7 @@
 
 #include "Filter.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace lv {
@@ -407,6 +408,49 @@ void appendRule(std::vector<FilterNode>& rules, FilterNode n) {
         return;
     }
     rules.push_back(std::move(n));
+}
+
+std::optional<FilterPath> insertAt(std::vector<FilterNode>& rules, const FilterPath& parent, std::size_t index,
+                                   FilterNode n) {
+    std::vector<FilterNode>* list = &rules;
+    if (!parent.empty()) {
+        FilterNode* g = nodeAt(rules, parent);
+        if (!g || !g->isGroup()) return std::nullopt;
+        list = &g->children;
+    }
+    index = std::min(index, list->size());
+    list->insert(list->begin() + static_cast<std::ptrdiff_t>(index), std::move(n));
+    FilterPath p = parent;
+    p.push_back(index);
+    return p;
+}
+
+std::optional<FilterPath> moveNode(std::vector<FilterNode>& rules, const FilterPath& from, const FilterPath& parent,
+                                   std::size_t index) {
+    const FilterNode* src = nodeAt(rules, from);
+    if (!src) return std::nullopt;
+    // Into itself or one of its descendants?
+    if (parent.size() >= from.size() && std::equal(from.begin(), from.end(), parent.begin())) return std::nullopt;
+    const FilterPath fromParent(from.begin(), from.end() - 1);
+    if (parent == fromParent && (index == from.back() || index == from.back() + 1)) return std::nullopt;   // same place
+
+    auto dest = insertAt(rules, parent, index, *src);
+    if (!dest) return std::nullopt;
+    // The insertion shifts the source if it is a later sibling of the new node or below one
+    FilterPath old = from;
+    const std::size_t L = parent.size();
+    if (old.size() > L && std::equal(parent.begin(), parent.end(), old.begin()) && old[L] >= (*dest)[L]) ++old[L];
+
+    // Removing the source shifts the new node if it lies after the source in the same list
+    const std::size_t R = old.size() - 1;
+    const FilterPath oldParent(old.begin(), old.end() - 1);
+    const bool sameList = dest->size() > R && std::equal(oldParent.begin(), oldParent.end(), dest->begin());
+    if (sameList && old[R] < (*dest)[R]) --(*dest)[R];
+    const FilterNode* p = oldParent.empty() ? nullptr : nodeAt(rules, oldParent);
+    const bool collapses = p && p->children.size() == 2;   // left with one child -> replaced by it
+    removeAt(rules, old);
+    if (collapses && sameList) dest->erase(dest->begin() + static_cast<std::ptrdiff_t>(R));   // node moved up one level
+    return dest;
 }
 
 } // namespace lv

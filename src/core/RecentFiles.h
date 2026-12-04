@@ -11,6 +11,14 @@
  * cannot occur in a Windows path, and the same syntax is used for
  * @c --log "a.log|b.log" on the command line. The core stays free of the
  * registry; the UI stores the text there.
+ *
+ * Every entry can carry the filter the log had when it was last open (as
+ * opaque text, see lv::serializeFilterState()), so reopening a log from the
+ * history brings its filters back. The filters are persisted in a text of
+ * their own (serializeFilters()) rather than appended to the file lines:
+ * older builds read the file list and would take an appended filter for part
+ * of a path. Filters are matched to entries by their files, not by position,
+ * so the two texts cannot get out of step.
  */
 
 #pragma once
@@ -40,6 +48,13 @@ public:
      * directories is one entry. The list is cut to maxEntries().
      */
     void touch(const Entry& files);
+    /**
+     * @brief As touch(files), and remembers @p filter for the entry.
+     *
+     * Used when a log changes its files (merged, split): the new file set is
+     * a new entry, and it should keep the filter the log has.
+     */
+    void touch(const Entry& files, std::string filter);
     /// @brief Removes entry @p index; @c false if there is none.
     bool remove(std::size_t index);
     /**
@@ -51,7 +66,20 @@ public:
      */
     std::size_t prune(const std::function<bool(const std::filesystem::path&)>& exists);
     /// @brief Empties the list.
-    void clear() { entries_.clear(); }
+    void clear() {
+        entries_.clear();
+        filters_.clear();
+    }
+
+    /// @brief Remembered filter of entry @p i (empty: none).
+    const std::string& filter(std::size_t i) const { return filters_[i]; }
+    /// @brief Remembered filter of the entry with these files, or @c nullptr if there is no such entry.
+    const std::string* filterOf(const Entry& files) const;
+    /**
+     * @brief Remembers @p filter for the entry with these files.
+     * @return @c true if the entry exists and its filter changed (worth saving).
+     */
+    bool setFilter(const Entry& files, std::string filter);
 
     const std::vector<Entry>& entries() const { return entries_; }          ///< All entries, newest first.
     std::size_t size() const { return entries_.size(); }                    ///< Number of entries.
@@ -63,6 +91,10 @@ public:
     std::string serialize() const;
     /// @brief Replaces the content from serialize() text; invalid lines and duplicates are ignored.
     void deserialize(std::string_view text);
+    /// @brief The remembered filters as text: "file|file<TAB>filter" per line, only entries that have one.
+    std::string serializeFilters() const;
+    /// @brief Applies serializeFilters() text to the current entries; lines for unknown entries are ignored.
+    void deserializeFilters(std::string_view text);
 
     /// @brief Display text: "a.log" or "a.log + b.log" (UTF-8).
     static std::string label(const Entry& e);
@@ -70,6 +102,7 @@ public:
 private:
     std::size_t max_;
     std::vector<Entry> entries_;
+    std::vector<std::string> filters_;   ///< Parallel to #entries_.
 };
 
 /// @brief Same set of files (order does not matter, see sameFile())?

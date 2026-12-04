@@ -188,12 +188,67 @@ private:
     /// Edits the filter of a log; @p edit returns false if nothing changed.
     template <class F> void editFilter(const SidebarRef& ref, F edit, std::optional<SidebarRef> select = std::nullopt);
     void paintSidebarCaption(HDC dc);
+    /// The filter node a sidebar item stands for (a log: all its filters; history entries: their remembered filters).
+    std::optional<lv::FilterNode> filterNodeOf(const SidebarRef& ref);
+    /// Sets the filter of any log, active or not (drag and drop changes two logs at once).
+    void changeFilter(Doc& d, lv::FilterState f);
+    /// Stores the filter of a log in its history entry, so reopening the log brings it back.
+    void rememberFilter(const Doc& d);
+    /// Merges the files of log @p from into log @p into; @p keepSource: copy instead of move.
+    void mergeDocs(unsigned from, unsigned into, bool keepSource);
+    /**
+     * Takes file @p file out of the merged log @p from: into log @p into, or
+     * (no @p into) into a log of its own at sidebar position @p position.
+     * @p keepInSource: copy instead of move.
+     */
+    void moveFile(unsigned from, std::size_t file, std::optional<unsigned> into, std::optional<std::size_t> position,
+                  bool keepInSource);
+    /// Removes a file from a merged log (Del on a file node).
+    void removeFileFromDoc(unsigned id, std::size_t file);
+    /// Splits a merged log into one log per file.
+    void splitDoc(unsigned id);
+
+    // --- Drag and drop in the sidebar (OLE, see DragDrop.h) ---
+    /**
+     * What is being dragged over the sidebar.
+     *
+     * Kept by value (filter node, files), so the drop does not depend on tree
+     * items, which are rebuilt while the drag runs (tailing updates).
+     */
+    struct DragItem {
+        enum class Kind { Filter, Doc, File, Recent, ExternalFiles } kind = Kind::Filter;
+        std::optional<SidebarRef> ref;          ///< Source item, if the drag started in our sidebar.
+        std::optional<lv::FilterNode> node;     ///< Kind::Filter: the filter.
+        bool copyOnly = false;                  ///< Source cannot be removed (history, other programs).
+        std::vector<std::filesystem::path> files;   ///< Kind::Recent, Kind::ExternalFiles.
+    };
+    /// What a drop at a spot would do, and how the sidebar shows it.
+    struct DropPlan {
+        enum class Action {
+            InsertFilter,   ///< Filter into #doc at #parent / #index.
+            Merge,          ///< Log, file or files into log #doc.
+            Reorder,        ///< Log to sidebar position #position.
+            SplitOff,       ///< File of a merged log into a log of its own at #position.
+            Open,           ///< Files (history, Explorer) as new log(s) at #position.
+        } action = Action::InsertFilter;
+        unsigned doc = 0;
+        lv::FilterPath parent;
+        std::size_t index = 0;
+        std::size_t position = 0;
+        bool copy = false;
+        HTREEITEM item = nullptr;
+        Sidebar::Feedback feedback = Sidebar::Feedback::None;
+    };
+    void beginSidebarDrag(HTREEITEM item);
+    std::optional<DropPlan> planDrop(const DragItem& item, POINT screen, bool copy);
+    DWORD sidebarDragOver(POINT screen, DWORD keys, DWORD allowed, bool drop);
+    void executeDrop(const DragItem& item, const DropPlan& plan);
 
     // --- History (recently opened logs), HKCU\Software\LogViewer\RecentFiles ---
     void loadRecent();
     void saveRecent();
     void refreshRecent();      ///< Determines missing files, informs the sidebar.
-    void recentChanged();      ///< Saves and rebuilds the sidebar.
+    void recentChanged(std::optional<SidebarRef> select = std::nullopt);   ///< Saves and rebuilds the sidebar.
     void openRecent(std::size_t index, Open mode);
     void removeMissingRecent();
     void clearRecent();
@@ -264,6 +319,9 @@ private:
     std::optional<SidebarRef> pendingDelete_;
     std::optional<std::size_t> pendingRecent_;
     lv::RecentFiles recent_;
+    std::optional<DragItem> dragOut_;   ///< Drag started in the sidebar, while it runs.
+    std::optional<DragItem> dragIn_;    ///< Drag over the sidebar (ours or from another program).
+    std::optional<std::pair<DragItem, DropPlan>> pendingDrop_;   ///< Carried out via a posted message.
     std::vector<char> recentMissing_;
     DetailPane detail_;
     bool detailOpen_ = false;

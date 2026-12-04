@@ -18,6 +18,7 @@
 #include "MainWindow.h"
 #include "Updater.h"
 
+#include <ole2.h>
 #include <shellapi.h>
 
 /// @brief Entry point: command line, DPI awareness, COM, main window, message loop.
@@ -35,8 +36,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
     // Fallback in case the manifest is missing (PerMonitorV2 is in the manifest too)
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    // COM for ITaskbarList3 (progress in the taskbar icon)
-    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
+    // COM for ITaskbarList3 (progress in the taskbar icon); OLE (not only COM) for drag and drop in the sidebar
+    const bool com = SUCCEEDED(OleInitialize(nullptr));
 
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
@@ -91,7 +92,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int nCmdShow) {
             }
             rc = static_cast<int>(msg.wParam);
         }
-    } // free MainWindow (and ITaskbarList3) before CoUninitialize
-    if (com) CoUninitialize();
+    } // free MainWindow (and ITaskbarList3) before OleUninitialize
+    if (com) OleUninitialize();
     return rc;
 }

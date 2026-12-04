@@ -85,20 +85,69 @@ struct FilterState {
      * Deliberately "excluded" instead of "allowed": values that first appear
      * while tailing (a new thread, a new function) are visible. The HTML
      * viewer uses an allow list and has a gap there. A value that is
-     * excluded before it ever occurred (the default TRACE) stays hidden when
+     * excluded before it ever occurred (e.g. TRACE) stays hidden when
      * it arrives.
      */
     std::array<std::set<std::string>, kFilterColumnCount> excluded;
+    /**
+     * @brief Allow list per filter column: if set, only these values pass.
+     *
+     * The column popup stores whichever form is shorter: ticking 1 of 80
+     * functions gives "function in [x]" instead of a 79-value exclusion
+     * list, which is unreadable in the sidebar and lets every function that
+     * appears later (tailing, a file merged in) slip through. Ticking 79 of
+     * 80 keeps the exclusion list, where new values stay visible. At most one
+     * of #excluded and #included is used per column (see setVisibleValues()).
+     */
+    std::array<std::optional<std::set<std::string>>, kFilterColumnCount> included;
     /// @brief Additional filter rules (sidebar: paste, combine), ANDed with search and exclusion lists.
     std::vector<FilterNode> rules;
 
-    /// @brief Default filter: as in the HTML viewer, TRACE is hidden.
-    static FilterState defaults() {
-        FilterState f;
-        f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("TRACE");
-        return f;
-    }
+    // No default filter: TRACE used to be hidden like in the HTML viewer, but
+    // most logs do not write TRACE at all, so the rule was mostly noise in the
+    // sidebar. A default-constructed FilterState shows everything.
+
+    /// @brief Nothing filtered (no search, no exclusions, no allow lists, no rules)?
+    bool empty() const;
+    /// @brief Does column @p c restrict anything (exclusion or allow list)?
+    bool columnFiltered(FilterColumn c) const;
+    /// @brief Is value @p v of column @p c hidden by the quick filter?
+    bool hidden(FilterColumn c, const std::string& v) const;
+    /**
+     * @brief Hides or shows a single value (level badges, source chips, "Hide this value").
+     *
+     * Edits whichever list the column uses, so an allow list stays an allow list.
+     */
+    void setHidden(FilterColumn c, const std::string& v, bool hide);
+    /**
+     * @brief Column popup result: @p shown ticked, @p hiddenValues not ticked.
+     *
+     * Picks the shorter form (allow list if fewer values are ticked than not),
+     * see #included.
+     */
+    void setVisibleValues(FilterColumn c, std::set<std::string> shown, std::set<std::string> hiddenValues);
+    friend bool operator==(const FilterState&, const FilterState&) = default;
 };
+
+/**
+ * @brief Text form of a complete FilterState (one line, UTF-8), e.g. for the history.
+ *
+ * JSON, because the parts differ in kind (search text, exclusion lists per
+ * column, rule tree) and an existing parser (Json.h) reads it back; the rules
+ * are embedded in their own text form (serialize()), so the filter language
+ * stays the one format for filter trees. Control characters are escaped, so
+ * the result contains neither line breaks nor tabs and can be stored in
+ * line/tab separated lists. An empty filter gives an empty string.
+ */
+std::string serializeFilterState(const FilterState& f);
+/**
+ * @brief Inverse of serializeFilterState().
+ *
+ * Unknown keys and columns are ignored (newer versions may add some); an
+ * empty text gives an empty filter.
+ * @return @c std::nullopt if the text is not valid.
+ */
+std::optional<FilterState> parseFilterState(std::string_view text);
 
 /**
  * @brief One active part of the quick filter (search field or exclusion list of a column).
@@ -230,7 +279,7 @@ private:
     void resolveExcluded();
 
     const LogModel& model_;
-    FilterState filter_ = FilterState::defaults();
+    FilterState filter_ = FilterState{};
     SortState sort_;
     std::unique_ptr<TextMatcher> matcher_;
     std::vector<Compiled> rules_;
