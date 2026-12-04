@@ -67,8 +67,6 @@ constexpr int kDefaultWidth[lv::kColumnCount] = {55, 105, 72, 155, 155, 68, 190,
 /// Order of the level badges in the header band: the most severe first, where the eye lands.
 constexpr Level kBadgeOrder[] = {Level::Fatal, Level::Error, Level::Warning, Level::Info, Level::Debug, Level::Trace};
 
-std::size_t fc(FilterColumn c) { return static_cast<std::size_t>(c); }
-
 /// Puts Unicode text on the clipboard.
 bool setClipboard(HWND owner, const std::wstring& text) {
     if (!OpenClipboard(owner)) return false;
