@@ -19,7 +19,7 @@ namespace {
 
 /// Icons in the order of the image list.
 enum Image : int {
-    ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgPause, ImgFind, ImgRegex, ImgReset, ImgCopy,
+    ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgPause, ImgClearView, ImgShowAll, ImgFind, ImgRegex, ImgReset, ImgCopy,
     ImgHeader, ImgSelectAll, ImgCells, ImgAbout, ImgCount
 };
 
@@ -31,6 +31,8 @@ constexpr wchar_t kGlyphs[ImgCount] = {
     L'\xE8A0',  // OpenPane: sidebar
     L'\xE90D',  // DockRight: detail pane
     L'\xE769',  // Pause
+    L'\xE74D',  // Delete (trash can): clear view
+    L'\xE7B3',  // RedEye: show all again
     L'\xE721',  // Search
     L'\xE943',  // Code: regular expression
     L'\xE894',  // Clear: reset filters
@@ -61,6 +63,8 @@ constexpr Button kButtons[] = {
     {IDM_SIDEBAR, ImgSidebar, kCheck, L"Sidebar", L"Show / hide the sidebar"},
     {IDM_DETAIL, ImgDetail, kCheck, L"Details", L"Show / hide the details of the current row"},
     {IDM_PAUSE, ImgPause, kCheck, L"Pause", L"Pause live updates (new entries are collected)"},
+    {IDM_CLEAR_VIEW, ImgClearView, kPush, L"Clear", L"Clear the view: hide all entries so far, show only new ones (the file stays unchanged)"},
+    {IDM_SHOW_ALL, ImgShowAll, kPush, L"Show all", L"Show the cleared entries again"},
     {0, 0, BTNS_SEP, nullptr, nullptr},
     {IDM_FIND, ImgFind, kPush, L"Search", L"Search"},
     {IDM_REGEX, ImgRegex, kCheck, L"Regex", L"Search with a regular expression"},

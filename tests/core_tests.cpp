@@ -1296,6 +1296,92 @@ static void testSelection() {
     CHECK(!s.contains(v.entryAt(1)));
 }
 
+// ------------------------------------------------------------- Clear view --
+
+static void testClearView() {
+    fs::path dir = fs::temp_directory_path() / "lv_tests_clear";
+    fs::create_directories(dir);
+    const std::string hdr = "Zeit\tProzess\tThread\tLogLevel\tDuration(ms)\tMessage\tFunction\tLogSource\tDetail\tCallstack\r\n";
+    auto line = [](const char* t, const char* lvl, const char* msg) {
+        return std::string(t) + "\t1 (A)\t1\t" + lvl + "\t\t" + msg + "\tf\tx\t\t\r\n";
+    };
+    const fs::path a = dir / "A.exe-Debug.log", b = dir / "B.exe-Debug.log";
+    writeAll(a, hdr + line("10:00:00.000", "INFO", "a1") + line("10:00:01.000", "ERROR", "a2"));
+    writeAll(b, hdr + line("10:00:00.500", "INFO", "b1"));
+
+    LogDocument doc({a, b});
+    auto pump = [&] {
+        for (std::uint16_t s = 0; s < doc.model().sourceCount(); ++s)
+            for (;;) {
+                auto bt = doc.model().reader(s).readNew();
+                bool more = bt.more();
+                doc.apply(s, std::move(bt));
+                if (!more) break;
+            }
+        if (!doc.paused) doc.flush();
+    };
+    pump();
+    CHECK_EQ(doc.view().size(), std::size_t(3));
+    CHECK(!doc.cleared());
+
+    // Clear: nothing visible, the file is untouched, new lines appear
+    doc.clearView();
+    CHECK(doc.cleared());
+    CHECK_EQ(doc.clearedCount(), std::size_t(3));
+    CHECK_EQ(doc.view().size(), std::size_t(0));
+    CHECK_EQ(readAll(a).size(), (hdr + line("10:00:00.000", "INFO", "a1") + line("10:00:01.000", "ERROR", "a2")).size());
+    writeAll(a, line("10:00:02.000", "INFO", "a3"), true);
+    writeAll(b, line("10:00:02.500", "INFO", "b2"), true);
+    pump();
+    CHECK_EQ(doc.view().size(), std::size_t(2));
+    CHECK_EQ(doc.view().cellText(0, Column::Message), std::string("b2"));   // newest first
+    CHECK_EQ(doc.view().cellText(1, Column::Message), std::string("a3"));
+
+    // Filter changes and resetting the filters do not bring cleared entries back
+    FilterState f = FilterState::defaults();
+    f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("ERROR");
+    CHECK(doc.setFilter(f));
+    CHECK_EQ(doc.view().size(), std::size_t(2));
+    CHECK(doc.setFilter(FilterState::defaults()));
+    CHECK_EQ(doc.view().size(), std::size_t(2));
+
+    // Paused: entries read but not yet shown are cleared too
+    doc.paused = true;
+    writeAll(a, line("10:00:03.000", "INFO", "a4"), true);
+    pump();
+    CHECK(doc.hasPending());
+    doc.clearView();
+    CHECK(!doc.hasPending());
+    CHECK_EQ(doc.view().size(), std::size_t(0));
+    doc.paused = false;
+    writeAll(a, line("10:00:04.000", "INFO", "a5"), true);
+    pump();
+    CHECK_EQ(doc.view().size(), std::size_t(1));
+    CHECK_EQ(doc.view().cellText(0, Column::Message), std::string("a5"));
+
+    // Rotation of A: its old entries are dropped, the boundary moves with them;
+    // A's new content is visible, B stays cleared
+    const std::size_t clearedBefore = doc.clearedCount();
+    writeAll(a, hdr + line("11:00:00.000", "INFO", "r1"));
+    pump();
+    CHECK_EQ(doc.clearedCount(), clearedBefore - 4);   // a1..a4 were below the boundary
+    CHECK_EQ(doc.view().size(), std::size_t(1));
+    CHECK_EQ(doc.view().cellText(0, Column::Message), std::string("r1"));
+
+    // Show all
+    doc.showAll();
+    CHECK(!doc.cleared());
+    CHECK_EQ(doc.view().size(), doc.model().size());
+    CHECK_EQ(doc.view().size(), std::size_t(3));   // b1, b2, r1
+
+    // Reload shows everything again
+    doc.clearView();
+    doc.reset();
+    pump();
+    CHECK(!doc.cleared());
+    CHECK_EQ(doc.view().size(), std::size_t(3));
+}
+
 int main(int argc, char** argv) {
     // Test data: argument, otherwise LV_TEST_DATA (CMake), otherwise "data" next to the EXE (the VS project copies it there)
     if (argc > 1) g_data = argv[1];
@@ -1318,6 +1404,7 @@ int main(int argc, char** argv) {
     testFilterEditing();
     testQuickParts();
     testDocuments();
+    testClearView();
     testRecentFiles();
     testPrettyPrinters();
     testEfSoap();

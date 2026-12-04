@@ -76,10 +76,19 @@ void LogDocument::reset() {
 }
 
 LogModel::ApplyResult LogDocument::apply(std::uint16_t source, SourceReader::Batch&& batch) {
+    // Rotation removes the entries of this source; the clear boundary is an
+    // index, so it has to move down by as many removed entries as lay below it.
+    std::uint32_t first = view_->firstEntry();
+    if (batch.reset && first > 0) {
+        const auto& es = model_->entries();
+        const auto removed = std::count_if(es.begin(), es.begin() + first,
+                                           [source](const LogEntry& e) { return e.source == source; });
+        first -= static_cast<std::uint32_t>(removed);
+    }
     auto r = model_->apply(source, std::move(batch));
     if (r.invalidated) {
         // Entries removed -> indices invalid; rebuild even when paused
-        view_->rebuild();
+        view_->setFirstEntry(first);
         pendingFirst_.reset();
         dirty_ = false;
         anchor.selected.reset();
@@ -99,6 +108,20 @@ void LogDocument::flush() {
     } else if (pendingFirst_) {
         view_->appendFrom(*pendingFirst_);
     }
+    pendingFirst_.reset();
+    dirty_ = false;
+}
+
+void LogDocument::clearView() {
+    // Up to the end of the model, not of the view: pending entries were read before the click
+    view_->setFirstEntry(static_cast<std::uint32_t>(model_->size()));
+    pendingFirst_.reset();   // setFirstEntry rebuilds from all entries
+    dirty_ = false;
+    anchor = {};
+}
+
+void LogDocument::showAll() {
+    view_->setFirstEntry(0);
     pendingFirst_.reset();
     dirty_ = false;
 }

@@ -111,6 +111,13 @@ private:
     void applyFilter(lv::FilterState f, std::optional<SidebarRef> select = std::nullopt);
     void applySort(lv::SortState s);
     void setPaused(bool p);
+    /**
+     * Clear view (@p clear) or show all again; the file is not touched, see
+     * lv::LogDocument::clearView(). After clearing the table follows new
+     * entries at the edge where they appear.
+     */
+    void setViewCleared(bool clear);
+    bool cleared() const { return doc() && doc()->cleared(); }
     void flushView(const Snapshot& snap);   ///< Brings collected new entries into the table, keeping the position of @p snap.
     bool loading() const;
     static bool loading(const Doc& d);
@@ -197,7 +204,8 @@ private:
     void zoomStep(int steps);
     void layout();
     void layoutChips(HDC dc);
-    std::wstring chipSignature() const;   ///< Texts whose width determines the chip layout, see the implementation.
+    std::wstring chipSignature() const;
+    std::wstring countText() const;   ///< Text of the counter in the toolbar.   ///< Texts whose width determines the chip layout, see the implementation.
     void refreshChips();                  ///< Re-layouts the chips if the signature changed.
     void paintTop(HDC dc, const RECT& client);
     void onDpiChanged(UINT dpi, const RECT* suggested);
