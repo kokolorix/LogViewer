@@ -283,7 +283,13 @@ void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) 
 
     ws_.activate(last);
     bindActive();
-    recentChanged();   // saves the history and rebuilds the sidebar
+    // Saves the history and rebuilds the sidebar with the opened log selected. Without the explicit
+    // selection the tree kept its old one (e.g. the previously active log): the new log was active but
+    // not selected, and a click on the still selected old log changed nothing (no TVN_SELCHANGED).
+    // A selection inside the opened log (one of its filters) stays.
+    std::optional<SidebarRef> select = sidebar_.selected();
+    if (!select || !isLogNode(*select) || select->doc != last) select = SidebarRef{SidebarRef::Kind::Doc, last};
+    recentChanged(select);
     showActiveDoc();
 }
 
