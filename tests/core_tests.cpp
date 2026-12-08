@@ -7,6 +7,7 @@
 #include "../src/core/RecentFiles.h"
 #include "../src/core/LogView.h"
 #include "../src/core/Selection.h"
+#include "../src/core/TextParser.h"
 
 #include <filesystem>
 #include <fstream>
@@ -412,6 +413,96 @@ static void testSqlite() {
     CHECK(r2.format() == LogFormat::Sqlite);
     CHECK(b.entries.size() == 1 && b.entries[0].field(Field::Function).empty() &&
           b.entries[0].field(Field::Message) == "select 'a: b'" && b.entries[0].field(Field::Process).empty());
+}
+
+/**
+ * Text log "[time] [LEVEL] message" (Update-REST-Server): detected by its
+ * first line, padded levels trimmed, lines without time stamp appended to
+ * the previous message, also when they arrive in a later chunk.
+ */
+static void testTextLog() {
+    LogModel m;
+    m.addFile(g_data / "Update-REST-Server.log");
+    m.poll();
+    CHECK_EQ(m.size(), std::size_t(100));
+    CHECK(m.format() == LogFormat::Text);
+    CHECK_EQ(m.levelCounts()[Level::Debug], std::size_t(58));
+    CHECK_EQ(m.levelCounts()[Level::Info], std::size_t(24));
+    CHECK_EQ(m.levelCounts()[Level::Warning], std::size_t(7));
+    CHECK_EQ(m.levelCounts()[Level::Error], std::size_t(11));
+
+    const auto& e = m.entry(0);
+    CHECK_EQ(e.line, 1u);
+    CHECK_EQ(e.field(Field::Time), std::string_view("2026-11-24 14:16:15"));
+    CHECK_EQ(e.field(Field::Level), std::string_view("INFO"));        // "INFO " trimmed
+    CHECK_EQ(e.field(Field::Message), std::string_view("Update-REST-Server gestartet auf http://+:5102/"));
+    CHECK(e.field(Field::Process).empty() && e.field(Field::Function).empty());
+
+    const auto& w = m.entry(12);
+    CHECK_EQ(w.line, 13u);
+    CHECK(w.level == Level::Warning);
+    CHECK_EQ(w.field(Field::Message), std::string_view("Endpoint nicht gefunden: /api/status"));
+    CHECK(m.entry(13).level == Level::Error);
+    CHECK_EQ(m.entry(4).field(Field::Message), std::string_view("Target-Pfad: D:\\Server\\Files\\TestUmgebung\\Sprint"));
+    CHECK(m.entry(99).timeKey > e.timeKey);                            // date in the time key
+    CHECK_EQ(m.lastTimeText(), std::string("2026-12-08 12:18:03"));
+    // UTF-8 umlauts and typographic quotes survive
+    CHECK(m.entry(98).field(Field::Message).find("\xE2\x80\x9E" "FilePath\xE2\x80\x9C") != std::string_view::npos);
+
+    LogView v(m);
+    FilterState f;
+    f.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
+    v.setFilter(f);
+    CHECK_EQ(v.size(), std::size_t(42));
+
+    CHECK(columnsFor(LogFormat::Text, false) ==
+          (std::vector<Column>{Column::Line, Column::Time, Column::Level, Column::Message}));
+    CHECK_EQ(formatName(LogFormat::Text), std::string_view("Text"));
+
+    // Same entries in small chunks
+    std::string raw = readAll(g_data / "Update-REST-Server.log");
+    auto whole = feedAll(raw, raw.size());
+    CHECK_EQ(whole.size(), std::size_t(100));
+    for (std::size_t chunk : {1u, 2u, 5u, 64u}) {
+        auto parts = feedAll(raw, chunk);
+        bool same = parts.size() == whole.size();
+        for (std::size_t i = 0; same && i < parts.size(); ++i) same = parts[i].text == whole[i].text;
+        CHECK(same);
+    }
+
+    // Line parser: optional level, a bracket after the time that is no level stays in the message
+    auto t = parseTextLine("[10:00:00.123] plain message");
+    CHECK(t && t->time == "10:00:00.123" && t->level.empty() && t->message == "plain message");
+    t = parseTextLine("[2026-12-08 10:00:00] [a b] text");
+    CHECK(t && t->level.empty() && t->message == "[a b] text");
+    CHECK(!parseTextLine("[not a time] [INFO ] x"));
+    CHECK(!parseTextLine("   at Foo.Bar()"));
+
+    // Continuation lines: in the same batch the entry is extended, in a later one replaced by an update
+    SourceReader r("x.log", "x", 0);
+    auto b = r.feed("\r\n[2026-12-08 10:00:00] [ERROR] Exception: boom\r\n   at A.B()\r\n", false);
+    CHECK(r.format() == LogFormat::Text);
+    CHECK(b.entries.size() == 1 && b.updates.empty());
+    CHECK_EQ(b.entries[0].line, 2u);
+    CHECK_EQ(b.entries[0].field(Field::Message), std::string_view("Exception: boom\r\n   at A.B()"));
+    b = r.feed("   at C.D()\r\n\r\n   at E.F()\r\n[2026-12-08 10:00:01] [INFO ] next", false);
+    CHECK(b.entries.empty() && b.updates.size() == 1);
+    CHECK_EQ(b.updates[0].line, 2u);
+    CHECK_EQ(b.updates[0].field(Field::Message),
+             std::string_view("Exception: boom\r\n   at A.B()\r\n   at C.D()\r\n   at E.F()"));
+    b = r.feed({}, true);                                           // last line without line break
+    CHECK(b.entries.size() == 1 && b.entries[0].line == 7u && b.entries[0].field(Field::Message) == "next");
+
+    // A '[' that is no time stamp stays TSV
+    SourceReader r2("y.log", "y", 0);
+    r2.feed("[Zeit]\tProzess\tThread\tLogLevel\r\n", false);
+    CHECK(r2.format() == LogFormat::Tsv);
+    // The first line decides only once it is complete
+    SourceReader r3("z.log", "z", 0);
+    r3.feed("[2026-12-08 10:00", false);
+    CHECK(!r3.format());
+    r3.feed(":00] [INFO ] x\n", false);
+    CHECK(r3.format() == LogFormat::Text);
 }
 
 static void testEncodings() {
@@ -1821,6 +1912,7 @@ int main(int argc, char** argv) {
     testTsvLineEnds();
     testBrServer();
     testSqlite();
+    testTextLog();
     testEncodings();
     testView();
     testTailingAndRotation();

@@ -86,6 +86,14 @@ enum class LogFormat : std::uint8_t {
      * SourceReader.
      */
     Sqlite,
+    /**
+     * Plain text log with one record per line, "[time] [LEVEL] message"
+     * (e.g. the Update-REST-Server). Not tab-separated: its own line parser,
+     * see parseTextLine(). Only time, level and message are filled; lines
+     * without a leading time stamp continue the previous message. Detected
+     * by its first line, see SourceReader.
+     */
+    Text,
 };
 /// @brief Display name of a format for the UI.
 std::string_view formatName(LogFormat f);

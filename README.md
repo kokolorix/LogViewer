@@ -2,7 +2,8 @@
 
 Nativer Viewer für Tab-separierte Debug-Logs (Spalten `Zeit Prozess Thread LogLevel Duration(ms) Message Function LogSource Detail Callstack`)
 für EfConnector-Logs (XML, SOAP- und REST-Variante), für BrServer-Logs (`BrServerLog_*.log`) und für den SQL-Trace
-der SQLite-Datenbankschicht (`SQLite-<pid>.log`).
+der SQLite-Datenbankschicht (`SQLite-<pid>.log`) sowie für zeilenbasierte Text-Logs der Form
+`[YYYY-MM-DD HH:MM:SS] [LEVEL] Meldung` (z. B. `Update-REST-Server.log`).
 
 ## BrServer-Logs
 
@@ -18,6 +19,13 @@ Erkannt am Header (genau `Timestamp Thread Level Duration Message Callstack`). D
 noch das Statement. **Process** kommt aus dem Dateinamen (`SQLite-42260.log` → `42260`), damit mehrere Prozesse
 zusammengeführt unterscheidbar bleiben. Die CR CR LF, die der Writer in mehrzeiligen Statements schreibt, gelten als ein
 Zeilenumbruch.
+
+## Text-Logs `[Zeit] [LEVEL] Meldung`
+
+Erkannt an der ersten Zeile: beginnt sie mit einem Zeitstempel in eckigen Klammern, ist es ein Text-Log (Endung egal).
+Spalten **Line**, **Time**, **Level**, **Message**; aufgefüllte Level (`INFO `, `WARN `) werden getrimmt und sind wie
+gewohnt filterbar. Das Level in Klammern ist optional. Zeilen ohne Zeitstempel (Stacktraces, mehrzeilige Texte) gehören
+zur Meldung davor und erscheinen im Detailbereich mit Zeilenumbruch; beim Tailing wird der Eintrag ergänzt.
 
 ## EfConnector-Logs
 

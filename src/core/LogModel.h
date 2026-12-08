@@ -20,6 +20,7 @@
 #include "EfConnector.h"
 #include "Encoding.h"
 #include "LogEntry.h"
+#include "TextParser.h"
 #include "TsvParser.h"
 
 #include <array>
@@ -83,7 +84,9 @@ std::string makeFileTag(const std::filesystem::path& p);
  * what makes tailing work: every poll reads only what has been appended.
  *
  * The format is decided at the first non-blank character: @c '<' means an
- * EfConnector XML log, anything else a tab-separated log. The file extension
+ * EfConnector XML log; @c '[' followed by a time stamp in brackets on the
+ * first line a "[time] [LEVEL] message" text log (LogFormat::Text, see
+ * parseTextLine()); anything else a tab-separated log. The file extension
  * is not reliable for these logs, the content is.
  * Among the tab-separated logs, the header tells BrServer and SQLite logs
  * apart (LogFormat::BrServer, LogFormat::Sqlite, see mapHeader()).
@@ -176,6 +179,11 @@ private:
     void checkColumnOrder(const std::vector<std::string>& fields);
     void foldExtras(const std::vector<std::string>& fields, std::array<std::string_view, kFieldCount>& v);
     void foldSqlite(std::array<std::string_view, kFieldCount>& v);
+    std::size_t parseText(std::string_view text, bool final, Batch& out);
+    LogEntry makeTextEntry() const;
+
+    /// Syntax of the file, decided at the first non-blank character (see the class comment).
+    enum class Syntax : std::uint8_t { Tsv, Xml, Text };
 
     std::filesystem::path path_;
     std::string tag_;
@@ -189,7 +197,7 @@ private:
     std::optional<Decoder> decoder_;
     std::string text_;                   ///< Decoded, not yet parsed rest (UTF-8).
     TsvParser parser_;
-    std::optional<bool> xml_;            ///< EfConnector XML instead of TSV (decided at the first character).
+    std::optional<Syntax> syntax_;       ///< Empty until the first non-blank character (and for Text its line) is read.
     std::optional<LogFormat> format_;
     EfParser efParser_;
     EfAssembler efCalls_;
@@ -200,6 +208,9 @@ private:
     std::string detailBuf_;               ///< "ip:port protocol" of the current record, see foldExtras().
     std::string processBuf_;              ///< SQLite: process id from the file name, see mapHeader().
     std::string messageBuf_;              ///< SQLite: statement with joined line breaks, see foldSqlite().
+    std::string textTime_, textLevel_;    ///< Text log: fields of the last record, see parseText().
+    std::string textMessage_;             ///< Text log: message of the last record with its continuation lines.
+    std::uint32_t textLine_ = 0;          ///< Text log: line of the last record, 0 = none yet.
     bool orderChecked_ = false;           ///< Duration/Message order checked against the content.
     std::uint32_t nextLine_ = 1;
 };

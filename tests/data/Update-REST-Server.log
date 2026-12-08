@@ -1,0 +1,100 @@
+[2026-11-24 14:16:15] [INFO ] Update-REST-Server gestartet auf http://+:5102/
+[2026-11-24 14:16:15] [INFO ] Drücke Ctrl+C zum Beenden
+[2026-11-24 14:16:21] [DEBUG] GET /api/data
+[2026-11-24 14:16:21] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 14:16:21] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 14:16:21] [DEBUG] Daten abgerufen
+[2026-11-24 14:16:21] [DEBUG] Response: 200
+[2026-11-24 15:19:56] [INFO ] Update-REST-Server gestartet auf http://+:5102/
+[2026-11-24 15:19:56] [INFO ] Drücke Ctrl+C zum Beenden
+[2026-11-24 15:21:06] [DEBUG] GET /api/status
+[2026-11-24 15:21:06] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 15:21:06] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 15:21:06] [WARN ] Endpoint nicht gefunden: /api/status
+[2026-11-24 15:21:06] [ERROR] Response: 404
+[2026-11-24 15:22:23] [INFO ] Update-REST-Server gestartet auf http://+:5102/
+[2026-11-24 15:22:23] [INFO ] Drücke Ctrl+C zum Beenden
+[2026-11-24 15:22:29] [DEBUG] GET /api/status
+[2026-11-24 15:22:29] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 15:22:29] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 15:22:29] [WARN ] Endpoint nicht gefunden: /api/status
+[2026-11-24 15:22:29] [ERROR] Response: 404
+[2026-11-24 15:22:58] [DEBUG] GET /api/status?Target=Sprint
+[2026-11-24 15:22:58] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 15:22:58] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 15:22:58] [WARN ] Endpoint nicht gefunden: /api/status
+[2026-11-24 15:22:58] [ERROR] Response: 404
+[2026-11-24 15:24:01] [DEBUG] GET /api/status?ServiceName=SprintTest_Server
+[2026-11-24 15:24:01] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 15:24:01] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 15:24:01] [WARN ] Endpoint nicht gefunden: /api/status
+[2026-11-24 15:24:01] [ERROR] Response: 404
+[2026-11-24 15:24:48] [INFO ] Update-REST-Server gestartet auf http://+:5102/
+[2026-11-24 15:24:48] [INFO ] Drücke Ctrl+C zum Beenden
+[2026-11-24 15:25:02] [DEBUG] GET /api/data
+[2026-11-24 15:25:02] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 15:25:02] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 15:25:02] [DEBUG] Daten abgerufen
+[2026-11-24 15:25:02] [DEBUG] Response: 200
+[2026-11-24 15:25:05] [DEBUG] GET /api/ping
+[2026-11-24 15:25:05] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 15:25:05] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 15:25:05] [DEBUG] Response: 200
+[2026-11-24 15:25:19] [DEBUG] GET /api/status?ServiceName=SprintTest_Server
+[2026-11-24 15:25:19] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 15:25:19] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 15:25:19] [WARN ] Endpoint nicht gefunden: /api/status
+[2026-11-24 15:25:19] [ERROR] Response: 404
+[2026-11-24 15:25:53] [DEBUG] GET /api/status?TargetPath=D%3A%5CServer%5CFiles%5CTestUmgebung%5CSprint&ServiceName=SprintTest_Server
+[2026-11-24 15:25:53] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 15:25:53] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 15:25:53] [WARN ] Endpoint nicht gefunden: /api/status
+[2026-11-24 15:25:53] [ERROR] Response: 404
+[2026-11-24 15:26:35] [DEBUG] GET /api/service/status?TargetPath=D%3A%5CServer%5CFiles%5CTestUmgebung%5CSprint&ServiceName=SprintTest_Server
+[2026-11-24 15:26:35] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-11-24 15:26:35] [DEBUG] Target-Pfad: D:\Server\Files\TestUmgebung\Sprint
+[2026-11-24 15:26:36] [WARN ] Service nicht gefunden: SprintTest_Server
+[2026-11-24 15:26:36] [ERROR] Response: 404
+[2026-12-02 18:57:32] [INFO ] Update-REST-Server gestartet auf http://+:5102/
+[2026-12-02 18:57:32] [INFO ] Drücke Ctrl+C zum Beenden
+[2026-12-02 18:59:18] [INFO ] Update-REST-Server gestartet auf http://+:5102/
+[2026-12-02 18:59:18] [INFO ] Drücke Ctrl+C zum Beenden
+[2026-12-08 12:06:03] [DEBUG] GET /api/data?Target=Sprint&TargetPath=%5C%5Clocalhost%5CFiles%5CTestUmgebung%5CSprint
+[2026-12-08 12:06:03] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-12-08 12:06:03] [DEBUG] Target-Pfad: \\localhost\Files\TestUmgebung\Sprint
+[2026-12-08 12:06:03] [DEBUG] Daten abgerufen
+[2026-12-08 12:06:03] [DEBUG] Response: 200
+[2026-12-08 12:06:24] [DEBUG] GET /api/data?Target=Trunk&TargetPath=%5C%5Clocalhost%5CFiles%5CTestUmgebung%5CTrunk
+[2026-12-08 12:06:24] [DEBUG] Ziel-Testumgebung: Trunk
+[2026-12-08 12:06:24] [DEBUG] Target-Pfad: \\localhost\Files\TestUmgebung\Trunk
+[2026-12-08 12:06:24] [DEBUG] Daten abgerufen
+[2026-12-08 12:06:24] [DEBUG] Response: 200
+[2026-12-08 12:14:45] [INFO ] POST /api/stop-service?ServiceName=&TargetPath=%5C%5Clocalhost%5CFiles%5CTestUmgebung%5CTrunk
+[2026-12-08 12:14:45] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-12-08 12:14:45] [DEBUG] Target-Pfad: \\localhost\Files\TestUmgebung\Trunk
+[2026-12-08 12:14:45] [INFO ] Stop-Service angefordert: TrunkTest_Server
+[2026-12-08 12:14:45] [ERROR] FEHLER beim Stoppen von Service 'TrunkTest_Server': Das Argument für den Parameter „FilePath“ kann nicht überprüft werden. Das Argument ist NULL oder leer. Geben Sie ein Argument an, das nicht NULL oder leer ist, und führen Sie den Befehl erneut aus.
+[2026-12-08 12:14:46] [INFO ] Response: 205
+[2026-12-08 12:14:50] [INFO ] POST /api/stop-service?ServiceName=&TargetPath=%5C%5Clocalhost%5CFiles%5CTestUmgebung%5CTrunk
+[2026-12-08 12:14:50] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-12-08 12:14:50] [DEBUG] Target-Pfad: \\localhost\Files\TestUmgebung\Trunk
+[2026-12-08 12:14:50] [INFO ] Stop-Service angefordert: TrunkTest_Server
+[2026-12-08 12:14:50] [ERROR] FEHLER beim Stoppen von Service 'TrunkTest_Server': Das Argument für den Parameter „FilePath“ kann nicht überprüft werden. Das Argument ist NULL oder leer. Geben Sie ein Argument an, das nicht NULL oder leer ist, und führen Sie den Befehl erneut aus.
+[2026-12-08 12:14:50] [INFO ] Response: 205
+[2026-12-08 12:16:01] [INFO ] POST /api/stop-service?ServiceName=&TargetPath=%5C%5Clocalhost%5CFiles%5CTestUmgebung%5CTrunk
+[2026-12-08 12:16:01] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-12-08 12:16:01] [DEBUG] Target-Pfad: \\localhost\Files\TestUmgebung\Trunk
+[2026-12-08 12:16:01] [INFO ] Stop-Service angefordert: TrunkTest_Server
+[2026-12-08 12:16:01] [ERROR] FEHLER beim Stoppen von Service 'TrunkTest_Server': Das Argument für den Parameter „FilePath“ kann nicht überprüft werden. Das Argument ist NULL oder leer. Geben Sie ein Argument an, das nicht NULL oder leer ist, und führen Sie den Befehl erneut aus.
+[2026-12-08 12:16:01] [INFO ] Response: 205
+[2026-12-08 12:17:42] [DEBUG] GET /api/data?Target=Sprint&TargetPath=%5C%5Clocalhost%5CFiles%5CTestUmgebung%5CSprint
+[2026-12-08 12:17:42] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-12-08 12:17:42] [DEBUG] Target-Pfad: \\localhost\Files\TestUmgebung\Sprint
+[2026-12-08 12:17:42] [DEBUG] Daten abgerufen
+[2026-12-08 12:17:42] [DEBUG] Response: 200
+[2026-12-08 12:18:03] [INFO ] POST /api/stop-service?ServiceName=&TargetPath=%5C%5Clocalhost%5CFiles%5CTestUmgebung%5CSprint
+[2026-12-08 12:18:03] [DEBUG] Ziel-Testumgebung: Sprint
+[2026-12-08 12:18:03] [DEBUG] Target-Pfad: \\localhost\Files\TestUmgebung\Sprint
+[2026-12-08 12:18:03] [INFO ] Stop-Service angefordert: SprintTest_Server
+[2026-12-08 12:18:03] [ERROR] FEHLER beim Stoppen von Service 'SprintTest_Server': Das Argument für den Parameter „FilePath“ kann nicht überprüft werden. Das Argument ist NULL oder leer. Geben Sie ein Argument an, das nicht NULL oder leer ist, und führen Sie den Befehl erneut aus.
+[2026-12-08 12:18:03] [INFO ] Response: 205

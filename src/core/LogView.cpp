@@ -100,6 +100,9 @@ std::vector<Column> columnsFor(LogFormat f, bool multiFile) {
     case LogFormat::Sqlite:  // no function, source or detail columns; the operation takes Function's place
         v = {C::Line, C::Time, C::Level, C::Process, C::Thread, C::Duration, C::Function, C::Message};
         break;
+    case LogFormat::Text:  // "[time] [LEVEL] message": nothing else is in the file
+        v = {C::Line, C::Time, C::Level, C::Message};
+        break;
     }
     if (multiFile) v.push_back(C::File);
     return v;

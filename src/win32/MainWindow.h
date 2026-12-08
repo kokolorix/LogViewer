@@ -341,10 +341,12 @@ private:
     std::array<int, lv::kColumnCount> efColWidth96_{};     ///< ditto for EfConnector logs (own columns)
     std::array<int, lv::kColumnCount> brColWidth96_{};     ///< ditto for BrServer logs (date in Time, category, client)
     std::array<int, lv::kColumnCount> sqlColWidth96_{};    ///< ditto for SQLite traces (date in Time, operation, long statements)
-    /// Width set of the current format: TSV, EfConnector, BrServer and SQLite logs fill the columns differently.
+    std::array<int, lv::kColumnCount> txtColWidth96_{};    ///< ditto for "[time] [LEVEL] message" text logs (only time, level, message)
+    /// Width set of the current format: TSV, EfConnector, BrServer, SQLite and text logs fill the columns differently.
     std::array<int, lv::kColumnCount>& widths96() {
         if (listFormat_ == lv::LogFormat::BrServer) return brColWidth96_;
         if (listFormat_ == lv::LogFormat::Sqlite) return sqlColWidth96_;
+        if (listFormat_ == lv::LogFormat::Text) return txtColWidth96_;
         return lv::isEfConnector(listFormat_) ? efColWidth96_ : colWidth96_;
     }
     std::vector<Chip> chips_;
