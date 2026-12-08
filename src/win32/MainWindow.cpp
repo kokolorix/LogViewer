@@ -156,7 +156,7 @@ bool isEdit(HWND h) {
 
 MainWindow::MainWindow() {
     for (std::size_t i = 0; i < lv::kColumnCount; ++i)
-        colWidth96_[i] = efColWidth96_[i] = brColWidth96_[i] = sqlColWidth96_[i] = kDefaultWidth[i];
+        colWidth96_[i] = efColWidth96_[i] = brColWidth96_[i] = sqlColWidth96_[i] = txtColWidth96_[i] = kDefaultWidth[i];
     // EfConnector: time with date, operation/resource and arguments/query wider
     efColWidth96_[static_cast<std::size_t>(Column::Time)] = 165;
     efColWidth96_[static_cast<std::size_t>(Column::Function)] = 260;
@@ -177,6 +177,9 @@ MainWindow::MainWindow() {
     sqlColWidth96_[static_cast<std::size_t>(Column::Duration)] = 90;
     sqlColWidth96_[static_cast<std::size_t>(Column::Function)] = 140;
     sqlColWidth96_[static_cast<std::size_t>(Column::Message)] = 640;
+    // Text log: time with date, then only level and message
+    txtColWidth96_[static_cast<std::size_t>(Column::Time)] = 150;
+    txtColWidth96_[static_cast<std::size_t>(Column::Message)] = 900;
 }
 
 const std::string MainWindow::kNoError;
@@ -2961,6 +2964,7 @@ void MainWindow::loadSettings() {
     loadWidths(L"EfColumnWidths", efColWidth96_);
     loadWidths(L"BrColumnWidths", brColWidth96_);
     loadWidths(L"SqlColumnWidths", sqlColWidth96_);
+    loadWidths(L"TxtColumnWidths", txtColWidth96_);
     DWORD sz = 0;
     DWORD dw = 0;
     sz = sizeof(dw);
@@ -3007,6 +3011,8 @@ void MainWindow::saveSettings() {
                    sizeof(brColWidth96_));
     RegSetValueExW(key, L"SqlColumnWidths", 0, REG_BINARY, reinterpret_cast<const BYTE*>(sqlColWidth96_.data()),
                    sizeof(sqlColWidth96_));
+    RegSetValueExW(key, L"TxtColumnWidths", 0, REG_BINARY, reinterpret_cast<const BYTE*>(txtColWidth96_.data()),
+                   sizeof(txtColWidth96_));
     DWORD dw = static_cast<DWORD>(detailWidth96_);
     RegSetValueExW(key, L"DetailWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(sidebarWidth96_);

@@ -5,7 +5,8 @@ von ClipWatch, infraDATA und den anderen Werkzeugen (Spalten `Zeit Prozess
 Thread LogLevel Duration(ms) Message Function LogSource Detail Callstack`),
 für EfConnector-Logs (XML, SOAP- und REST-Variante), für die Logs des
 BrServer-Applikationsservers (`BrServerLog_*.log`) und für den SQL-Trace der
-SQLite-Datenbankschicht (`SQLite-<pid>.log`).
+SQLite-Datenbankschicht (`SQLite-<pid>.log`) sowie für zeilenbasierte
+Text-Logs der Form `[Zeit] [LEVEL] Meldung` (z. B. des Update-REST-Servers).
 
 Er ersetzt den HTML-Viewer aus `Debug-Log.ps1`: gleiche Farben, gleiche
 Filter, aber ohne HTML-Generierung, ohne 50.000-Zeilen-Limit und mit echtem
@@ -45,7 +46,7 @@ digraph layers {
   subgraph cluster_core {
     label="src/core (lvcore, plattformunabhängig)"; style=rounded; color="#0a7d3e"; fontname=Helvetica; fontsize=10;
     Workspace [label="Workspace / LogDocument"]; LogView; Selection; Filter;
-    LogModel; SourceReader; Decoder [label="Encoding / Decoder"]; TsvParser; EfConnector [label="EfParser / EfAssembler"];
+    LogModel; SourceReader; Decoder [label="Encoding / Decoder"]; TsvParser; TextParser; EfConnector [label="EfParser / EfAssembler"];
   }
 
   MainWindow -> Workspace; MainWindow -> Selection; MainWindow -> Sidebar; MainWindow -> DetailPane;
@@ -53,7 +54,7 @@ digraph layers {
   Watcher -> SourceReader [label="readNew()"];
   Watcher -> MainWindow [label="WM_APP_BATCH", style=dashed];
   Workspace -> LogView; Workspace -> LogModel; LogView -> LogModel; LogView -> Filter;
-  LogModel -> SourceReader; SourceReader -> Decoder; SourceReader -> TsvParser; SourceReader -> EfConnector;
+  LogModel -> SourceReader; SourceReader -> Decoder; SourceReader -> TsvParser; SourceReader -> TextParser; SourceReader -> EfConnector;
 }
 @enddot
 
@@ -76,6 +77,7 @@ dort schon.
 | LogEntry.h | Ein Datensatz, Spalten (`Field`), Level, Formate |
 | Encoding.h | Encoding-Erkennung und inkrementelle Dekodierung nach UTF-8 |
 | TsvParser.h | Tab-separierter Parser, liefert nur vollständige Datensätze |
+| TextParser.h | Eine Zeile `[Zeit] [LEVEL] Meldung` zerlegen; Zeilen und Folgezeilen fügt SourceReader zusammen |
 | EfConnector.h | EfConnector-XML: `<Log>`-Elemente, Abfrage/Antwort paaren, Pretty-Printer |
 | LogModel.h | `SourceReader` (eine Datei inkrementell lesen), `LogModel` (alle Einträge eines Logs) |
 | LogView.h | Gefilterte, sortierte Sicht: Index-Liste für die virtuelle Tabelle |

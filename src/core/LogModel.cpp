@@ -308,7 +308,8 @@ void SourceReader::restart() {
     decoder_.reset();
     text_.clear();
     parser_ = TsvParser{};
-    xml_.reset();
+    syntax_.reset();
+    textLine_ = 0;
     format_.reset();
     efParser_ = EfParser{};
     efCalls_ = EfAssembler{};
@@ -388,21 +389,36 @@ SourceReader::Batch SourceReader::feed(std::string_view bytes, bool final) {
     }
 
     decoder_->decode(bytes, text_);
-    if (!xml_) {
-        // Decide the format at the first non-blank character: '<' = EfConnector XML, otherwise TSV
+    if (!syntax_) {
+        // Decide the format at the first non-blank character: '<' = EfConnector XML,
+        // '[' with a time stamp in brackets on the first line = text log, otherwise TSV
         auto p = text_.find_first_not_of(" \t\r\n");
-        if (p != std::string::npos) xml_ = text_[p] == '<';
-        else if (final) xml_ = false;
-        if (xml_ && !*xml_) format_ = LogFormat::Tsv;
+        if (p != std::string::npos && text_[p] == '[') {
+            // A '[' alone is not enough: wait for the first line (or enough of it)
+            constexpr std::size_t kMaxProbe = 4096;
+            const auto eol = text_.find_first_of("\r\n", p);
+            if (eol != std::string::npos || final || text_.size() - p >= kMaxProbe) {
+                const std::string_view first = std::string_view(text_).substr(p, eol == std::string::npos ? std::string::npos : eol - p);
+                syntax_ = parseTextLine(first) ? Syntax::Text : Syntax::Tsv;
+            }
+        } else if (p != std::string::npos) {
+            syntax_ = text_[p] == '<' ? Syntax::Xml : Syntax::Tsv;
+        } else if (final) {
+            syntax_ = Syntax::Tsv;
+        }
+        if (syntax_ == Syntax::Tsv) format_ = LogFormat::Tsv;
+        if (syntax_ == Syntax::Text) format_ = LogFormat::Text;
     }
     std::size_t used = 0;
-    if (xml_ && *xml_) {
+    if (syntax_ == Syntax::Xml) {
         auto emit = [&](EfCall&& c) { out.entries.push_back(makeEntry(c)); };
         auto update = [&](EfCall&& c) { out.updates.push_back(makeEntry(c)); };
         used = efParser_.parse(text_, [&](EfRecord&& r) { efCalls_.add(std::move(r), emit, update); });
         // Show requests without response right away (call in progress, program aborted)
         efCalls_.provisional(emit);
-    } else if (xml_) {
+    } else if (syntax_ == Syntax::Text) {
+        used = parseText(text_, final, out);
+    } else if (syntax_) {
         used = parser_.parse(
             text_, [&](const std::vector<std::string>& f) { emitRecord(f, out); }, final);
     }
@@ -541,6 +557,70 @@ void SourceReader::foldSqlite(std::array<std::string_view, kFieldCount>& v) {
         messageBuf_ += msg[i];
     }
     msg = messageBuf_;
+}
+
+/**
+ * Text log (LogFormat::Text): one record per line, see parseTextLine().
+ *
+ * Only complete lines are consumed (a line the writer is still writing waits
+ * for the next poll, as in the TsvParser). A line that is not a record line
+ * continues the previous record: it is appended to its message with CRLF, so
+ * the detail pane shows stack traces and multi-line texts as written. The
+ * record has usually been delivered already when its continuation arrives
+ * (tailing, chunk borders), so the extended entry goes out as an update with
+ * the same line, which LogModel::apply() replaces in place; within the same
+ * batch the entry is simply replaced. Text before the first record becomes an
+ * entry of its own without time and level rather than being dropped.
+ *
+ * Entry::line is the physical line of the record in the file, blank lines
+ * and continuation lines included, so it matches the line in an editor.
+ */
+std::size_t SourceReader::parseText(std::string_view text, bool final, Batch& out) {
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const auto nl = text.find('\n', pos);
+        if (nl == std::string_view::npos && !final) break;
+        const std::size_t end = nl == std::string_view::npos ? text.size() : nl;
+        std::string_view line = text.substr(pos, end - pos);
+        pos = nl == std::string_view::npos ? text.size() : nl + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        const std::uint32_t lineNo = nextLine_++;
+        if (trim(line).empty()) continue;
+
+        if (auto t = parseTextLine(line)) {
+            textTime_.assign(t->time);
+            textLevel_.assign(t->level);
+            textMessage_.assign(t->message);
+            textLine_ = lineNo;
+            out.entries.push_back(makeTextEntry());
+            continue;
+        }
+        if (!textLine_) {
+            textTime_.clear();
+            textLevel_.clear();
+            textMessage_.assign(trim(line));
+            textLine_ = lineNo;
+            out.entries.push_back(makeTextEntry());
+            continue;
+        }
+        while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) line.remove_suffix(1);
+        textMessage_ += "\r\n";
+        textMessage_.append(line);
+        LogEntry e = makeTextEntry();
+        if (!out.entries.empty() && out.entries.back().line == textLine_) out.entries.back() = std::move(e);
+        else if (!out.updates.empty() && out.updates.back().line == textLine_) out.updates.back() = std::move(e);
+        else out.updates.push_back(std::move(e));
+    }
+    return pos;
+}
+
+/// Entry of the last text record (#textTime_, #textLevel_, #textMessage_).
+LogEntry SourceReader::makeTextEntry() const {
+    std::array<std::string_view, kFieldCount> v{};
+    v[static_cast<std::size_t>(Field::Time)] = textTime_;
+    v[static_cast<std::size_t>(Field::Level)] = textLevel_;
+    v[static_cast<std::size_t>(Field::Message)] = textMessage_;
+    return makeEntry(v, textLine_);
 }
 
 LogEntry SourceReader::makeEntry(const EfCall& call) {

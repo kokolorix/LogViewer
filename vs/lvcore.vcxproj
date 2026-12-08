@@ -66,6 +66,7 @@
   <ItemGroup>
     <ClCompile Include="..\src\core\Encoding.cpp" />
     <ClCompile Include="..\src\core\TsvParser.cpp" />
+    <ClCompile Include="..\src\core\TextParser.cpp" />
     <ClCompile Include="..\src\core\LogModel.cpp" />
     <ClCompile Include="..\src\core\LogView.cpp" />
     <ClCompile Include="..\src\core\Callstack.cpp" />
@@ -79,6 +80,7 @@
   <ItemGroup>
     <ClInclude Include="..\src\core\Encoding.h" />
     <ClInclude Include="..\src\core\TsvParser.h" />
+    <ClInclude Include="..\src\core\TextParser.h" />
     <ClInclude Include="..\src\core\LogModel.h" />
     <ClInclude Include="..\src\core\LogView.h" />
     <ClInclude Include="..\src\core\Callstack.h" />

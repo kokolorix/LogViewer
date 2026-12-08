@@ -23,6 +23,7 @@ endif()
 add_library(lvcore STATIC
     src/core/Encoding.cpp
     src/core/TsvParser.cpp
+    src/core/TextParser.cpp
     src/core/LogModel.cpp
     src/core/LogView.cpp
     src/core/Callstack.cpp
