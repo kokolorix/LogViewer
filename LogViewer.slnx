@@ -1,0 +1,20 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/stuff/">
+    <Project Path="docs/Docs.vcxproj" Id="fde62012-240d-5338-a323-2662047ee625">
+      <Build Project="false" />
+    </Project>
+    <Project Path="vs/core_tests.vcxproj" Id="c89f9315-55b3-584c-b7b5-54ade91bc975">
+      <BuildDependency Project="vs/lvcore.vcxproj" />
+    </Project>
+    <Project Path="vs/lvcore.vcxproj" Id="43c9aac1-bdc5-5ef5-8d72-eccb9836f185" />
+    <Project Path="vs/lvdump.vcxproj" Id="3b87d2f5-526d-54b0-9175-414c357cece6">
+      <BuildDependency Project="vs/lvcore.vcxproj" />
+    </Project>
+  </Folder>
+  <Project Path="vs/LogViewer.vcxproj" Id="5540321d-f5d4-5716-bb55-1da822e6da7e">
+    <BuildDependency Project="vs/lvcore.vcxproj" />
+  </Project>
+</Solution>

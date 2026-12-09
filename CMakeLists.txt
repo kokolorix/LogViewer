@@ -90,7 +90,7 @@ if(WIN32)
 endif()
 
 # Doxygen documentation (target "docs", not part of ALL), counterpart of the
-# Docs project in LogViewer.sln. LogViewer.dox uses paths relative to the
+# Docs project in LogViewer.slnx. LogViewer.dox uses paths relative to the
 # source directory and writes to bin/docs; the version fragment goes to
 # obj/generated, where LogViewer.dox looks for it.
 find_package(Doxygen QUIET)

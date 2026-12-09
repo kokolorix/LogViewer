@@ -45,7 +45,7 @@ Architektur und Designentscheidungen: [mainpage.md](mainpage.md) (Startseite der
 
 ## Bauen
 
-**Visual Studio 2022:** `LogViewer.sln` öffnen, x64 Debug/Release. Projekte: `LogViewer` (Win32-UI, Startprojekt), `lvcore` (Kern, statische Lib), `lvdump` (CLI), `core_tests` (Tests; Testdaten werden nach `bin\x64\<Config>\data` kopiert). Ausgabe nach `bin\x64\<Config>\`.
+**Visual Studio 2022 (ab 17.13) oder 2026:** `LogViewer.slnx` öffnen, x64 Debug/Release. Projekte: `LogViewer` (Win32-UI, Startprojekt), `lvcore` (Kern, statische Lib), `lvdump` (CLI), `core_tests` (Tests; Testdaten werden nach `bin\x64\<Config>\data` kopiert). Ausgabe nach `bin\x64\<Config>\`.
 
 **CMake:**
 
@@ -62,7 +62,7 @@ Cross-Build von Linux (MinGW-w64, statisch gelinkte Einzel-EXE):
 
 ## Dokumentation
 
-Wie in ClipWatch: Das Projekt **Docs** in `LogViewer.sln` erzeugt die Doxygen-Dokumentation nach `bin\docs\index.html`
+Wie in ClipWatch: Das Projekt **Docs** in `LogViewer.slnx` erzeugt die Doxygen-Dokumentation nach `bin\docs\index.html`
 (Rechtsklick → Erstellen; beim Solution-Build wird es nicht mitgebaut). Konfiguration: `LogViewer.dox`, Startseite: `mainpage.md`.
 Version, Branch und Commit für die Kopfzeile schreibt `tools/GenerateVersion.ps1` nach `obj\generated\Version.doxyfile`.
 Doxygen muss im `PATH` liegen, für die Diagramme auch Graphviz. CMake: `cmake --build build --target docs`.
