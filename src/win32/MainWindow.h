@@ -286,6 +286,10 @@ private:
     void setZoom(int percent);
     void zoomStep(int steps);
     void layout();
+    // --- Touch (see Touch.h) ---
+    void attachTouch();                  ///< Gestures for table, sidebar and details.
+    bool touchGrab(POINT screen);        ///< Touch near a splitter: start dragging it.
+    void dragSplitter(POINT client);     ///< Moves the splitter being dragged (#drag_) to @p client.
     void layoutChips(HDC dc);
     std::wstring chipSignature() const;
     std::wstring countText() const;   ///< Text of the counter in the toolbar.   ///< Texts whose width determines the chip layout, see the implementation.

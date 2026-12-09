@@ -73,6 +73,7 @@ if(WIN32)
         src/win32/CommandLine.cpp
         src/win32/SingleInstance.cpp
         src/win32/Theme.cpp
+        src/win32/Touch.cpp
         res/LogViewer.rc
     )
     add_dependencies(LogViewer lv_version)

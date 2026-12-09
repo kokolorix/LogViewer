@@ -12,6 +12,7 @@
 #include "Resource.h"
 #include "Shortcuts.h"
 #include "SingleInstance.h"
+#include "Touch.h"
 #include "Updater.h"
 
 #include <commdlg.h>
@@ -1069,6 +1070,21 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
         return 0;
     }
     case WM_CONTEXTMENU: {
+        if (HWND header = ListView_GetHeader(list_); reinterpret_cast<HWND>(w) == header && l != -1) {
+            // Right-click (touch: hold) on a column header: its value filter, a bigger target than the
+            // small dropdown arrow
+            HDHITTESTINFO hi{};
+            hi.pt = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            ScreenToClient(header, &hi.pt);
+            const int col = static_cast<int>(SendMessageW(header, HDM_HITTEST, 0, reinterpret_cast<LPARAM>(&hi)));
+            if (col >= 0 && static_cast<std::size_t>(col) < listColumns_.size() &&
+                lv::filterColumnOf(listColumns_[static_cast<std::size_t>(col)])) {
+                handled = true;
+                openFilterPopup(col);
+                return 0;
+            }
+            break;
+        }
         if (reinterpret_cast<HWND>(w) != list_) break;   // e.g. from the column header
         handled = true;
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
@@ -3054,6 +3070,138 @@ void MainWindow::remeasureRows() {
     layout();
 }
 
+// =============================================================== Touch ==
+
+namespace {
+LPARAM pointParam(POINT p) { return MAKELPARAM(static_cast<short>(p.x), static_cast<short>(p.y)); }
+
+/// Clicks (and right-clicks) for controls whose mouse handling has a modal drag-detect loop (TreeView):
+/// posted, so the button-up is already queued when the loop looks for it. The cursor goes to the
+/// point first, as when Windows promotes touch to mouse, because notifications such as NM_CLICK
+/// read the cursor position.
+void postClick(HWND h, POINT client, UINT down, UINT up, WPARAM keys) {
+    POINT sp = client;
+    ClientToScreen(h, &sp);
+    SetCursorPos(sp.x, sp.y);
+    PostMessageW(h, down, keys, pointParam(client));
+    PostMessageW(h, up, 0, pointParam(client));
+}
+} // namespace
+
+void MainWindow::attachTouch() {
+    auto grab = [this](TouchGestures::Callbacks& cb) {
+        cb.zoom = [this](int steps) { zoomStep(steps); };
+        cb.grab = [this](POINT sp) { return touchGrab(sp); };
+        cb.grabMove = [this](POINT sp) {
+            ScreenToClient(hwnd_, &sp);
+            dragSplitter(sp);
+        };
+        cb.grabEnd = [this] { drag_ = Drag::None; };
+    };
+
+    // Table: tap, double tap and hold go through the mouse handling of listProc, so they select,
+    // open details, open the source and show the context menu exactly like the mouse. Dragging scrolls.
+    TouchGestures::Callbacks list;
+    list.tap = [this](POINT p) {
+        SendMessageW(list_, WM_LBUTTONDOWN, MK_LBUTTON, pointParam(p));
+        SendMessageW(list_, WM_LBUTTONUP, 0, pointParam(p));
+    };
+    list.doubleTap = [this](POINT p) {
+        SendMessageW(list_, WM_LBUTTONDBLCLK, MK_LBUTTON, pointParam(p));
+        SendMessageW(list_, WM_LBUTTONUP, 0, pointParam(p));
+    };
+    list.press = [this](POINT p) {
+        SendMessageW(list_, WM_RBUTTONDOWN, MK_RBUTTON, pointParam(p));
+        SendMessageW(list_, WM_RBUTTONUP, 0, pointParam(p));
+    };
+    // The ListView scrolls vertically only in whole rows: collect the rest
+    list.pan = [this, rest = 0](int dx, int dy) mutable {
+        if (dx) ListView_Scroll(list_, -dx, 0);
+        if (!dy) return;
+        RECT r{};
+        if (!ListView_GetItemRect(list_, ListView_GetTopIndex(list_), &r, LVIR_BOUNDS) || r.bottom <= r.top) return;
+        const int rowH = r.bottom - r.top;
+        rest -= dy;
+        const int rows = rest / rowH;
+        rest -= rows * rowH;
+        if (rows) ListView_Scroll(list_, 0, rows * rowH);
+    };
+    grab(list);
+    TouchGestures::attach(list_, std::move(list));
+
+    // Sidebar: no touch drag and drop (a finger scrolls instead); hold = context menu as with the right button
+    HWND tree = sidebar_.hwnd();
+    TouchGestures::Callbacks side;
+    side.tap = [tree](POINT p) { postClick(tree, p, WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON); };
+    side.doubleTap = [tree](POINT p) { postClick(tree, p, WM_LBUTTONDBLCLK, WM_LBUTTONUP, MK_LBUTTON); };
+    side.press = [tree](POINT p) { postClick(tree, p, WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON); };
+    side.pan = [tree, rest = 0](int, int dy) mutable {
+        const int itemH = std::max(1, TreeView_GetItemHeight(tree));
+        rest -= dy;
+        int lines = rest / itemH;
+        rest -= lines * itemH;
+        for (; lines > 0; --lines) SendMessageW(tree, WM_VSCROLL, SB_LINEDOWN, 0);
+        for (; lines < 0; ++lines) SendMessageW(tree, WM_VSCROLL, SB_LINEUP, 0);
+    };
+    grab(side);
+    TouchGestures::attach(tree, std::move(side));
+
+    // Details: scroll with the finger, tap on a section header folds it, hold = context menu
+    HWND body = detail_.body();
+    TouchGestures::Callbacks det;
+    det.tap = [body](POINT p) {
+        SendMessageW(body, WM_LBUTTONDOWN, MK_LBUTTON, pointParam(p));
+        SendMessageW(body, WM_LBUTTONUP, 0, pointParam(p));
+    };
+    det.doubleTap = [body](POINT p) {
+        SendMessageW(body, WM_LBUTTONDBLCLK, MK_LBUTTON, pointParam(p));
+        SendMessageW(body, WM_LBUTTONUP, 0, pointParam(p));
+    };
+    det.press = [body](POINT p) {
+        ClientToScreen(body, &p);
+        SendMessageW(body, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(body), pointParam(p));
+    };
+    det.pan = [this](int, int dy) { detail_.scrollBy(-dy); };
+    grab(det);
+    TouchGestures::attach(body, std::move(det));
+}
+
+bool MainWindow::touchGrab(POINT screen) {
+    POINT p = screen;
+    ScreenToClient(hwnd_, &p);
+    // A finger needs more than the 5 px of the splitter: some on either side, inside the neighbours too
+    const int pad = s(12);
+    auto nearSplit = [&](RECT r) {
+        if (IsRectEmpty(&r)) return false;
+        InflateRect(&r, pad, 0);
+        return PtInRect(&r, p) != FALSE;
+    };
+    if (detailOpen_ && nearSplit(splitRc_)) {
+        drag_ = Drag::Detail;
+        dragOffset_ = p.x - splitRc_.left;
+        return true;
+    }
+    if (sidebarVisible_ && nearSplit(sideSplitRc_)) {
+        drag_ = Drag::Sidebar;
+        dragOffset_ = p.x - sideSplitRc_.left;
+        return true;
+    }
+    return false;
+}
+
+void MainWindow::dragSplitter(POINT p) {
+    if (drag_ == Drag::Detail) {
+        RECT rc;
+        GetClientRect(hwnd_, &rc);
+        int pw = rc.right - (p.x - dragOffset_) - s(5);
+        detailWidth96_ = MulDiv(std::max(s(280), pw), 96, static_cast<int>(dpi_));
+        layout();
+    } else if (drag_ == Drag::Sidebar) {
+        sidebarWidth96_ = MulDiv(std::max(s(140), static_cast<int>(p.x - dragOffset_)), 96, static_cast<int>(dpi_));
+        layout();
+    }
+}
+
 // ================================================================ Zoom ==
 
 namespace {
@@ -3343,6 +3491,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 layout();
             });
         detail_.setZoom(zoom_);
+        attachTouch();
         applyTheme();
         layout();
         return 0;
@@ -3619,17 +3768,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_MOUSEMOVE: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        if (drag_ == Drag::Detail) {
-            RECT rc;
-            GetClientRect(hwnd_, &rc);
-            int pw = rc.right - (p.x - dragOffset_) - s(5);
-            detailWidth96_ = MulDiv(std::max(s(280), pw), 96, static_cast<int>(dpi_));
-            layout();
-            return 0;
-        }
-        if (drag_ == Drag::Sidebar) {
-            sidebarWidth96_ = MulDiv(std::max(s(140), static_cast<int>(p.x - dragOffset_)), 96, static_cast<int>(dpi_));
-            layout();
+        if (drag_ != Drag::None) {
+            dragSplitter(p);
             return 0;
         }
         int hot = chipAt(p);
@@ -3667,9 +3807,14 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             setZoom(100);
             return 0;
         }
-        if (detailOpen_ && PtInRect(&splitRc_, p)) {
-            drag_ = Drag::Detail;
-            dragOffset_ = p.x - splitRc_.left;
+        // The splitters are 5 px wide; a finger gets a wider target (see also touchGrab)
+        POINT sp = p;
+        ClientToScreen(hwnd_, &sp);
+        if ((mouseFromTouch() && touchGrab(sp)) || (detailOpen_ && PtInRect(&splitRc_, p))) {
+            if (drag_ == Drag::None) {
+                drag_ = Drag::Detail;
+                dragOffset_ = p.x - splitRc_.left;
+            }
             SetCapture(hwnd_);
             return 0;
         }

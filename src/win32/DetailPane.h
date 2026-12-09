@@ -85,6 +85,7 @@ public:
     std::optional<std::uint32_t> current() const { return entry_; }
     /// @brief The content window (for focus and zoom by mouse wheel).
     HWND body() const { return body_.hwnd(); }
+    void scrollBy(int dy) { scrollTo(scrollY_ + dy); }   ///< Touch pan.
     /// @brief All sections as text, for "copy all".
     std::wstring allText() const;
 
