@@ -453,4 +453,32 @@ std::optional<FilterPath> moveNode(std::vector<FilterNode>& rules, const FilterP
     return dest;
 }
 
+std::optional<FilterPath> combineMove(std::vector<FilterNode>& rules, const FilterPath& from, const FilterPath& to,
+                                      Combine op) {
+    const FilterNode* src = nodeAt(rules, from);
+    if (!src || !nodeAt(rules, to)) return std::nullopt;
+    auto isPrefix = [](const FilterPath& a, const FilterPath& b) {
+        return a.size() <= b.size() && std::equal(a.begin(), a.end(), b.begin());
+    };
+    if (isPrefix(from, to) || isPrefix(to, from)) return std::nullopt;   // same node or one inside the other
+
+    // Combining replaces the target in place: no other path changes
+    FilterNode moved = *src;
+    auto at = combineAt(rules, to, std::move(moved), op);
+    if (!at) return std::nullopt;
+
+    // Removing the source shifts the result if it lies after the source in the same list...
+    FilterPath dest = *at;
+    const std::size_t R = from.size() - 1;
+    const FilterPath fromParent(from.begin(), from.end() - 1);
+    const bool below = dest.size() > R && isPrefix(fromParent, dest);
+    if (below && from[R] < dest[R]) --dest[R];
+    // ...and moves it up one level if the source's group collapses into it
+    const FilterNode* p = fromParent.empty() ? nullptr : nodeAt(rules, fromParent);
+    const bool collapses = p && p->children.size() == 2;
+    removeAt(rules, from);
+    if (collapses && below) dest.erase(dest.begin() + static_cast<std::ptrdiff_t>(R));
+    return dest;
+}
+
 } // namespace lv
