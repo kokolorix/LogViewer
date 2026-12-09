@@ -22,6 +22,7 @@
 #pragma once
 
 #include "DetailPane.h"
+#include "FilterPopup.h"
 #include "Sidebar.h"
 #include "Theme.h"
 #include "Toolbar.h"
@@ -140,6 +141,9 @@ private:
     void onListNotify(NMHDR* hdr, LRESULT& result);
     void contextMenu(POINT screenPt);
     void openFilterPopup(int listColumn);
+    /// Value popup of filter column @p f below @p anchor (screen); @p values carry the ticks to show.
+    void showValuePopup(const RECT& anchor, lv::FilterColumn f, std::vector<lv::LogView::ValueCount> values,
+                        FilterPopup::OnOk onOk);
 
     // --- Selection (mouse and keyboard handled by ourselves, see listProc) ---
     /// Subclass procedure of the ListView: forwards to onListMessage().
@@ -181,6 +185,16 @@ private:
     void onSidebarNotify(NMHDR* hdr, LRESULT& result);
     void sidebarMenu(POINT screenPt, bool fromKeyboard);
     void onSidebarToggle(const SidebarRef& ref);
+    /// Can a double-click / Enter edit this node (search text or value list)?
+    bool canEditSidebarNode(const SidebarRef& ref);
+    /**
+     * Double-click / Enter on a filter: the search field for the quick search,
+     * the value popup for value lists (quick filter or rule), in-place editing
+     * of the text for text rules.
+     */
+    void editSidebarNode(const SidebarRef& ref);
+    /// TVN_ENDLABELEDIT of a text rule, via a posted message: takes over the new text.
+    void renameTextRule(const SidebarRef& ref, std::wstring text);
     void deleteSidebarNode(const SidebarRef& ref);
     void copyFilter(const SidebarRef& ref);
     void pasteFilter(std::optional<SidebarRef> ref, std::optional<lv::Combine> op);
@@ -327,6 +341,9 @@ private:
     std::optional<SidebarRef> pendingToggle_;      ///< checkbox clicked, evaluated via a posted message
     std::optional<SidebarRef> pendingDelete_;
     std::optional<std::size_t> pendingRecent_;
+    std::optional<SidebarRef> pendingEdit_;        ///< double-click / Enter on a filter, via a posted message
+    std::optional<SidebarRef> labelEdit_;          ///< text rule being edited in place; other label edits are refused
+    std::optional<std::pair<SidebarRef, std::wstring>> pendingRename_;   ///< end of the in-place edit, via a posted message
     lv::RecentFiles recent_;
     std::optional<DragItem> dragOut_;   ///< Drag started in the sidebar, while it runs.
     std::optional<DragItem> dragIn_;    ///< Drag over the sidebar (ours or from another program).

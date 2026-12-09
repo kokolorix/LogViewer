@@ -47,6 +47,8 @@ constexpr UINT kMsgSidebarDelete = WM_APP + 3;   // Del
 constexpr UINT kMsgSidebarOpenRecent = WM_APP + 4; // click/Enter on an entry of the history
 constexpr UINT kMsgSidebarDrop = WM_APP + 5;     // drop: carried out after DoDragDrop has returned
 constexpr UINT kMsgOpenRequests = WM_APP + 6;   // files from a second start: opened after WM_COPYDATA has returned
+constexpr UINT kMsgSidebarEdit = WM_APP + 7;    // double-click/Enter on a filter: edit it
+constexpr UINT kMsgSidebarRename = WM_APP + 8;  // in-place edit of a text rule finished
 
 /// Sidebar node of a filter (quick filter or rule)?
 bool isFilterNode(const SidebarRef& r) {
@@ -233,6 +235,9 @@ bool MainWindow::create(std::vector<std::vector<std::filesystem::path>> logs, st
 bool MainWindow::preTranslate(MSG& m) {
     if (popup_ && IsWindow(popup_) && (m.hwnd == popup_ || IsChild(popup_, m.hwnd)))
         return IsDialogMessageW(popup_, &m) != 0;
+    // In-place edit of a text rule: Enter/Esc/Ctrl+C/Ctrl+V/Ctrl+A belong to the edit control
+    if (HWND edit = sidebar_.hwnd() ? TreeView_GetEditControl(sidebar_.hwnd()) : nullptr; edit && m.hwnd == edit)
+        return false;
     if (hwnd_ && (m.hwnd == hwnd_ || IsChild(hwnd_, m.hwnd)))
         return TranslateAcceleratorW(hwnd_, accel_, &m) != 0;
     return false;
@@ -1527,14 +1532,25 @@ void MainWindow::openFilterPopup(int listColumn) {
     MapWindowPoints(header, nullptr, reinterpret_cast<POINT*>(&r), 2);
 
     FilterColumn f = *fcol;
-    popup_ = FilterPopup::show(
-        hwnd_, r, widen(lv::columnTitle(col, listFormat_)), view_->distinctValues(f), fonts_.ui,
-        [this, f](std::set<std::string> shown, std::set<std::string> hidden) {
-            auto st = view_->filter();
-            st.setVisibleValues(f, std::move(shown), std::move(hidden));
-            applyFilter(std::move(st));
-        },
-        [this] { popup_ = nullptr; });
+    showValuePopup(r, f, view_->distinctValues(f), [this, f](std::set<std::string> shown, std::set<std::string> hidden) {
+        auto st = view_->filter();
+        st.setVisibleValues(f, std::move(shown), std::move(hidden));
+        applyFilter(std::move(st));
+    });
+}
+
+void MainWindow::showValuePopup(const RECT& anchor, FilterColumn f, std::vector<lv::LogView::ValueCount> values,
+                                FilterPopup::OnOk onOk) {
+    if (popup_) DestroyWindow(popup_);
+    // Title as in the header of the table (it depends on the log format)
+    std::wstring title = widen(lv::filterColumnKey(f));
+    for (std::size_t c = 0; c < lv::kColumnCount; ++c)
+        if (lv::filterColumnOf(static_cast<Column>(c)) == f) {
+            title = widen(lv::columnTitle(static_cast<Column>(c), listFormat_));
+            break;
+        }
+    popup_ = FilterPopup::show(hwnd_, anchor, std::move(title), std::move(values), fonts_.ui, std::move(onOk),
+                               [this] { popup_ = nullptr; });
 }
 
 // ======================================================== Sidebar ==
@@ -1631,9 +1647,14 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
                 PostMessageW(hwnd_, kMsgSidebarDelete, 0, 0);
             }
             result = 1;
-        } else if (kd->wVKey == VK_RETURN) {
+        } else if (kd->wVKey == VK_RETURN || kd->wVKey == VK_F2) {
             auto r = sidebar_.selected();
-            if (r && r->kind == SidebarRef::Kind::Recent) {
+            if (r && canEditSidebarNode(*r)) {
+                pendingEdit_ = r;
+                PostMessageW(hwnd_, kMsgSidebarEdit, 0, 0);
+            } else if (kd->wVKey == VK_F2) {
+                break;
+            } else if (r && r->kind == SidebarRef::Kind::Recent) {
                 pendingRecent_ = r->recent;
                 PostMessageW(hwnd_, kMsgSidebarOpenRecent, 0, 0);
             } else {
@@ -1641,6 +1662,53 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
             }
             result = 1;
         }
+        break;
+    }
+    case NM_DBLCLK: {
+        // Double-click on a filter edits it; on anything else the tree expands/collapses as usual
+        POINT p;
+        GetCursorPos(&p);
+        TVHITTESTINFO hit{};
+        hit.pt = p;
+        ScreenToClient(sidebar_.hwnd(), &hit.pt);
+        HTREEITEM item = TreeView_HitTest(sidebar_.hwnd(), &hit);
+        if (!item || !(hit.flags & (TVHT_ONITEMICON | TVHT_ONITEMLABEL | TVHT_ONITEMRIGHT))) break;
+        if (auto r = sidebar_.refOf(item); r && canEditSidebarNode(*r)) {
+            pendingEdit_ = r;
+            PostMessageW(hwnd_, kMsgSidebarEdit, 0, 0);
+            result = TRUE;
+        }
+        break;
+    }
+    case TVN_BEGINLABELEDITW: {
+        // Only text rules, and only when started by editSidebarNode (not by a slow second click)
+        auto* nm = reinterpret_cast<NMTVDISPINFOW*>(hdr);
+        auto r = sidebar_.refOf(nm->item.hItem);
+        const lv::FilterNode* n = nullptr;
+        if (labelEdit_ && r && r->sameNode(*labelEdit_))
+            if (auto* d = ws_.find(r->doc)) n = lv::nodeAt(d->view().filter().rules, r->path);
+        if (!n || n->kind != lv::FilterNode::Kind::Text) {
+            labelEdit_.reset();
+            result = TRUE;
+            break;
+        }
+        if (HWND edit = TreeView_GetEditControl(sidebar_.hwnd())) {
+            theme::applyEdit(edit);
+            SetWindowTextW(edit, widen(n->pattern).c_str());
+            SendMessageW(edit, EM_SETSEL, 0, -1);
+        }
+        result = FALSE;
+        break;
+    }
+    case TVN_ENDLABELEDITW: {
+        auto* nm = reinterpret_cast<NMTVDISPINFOW*>(hdr);
+        auto r = std::exchange(labelEdit_, std::nullopt);
+        // pszText nullptr: cancelled (Esc). Never let the tree take the text: the label is the description.
+        if (r && nm->item.pszText) {
+            pendingRename_.emplace(*r, nm->item.pszText);
+            PostMessageW(hwnd_, kMsgSidebarRename, 0, 0);
+        }
+        result = FALSE;
         break;
     }
     case NM_CLICK: {
@@ -1659,6 +1727,96 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         break;
     }
     }
+}
+
+bool MainWindow::canEditSidebarNode(const SidebarRef& ref) {
+    if (ref.kind == SidebarRef::Kind::Quick) return true;
+    if (ref.kind != SidebarRef::Kind::Rule) return false;
+    const auto* d = ws_.find(ref.doc);
+    const auto* n = d ? lv::nodeAt(d->view().filter().rules, ref.path) : nullptr;
+    return n && !n->isGroup();   // groups: double-click expands/collapses as usual
+}
+
+void MainWindow::editSidebarNode(const SidebarRef& ref) {
+    if (!canEditSidebarNode(ref)) return;
+    activateDoc(ref.doc);
+    if (!doc() || doc()->id() != ref.doc || !view_) return;
+    const auto& f = view_->filter();
+
+    if (ref.kind == SidebarRef::Kind::Quick && ref.quick.search) {
+        // The quick search is the search field
+        SetFocus(search_);
+        SendMessageW(search_, EM_SETSEL, 0, -1);
+        return;
+    }
+    RECT anchor{};
+    if (!sidebar_.labelRect(ref, anchor)) return;
+
+    if (ref.kind == SidebarRef::Kind::Quick) {
+        // Column quick filter: the same popup as the ▼ in the header
+        const FilterColumn c = ref.quick.column;
+        showValuePopup(anchor, c, view_->distinctValues(c), [this, ref, c](std::set<std::string> shown,
+                                                                         std::set<std::string> hidden) {
+            editFilter(ref, [&](lv::FilterState& st) {
+                st.setVisibleValues(c, std::move(shown), std::move(hidden));
+                return true;
+            });
+        });
+        return;
+    }
+
+    const lv::FilterNode* n = lv::nodeAt(f.rules, ref.path);
+    if (!n) return;
+    if (n->kind == lv::FilterNode::Kind::Text) {
+        // In place, the tree shows the pattern instead of the description while editing
+        HWND tree = sidebar_.hwnd();
+        HTREEITEM item = sidebar_.itemOf(ref);
+        if (!item) return;
+        SetFocus(tree);
+        TreeView_SelectItem(tree, item);
+        labelEdit_ = ref;
+        if (!TreeView_EditLabel(tree, item)) labelEdit_.reset();
+        return;
+    }
+
+    // Values rule: tick what the rule lets through ("in" list ticked, "not in" list unticked)
+    const FilterColumn c = n->column;
+    const bool negate = n->negate;
+    auto values = view_->distinctValues(c);
+    for (auto& v : values) v.excluded = (n->values.count(v.value) != 0) == negate;
+    std::set<std::string> listed;
+    for (const auto& v : values) listed.insert(v.value);
+    showValuePopup(anchor, c, std::move(values), [this, ref, c, negate, listed = std::move(listed)](
+                                                     std::set<std::string> shown, std::set<std::string> hidden) {
+        editFilter(ref, [&](lv::FilterState& st) {
+            auto* node = lv::nodeAt(st.rules, ref.path);
+            if (!node || node->kind != lv::FilterNode::Kind::Values || node->column != c || node->negate != negate)
+                return false;
+            // Values this log does not have (pasted filter, other log) were not in the list: keep them
+            std::set<std::string> next;
+            for (const auto& v : node->values)
+                if (!listed.count(v)) next.insert(v);
+            next.merge(negate ? hidden : shown);
+            node->values = std::move(next);
+            return true;
+        });
+    });
+}
+
+void MainWindow::renameTextRule(const SidebarRef& ref, std::wstring text) {
+    std::string pattern = narrow(text);
+    if (pattern.empty()) {
+        // An empty text rule would match everything; removing is Del
+        MessageBeep(MB_OK);
+        sidebar_.rebuild(ws_, ref);
+        return;
+    }
+    editFilter(ref, [&](lv::FilterState& st) {
+        auto* n = lv::nodeAt(st.rules, ref.path);
+        if (!n || n->kind != lv::FilterNode::Kind::Text) return false;
+        n->pattern = std::move(pattern);
+        return true;
+    });
 }
 
 void MainWindow::onSidebarToggle(const SidebarRef& ref) {
@@ -3414,6 +3572,12 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     case kMsgSidebarOpenRecent:
         if (auto i = std::exchange(pendingRecent_, std::nullopt)) openRecent(*i, Open::Merge);
+        return 0;
+    case kMsgSidebarEdit:
+        if (auto r = std::exchange(pendingEdit_, std::nullopt)) editSidebarNode(*r);
+        return 0;
+    case kMsgSidebarRename:
+        if (auto r = std::exchange(pendingRename_, std::nullopt)) renameTextRule(r->first, std::move(r->second));
         return 0;
     case kMsgSidebarDelete:
         if (auto r = std::exchange(pendingDelete_, std::nullopt)) deleteSidebarNode(*r);
