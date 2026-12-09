@@ -1960,8 +1960,22 @@ std::optional<MainWindow::DropPlan> MainWindow::planDrop(const DragItem& item, P
         auto rules = t->view().filter().rules;   // dry run on a copy decides whether the spot is valid
         plan.action = DropPlan::Action::InsertFilter;
         plan.doc = *owner;
+        const bool sameDoc = item.ref && item.ref->doc == *owner;
+        const bool move = !plan.copy && sameDoc;
+        // Onto a single filter (its middle) or a quick filter: combine both, AND or OR is asked on drop
+        const lv::FilterNode* onto = ref->kind == K::Rule ? lv::nodeAt(rules, ref->path) : nullptr;
+        if (ref->kind == K::Quick || (onto && !onto->isGroup() && hit.frac >= 0.25 && hit.frac < 0.75)) {
+            if (sameDoc && item.ref->sameNode(*ref)) return std::nullopt;   // onto itself
+            if (move && item.ref->kind == K::Rule && ref->kind == K::Rule &&
+                !lv::combineMove(rules, item.ref->path, ref->path, lv::Combine::And))
+                return std::nullopt;   // e.g. onto a filter inside the dragged group
+            plan.action = DropPlan::Action::CombineFilter;
+            plan.target = *ref;
+            plan.feedback = F::Into;
+            return plan;
+        }
         if (ref->kind == K::Rule) {
-            const lv::FilterNode* n = lv::nodeAt(rules, ref->path);
+            const lv::FilterNode* n = onto;
             if (!n) return std::nullopt;
             lv::FilterPath parent(ref->path.begin(), ref->path.end() - 1);
             if (n->isGroup() && hit.frac >= 0.25) {
@@ -1970,20 +1984,19 @@ std::optional<MainWindow::DropPlan> MainWindow::planDrop(const DragItem& item, P
                 plan.index = n->children.size();
                 plan.feedback = F::Into;
             } else {
-                const bool after = !n->isGroup() && hit.frac >= 0.5;
+                const bool after = !n->isGroup() && hit.frac >= 0.75;
                 plan.parent = parent;
                 plan.index = ref->path.back() + (after ? 1 : 0);
                 plan.feedback = after ? F::After : F::Before;
             }
         } else {
-            // On the log, one of its files or quick filters: append as a rule
+            // On the log or one of its files: append as a rule
             plan.parent = {};
             plan.index = rules.size();
             plan.item = docItemOf(*owner);
             plan.feedback = F::Into;
         }
-        const bool sameDoc = item.ref && item.ref->doc == *owner;
-        if (!plan.copy && sameDoc && item.ref->kind == K::Rule) {
+        if (move && item.ref->kind == K::Rule) {
             if (!lv::moveNode(rules, item.ref->path, plan.parent, plan.index)) return std::nullopt;
         } else if (!lv::insertAt(rules, plan.parent, plan.index, *item.node)) {
             return std::nullopt;
@@ -2035,6 +2048,64 @@ std::optional<MainWindow::DropPlan> MainWindow::planDrop(const DragItem& item, P
     plan.item = docItemOf(*owner);
     plan.feedback = F::Into;
     return plan;
+}
+
+void MainWindow::dropCombine(const DragItem& item, const DropPlan& plan) {
+    using K = SidebarRef::Kind;
+    auto* t = static_cast<Doc*>(ws_.find(plan.doc));
+    if (!t || !item.node || !plan.target) return;
+
+    // Ask how to combine, at the drop spot
+    enum { CAnd = 1, COr };
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, CAnd, L"Combine with AND");
+    AppendMenuW(m, MF_STRING, COr, L"Combine with OR");
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(hwnd_);   // dropped from another window: the menu must close when clicking elsewhere
+    const int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
+    DestroyMenu(m);
+    if (cmd != CAnd && cmd != COr) {
+        sidebar_.rebuild(ws_);   // cancelled: clear the drop highlight
+        return;
+    }
+    const lv::Combine op = cmd == CAnd ? lv::Combine::And : lv::Combine::Or;
+
+    const SidebarRef& target = *plan.target;
+    const bool movable = !plan.copy && item.ref && (item.ref->kind == K::Rule || item.ref->kind == K::Quick);
+    const bool sameDoc = movable && item.ref->doc == plan.doc;
+    // Moving from another log: take it out there first
+    if (movable && !sameDoc) {
+        if (auto* s = static_cast<Doc*>(ws_.find(item.ref->doc))) {
+            lv::FilterState f = s->view().filter();
+            if (item.ref->kind == K::Rule) lv::removeAt(f.rules, item.ref->path);
+            else lv::clearQuickPart(f, item.ref->quick);
+            changeFilter(*s, std::move(f));
+        }
+    }
+    activateDoc(plan.doc);
+    lv::FilterState f = t->view().filter();
+    lv::FilterPath to = target.path;
+    std::optional<lv::FilterPath> from;   // the dragged rule, if it moves within this log
+    if (sameDoc && item.ref->kind == K::Rule) from = item.ref->path;
+    if (target.kind == K::Quick) {
+        // A quick filter becomes the first rule; the rules behind it shift by one
+        to = {lv::pinQuickPart(f, target.quick)};
+        if (from) ++(*from)[0];
+    }
+    std::optional<lv::FilterPath> at;
+    if (from) {
+        at = lv::combineMove(f.rules, *from, to, op);
+    } else {
+        if (sameDoc) lv::clearQuickPart(f, item.ref->quick);   // quick filter -> part of the combination
+        at = lv::combineAt(f.rules, to, *item.node, op);
+    }
+    if (!at) {
+        MessageBeep(MB_OK);
+        sidebar_.rebuild(ws_);
+        return;
+    }
+    applyFilter(std::move(f), SidebarRef{K::Rule, plan.doc, {}, *at});
 }
 
 DWORD MainWindow::sidebarDragOver(POINT screen, DWORD keys, DWORD allowed, bool drop) {
@@ -2094,6 +2165,9 @@ void MainWindow::executeDrop(const DragItem& item, const DropPlan& plan) {
         applyFilter(std::move(f), SidebarRef{K::Rule, plan.doc, {}, *at});
         break;
     }
+    case DropPlan::Action::CombineFilter:
+        dropCombine(item, plan);
+        break;
     case DropPlan::Action::Merge:
         if (item.kind == DragItem::Kind::Doc && item.ref) {
             mergeDocs(item.ref->doc, plan.doc, plan.copy);

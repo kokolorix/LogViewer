@@ -226,6 +226,7 @@ private:
     struct DropPlan {
         enum class Action {
             InsertFilter,   ///< Filter into #doc at #parent / #index.
+            CombineFilter,  ///< Filter onto filter #target of #doc: asks for AND or OR, then target := op(target, filter).
             Merge,          ///< Log, file or files into log #doc.
             Reorder,        ///< Log to sidebar position #position.
             SplitOff,       ///< File of a merged log into a log of its own at #position.
@@ -236,6 +237,7 @@ private:
         std::size_t index = 0;
         std::size_t position = 0;
         bool copy = false;
+        std::optional<SidebarRef> target;   ///< CombineFilter: the rule or quick filter dropped onto.
         HTREEITEM item = nullptr;
         Sidebar::Feedback feedback = Sidebar::Feedback::None;
     };
@@ -243,6 +245,7 @@ private:
     std::optional<DropPlan> planDrop(const DragItem& item, POINT screen, bool copy);
     DWORD sidebarDragOver(POINT screen, DWORD keys, DWORD allowed, bool drop);
     void executeDrop(const DragItem& item, const DropPlan& plan);
+    void dropCombine(const DragItem& item, const DropPlan& plan);
 
     // --- History (recently opened logs), HKCU\Software\LogViewer\RecentFiles ---
     void loadRecent();

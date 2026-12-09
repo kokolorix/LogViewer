@@ -1216,6 +1216,57 @@ static void testFilterMove() {
     CHECK(!moveNode(r, {5}, {}, 0));
 }
 
+// Drag and drop onto a filter: combine the two with AND or OR
+static void testFilterCombineMove() {
+    using N = FilterNode;
+    auto t = [](const char* p) { return N::text(p); };
+    auto str = [](const std::vector<FilterNode>& r) {
+        std::string s;
+        for (const auto& n : r) s += (s.empty() ? "" : "; ") + serialize(n);
+        return s;
+    };
+
+    // a onto c (forwards): the result moves up by one
+    std::vector<FilterNode> r{t("a"), t("b"), t("c")};
+    auto p = combineMove(r, {0}, {2}, Combine::Or);
+    CHECK(p && *p == FilterPath{1});
+    CHECK_EQ(str(r), std::string("text \"b\"; or(text \"c\", text \"a\")"));
+
+    // c onto a (backwards): the result stays
+    r = {t("a"), t("b"), t("c")};
+    p = combineMove(r, {2}, {0}, Combine::And);
+    CHECK(p && *p == FilterPath{0});
+    CHECK_EQ(str(r), std::string("and(text \"a\", text \"c\"); text \"b\""));
+
+    // onto a group with the same operator: appended
+    r = {N::group(Combine::Or, {t("a"), t("b")}), t("c")};
+    p = combineMove(r, {1}, {0}, Combine::Or);
+    CHECK(p && *p == FilterPath{0});
+    CHECK_EQ(str(r), std::string("or(text \"a\", text \"b\", text \"c\")"));
+
+    // out of a group that collapses into the target's ancestor
+    r = {N::group(Combine::Or, {t("a"), N::group(Combine::And, {t("b"), t("c")})})};
+    p = combineMove(r, {0, 0}, {0, 1, 1}, Combine::Or);   // a onto c; OR(a, AND(..)) -> AND(..)
+    CHECK(p && *p == (FilterPath{0, 1}));
+    CHECK_EQ(str(r), std::string("and(text \"b\", or(text \"c\", text \"a\"))"));
+    CHECK_EQ(serialize(*nodeAt(r, *p)), std::string("or(text \"c\", text \"a\")"));
+
+    // a rule from inside a group onto a root rule after it
+    r = {N::group(Combine::And, {t("a"), t("b"), t("x")}), t("c")};
+    p = combineMove(r, {0, 2}, {1}, Combine::Or);
+    CHECK(p && *p == FilterPath{1});
+    CHECK_EQ(str(r), std::string("and(text \"a\", text \"b\"); or(text \"c\", text \"x\")"));
+
+    // invalid: itself, into itself, onto its own group, bad paths
+    r = {N::group(Combine::Or, {t("a"), t("b")}), t("c")};
+    CHECK(!combineMove(r, {1}, {1}, Combine::And));
+    CHECK(!combineMove(r, {0}, {0, 1}, Combine::And));
+    CHECK(!combineMove(r, {0, 1}, {0}, Combine::And));
+    CHECK(!combineMove(r, {5}, {0}, Combine::And));
+    CHECK(!combineMove(r, {1}, {7}, Combine::And));
+    CHECK_EQ(str(r), std::string("or(text \"a\", text \"b\"); text \"c\""));
+}
+
 static void testFilterStateText() {
     FilterState f;
     CHECK(serializeFilterState(f).empty());
@@ -1928,6 +1979,7 @@ int main(int argc, char** argv) {
     testClearView();
     testRecentFiles();
     testFilterMove();
+    testFilterCombineMove();
     testFilterStateText();
     testRecentFilters();
     testSplitAndReorder();

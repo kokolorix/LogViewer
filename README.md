@@ -159,6 +159,7 @@ Unter jedem Log stehen bei zusammengeführten Logs zuerst die Dateien (in ihrer 
 | Ziehen … | … auf | Wirkung |
 |---|---|---|
 | Filter | zwischen andere Filter / auf eine AND/OR-Gruppe | an diese Stelle bzw. in die Gruppe verschieben (Strg: kopieren) |
+| Filter | auf einen anderen Filter (Mitte der Zeile) oder Schnellfilter | fragt „Combine with AND / OR“ und verknüpft beide zu einer Gruppe (Strg: kopieren) |
 | Filter | ein anderes Log | dorthin verschieben (Strg: kopieren) |
 | Log | ein anderes Log | zusammenführen (Strg: das gezogene Log bleibt zusätzlich offen) |
 | Log | zwischen zwei Logs | Reihenfolge ändern |

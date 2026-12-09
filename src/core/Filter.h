@@ -180,6 +180,17 @@ std::optional<FilterPath> insertAt(std::vector<FilterNode>& rules, const FilterP
 std::optional<FilterPath> moveNode(std::vector<FilterNode>& rules, const FilterPath& from, const FilterPath& parent,
                                    std::size_t index);
 
+/**
+ * @brief Moves the node at @p from onto the node at @p to: to := op(to, from) (drag and drop).
+ *
+ * Like combineAt(), and the source is removed afterwards; a group left with
+ * one child is replaced by it (see removeAt()). Both paths as before the move.
+ * @return Path of the combined node afterwards; @c std::nullopt if a path is
+ *         invalid, both are the same node, or one lies inside the other.
+ */
+std::optional<FilterPath> combineMove(std::vector<FilterNode>& rules, const FilterPath& from, const FilterPath& to,
+                                      Combine op);
+
 ///@}
 
 } // namespace lv
