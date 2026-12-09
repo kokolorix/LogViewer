@@ -3122,6 +3122,22 @@ void MainWindow::attachTouch() {
         SendMessageW(list_, WM_RBUTTONDOWN, MK_RBUTTON, pointParam(p));
         SendMessageW(list_, WM_RBUTTONUP, 0, pointParam(p));
     };
+    // Rest briefly, then drag: select a range like dragging with the mouse (auto-scroll at the edges included;
+    // it reads the cursor, so the cursor follows the finger)
+    auto moveCursor = [this](POINT p) {
+        POINT sp = p;
+        ClientToScreen(list_, &sp);
+        SetCursorPos(sp.x, sp.y);
+    };
+    list.dragStart = [this, moveCursor](POINT p) {
+        moveCursor(p);
+        SendMessageW(list_, WM_LBUTTONDOWN, MK_LBUTTON, pointParam(p));
+    };
+    list.dragMove = [this, moveCursor](POINT p) {
+        moveCursor(p);
+        SendMessageW(list_, WM_MOUSEMOVE, MK_LBUTTON, pointParam(p));
+    };
+    list.dragEnd = [this](POINT p) { SendMessageW(list_, WM_LBUTTONUP, 0, pointParam(p)); };
     // The ListView scrolls vertically only in whole rows: collect the rest
     list.pan = [this, rest = 0](int dx, int dy) mutable {
         if (dx) ListView_Scroll(list_, -dx, 0);

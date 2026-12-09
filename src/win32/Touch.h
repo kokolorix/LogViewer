@@ -16,6 +16,7 @@
  * | Second tap in the double-click time | doubleTap | double-click               |
  * | Hold still (~0.6 s), then lift   | press        | right-click / context menu |
  * | Drag                             | pan          | scroll, with inertia       |
+ * | Rest ~0.3 s, then drag           | drag...      | extend the selection       |
  * | Two fingers apart / together     | zoom         | Ctrl+mouse wheel           |
  * | Touch near a splitter            | grab...      | drag the splitter          |
  *
@@ -44,6 +45,11 @@ public:
         /// Finger movement in pixels, also while gliding out after a fling. The content follows the finger:
         /// positive @p dy = finger moved down = show what is above.
         std::function<void(int dx, int dy)> pan;
+        /// Touch, rest briefly (~0.3 s), then drag: drag instead of pan, e.g. to extend a selection.
+        /// Also after a hold. Without dragStart such a movement pans as usual.
+        std::function<void(POINT start)> dragStart;
+        std::function<void(POINT)> dragMove;
+        std::function<void(POINT)> dragEnd;
         std::function<void(int steps)> zoom;    ///< Pinch: +1 per step apart, -1 per step together.
         /// Touch down at @p screen: return true to take this touch (e.g. a splitter next to the window);
         /// it then goes to grabMove / grabEnd instead of the gestures.

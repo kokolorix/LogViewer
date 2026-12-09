@@ -21,6 +21,7 @@ constexpr UINT_PTR kSubclassId = 0x70C0;
 constexpr UINT_PTR kTimerHold = 0x70C1;
 constexpr UINT_PTR kTimerInertia = 0x70C2;
 constexpr UINT kHoldMs = 600;          ///< Press and hold (Windows uses about the same).
+constexpr double kDragDelayMs = 300;  ///< Resting this long before moving drags instead of panning.
 constexpr UINT kInertiaTickMs = 10;    ///< Requested; the timer runs at its own resolution, dt is measured.
 constexpr double kDecayPerMs = 0.997;  ///< Velocity factor per ms while gliding out (~1/3 s time constant).
 constexpr double kMinFling = 0.25;     ///< px/ms at 96 DPI: slower lifts do not glide.
@@ -86,7 +87,7 @@ public:
     }
 
 private:
-    enum class State { Idle, Pending, Pan, Held, Pinch, Grab, Done };
+    enum class State { Idle, Pending, Pan, Drag, Held, Pinch, Grab, Done };
     enum class Axis { Free, X, Y };
     struct Contact {
         UINT32 id;
@@ -115,6 +116,7 @@ private:
             contacts_[0] = {id, pt};
             count_ = 1;
             start_ = last_ = pt;
+            downTime_ = nowMs();
             samples_.clear();
             if (cb_.grab && cb_.grab(pt)) {
                 state_ = State::Grab;
@@ -139,10 +141,18 @@ private:
         if (!c) return;
         c->pt = pt;
         switch (state_) {
+        case State::Held:
         case State::Pending: {
             const int dx = pt.x - start_.x, dy = pt.y - start_.y;
             if (dist(pt, start_) < px(10)) return;
             KillTimer(hwnd_, kTimerHold);
+            if (cb_.dragStart && (state_ == State::Held || nowMs() - downTime_ >= kDragDelayMs)) {
+                // Rested before moving: drag (select) instead of scrolling; a hold menu is dropped
+                state_ = State::Drag;
+                cb_.dragStart(client(start_));
+                if (cb_.dragMove) cb_.dragMove(client(pt));
+                return;
+            }
             state_ = State::Pan;
             // Mostly vertical (or horizontal) movement locks the other axis, so a log scrolls straight
             if (std::abs(dy) > 2 * std::abs(dx)) axis_ = Axis::Y;
@@ -179,6 +189,9 @@ private:
         case State::Grab:
             if (cb_.grabMove) cb_.grabMove(pt);
             break;
+        case State::Drag:
+            if (cb_.dragMove) cb_.dragMove(client(pt));
+            break;
         default:
             break;
         }
@@ -203,6 +216,9 @@ private:
             if (cb_.press) cb_.press(client(pt));
             break;
         case State::Pan: fling(pt); break;
+        case State::Drag:
+            if (cb_.dragEnd) cb_.dragEnd(client(pt));
+            break;
         case State::Grab:
             if (cb_.grabEnd) cb_.grabEnd();
             // Not moved: it was a tap next to the splitter after all
@@ -215,6 +231,7 @@ private:
     void cancel() {
         KillTimer(hwnd_, kTimerHold);
         if (state_ == State::Grab && cb_.grabEnd) cb_.grabEnd();
+        if (state_ == State::Drag && cb_.dragEnd) cb_.dragEnd(client(last_));
         state_ = State::Idle;
         count_ = 0;
     }
@@ -290,6 +307,7 @@ private:
     POINT start_{}, last_{};
     std::deque<Sample> samples_;
     double pinchBase_ = 1;
+    double downTime_ = 0;
     double lastTap_ = 0;
     POINT lastTapPt_{};
     double vx_ = 0, vy_ = 0, accX_ = 0, accY_ = 0, glideLast_ = 0;

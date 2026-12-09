@@ -148,6 +148,7 @@ Mit dem Finger verhalten sich Tabelle, Seitenleiste und Detailbereich wie Touch-
 | Doppeltippen | Quelle im Editor öffnen | Filter bearbeiten | Callstack-Frame öffnen |
 | Halten (~0,6 s), loslassen | Kontextmenü | Kontextmenü | Kontextmenü |
 | Wischen | scrollen mit Nachlauf (fast senkrechtes Wischen rastet auf die Senkrechte ein) | scrollen | scrollen |
+| Kurz ruhen (~0,3 s), dann ziehen | Selektion aufziehen (am Rand scrollt es mit) | – | – |
 | Zwei Finger auseinander/zusammen | Zoom | Zoom | Zoom |
 
 Die Splitter neben Seitenleiste und Detailbereich lassen sich mit dem Finger auch etwas daneben greifen. Ein Finger zieht
