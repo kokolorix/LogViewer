@@ -308,6 +308,16 @@ LRESULT CALLBACK subclassProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, D
 
 } // namespace
 
+bool systemTouchMode() {
+    DWORD tablet = 0, size = sizeof(tablet);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\ImmersiveShell", L"TabletMode",
+                     RRF_RT_REG_DWORD, nullptr, &tablet, &size) == ERROR_SUCCESS &&
+        tablet)
+        return true;
+    const int digitizer = GetSystemMetrics(SM_DIGITIZER);
+    return (digitizer & NID_INTEGRATED_TOUCH) && (digitizer & NID_READY) && GetSystemMetrics(SM_CONVERTIBLESLATEMODE) == 0;
+}
+
 void TouchGestures::attach(HWND h, Callbacks cb) {
     if (!h) return;
     auto* r = new Recognizer(h, std::move(cb));

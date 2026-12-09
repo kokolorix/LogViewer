@@ -62,6 +62,7 @@ bool isLogNode(const SidebarRef& r) {
 constexpr UINT_PTR kTimerSearch = 1;
 constexpr UINT_PTR kTimerDragScroll = 0x5E1;   // on the ListView: auto-scroll while dragging a selection
 constexpr UINT_PTR kListSubclass = 1;
+constexpr UINT_PTR kHeaderSubclass = 2;   // on the column header (touch mode)
 
 // System menu entries: < 0xF000 and the low 4 bits free (WM_SYSCOMMAND masks them)
 constexpr UINT kSysAbout = 0x0010;
@@ -1354,9 +1355,15 @@ void MainWindow::syncToolbar() {
 }
 
 void MainWindow::toolbarMenu(POINT pt) {
-    enum { Labels = 1, ThemeSystem, ThemeLight, ThemeDark };
+    enum { Labels = 1, ThemeSystem, ThemeLight, ThemeDark, TouchAuto, TouchOn, TouchOff };
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING | (toolbarLabels_ ? MF_CHECKED : 0), Labels, L"Show labels");
+    HMENU touch = CreatePopupMenu();
+    AppendMenuW(touch, MF_STRING, TouchAuto, systemTouchMode() ? L"Like Windows (on)" : L"Like Windows (off)");
+    AppendMenuW(touch, MF_STRING, TouchOn, L"On");
+    AppendMenuW(touch, MF_STRING, TouchOff, L"Off");
+    CheckMenuRadioItem(touch, TouchAuto, TouchOff, TouchAuto + static_cast<int>(touchSetting_), MF_BYCOMMAND);
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(touch), L"Touch mode");
     HMENU themes = CreatePopupMenu();
     appendThemeItems(themes, ThemeSystem, 1);
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(themes), L"Theme");
@@ -1371,7 +1378,8 @@ void MainWindow::toolbarMenu(POINT pt) {
     } else if (cmd == ThemeLight) {
         setTheme(theme::Mode::Light);
     } else if (cmd == ThemeDark) {
-        setTheme(theme::Mode::Dark);
+        setTheme(theme::Mode::Dark);    } else if (cmd >= TouchAuto && cmd <= TouchOff) {
+        setTouchSetting(static_cast<TouchSetting>(cmd - TouchAuto));
     }
 }
 
@@ -3129,6 +3137,35 @@ void MainWindow::attachTouch() {
     grab(list);
     TouchGestures::attach(list_, std::move(list));
 
+    // Column header: tap sorts (or opens the filter at ▼), hold opens the value filter, a finger on a
+    // divider drags the column width, swiping scrolls the table sideways
+    HWND header = ListView_GetHeader(list_);
+    SetWindowSubclass(header, &MainWindow::headerProc, kHeaderSubclass, reinterpret_cast<DWORD_PTR>(this));
+    TouchGestures::Callbacks head;
+    head.tap = [header](POINT p) { postClick(header, p, WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON); };
+    head.press = [header](POINT p) { postClick(header, p, WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON); };
+    head.pan = [this](int dx, int) {
+        if (dx) ListView_Scroll(list_, -dx, 0);
+    };
+    head.zoom = [this](int steps) { zoomStep(steps); };
+    head.grab = [this, header](POINT sp) {
+        POINT p = sp;
+        ScreenToClient(header, &p);
+        const int col = headerDividerAt(p.x, s(touchMode_ ? 16 : 10));
+        if (col < 0) return false;
+        colDrag_ = {col, sp.x, ListView_GetColumnWidth(list_, col)};
+        return true;
+    };
+    head.grabMove = [this](POINT sp) {
+        if (colDrag_.column < 0) return;
+        const int w = std::max(s(24), colDrag_.startWidth + static_cast<int>(sp.x - colDrag_.startX));
+        if (w == ListView_GetColumnWidth(list_, colDrag_.column)) return;
+        ListView_SetColumnWidth(list_, colDrag_.column, w);
+        InvalidateRect(list_, nullptr, FALSE);
+    };
+    head.grabEnd = [this] { colDrag_.column = -1; };
+    TouchGestures::attach(header, std::move(head));
+
     // Sidebar: no touch drag and drop (a finger scrolls instead); hold = context menu as with the right button
     HWND tree = sidebar_.hwnd();
     TouchGestures::Callbacks side;
@@ -3200,6 +3237,93 @@ void MainWindow::dragSplitter(POINT p) {
         sidebarWidth96_ = MulDiv(std::max(s(140), static_cast<int>(p.x - dragOffset_)), 96, static_cast<int>(dpi_));
         layout();
     }
+}
+
+int MainWindow::headerDividerAt(int x, int pad) const {
+    HWND header = ListView_GetHeader(list_);
+    const int n = Header_GetItemCount(header);
+    int best = -1, bestDist = pad + 1;
+    for (int i = 0; i < n; ++i) {
+        RECT r{};
+        if (!Header_GetItemRect(header, i, &r)) continue;
+        const int d = std::abs(static_cast<int>(r.right) - x);
+        if (d < bestDist) {
+            bestDist = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void MainWindow::setTouchSetting(TouchSetting t) {
+    touchSetting_ = t;
+    updateTouchMode();
+}
+
+void MainWindow::updateTouchMode() {
+    const bool on = touchSetting_ == TouchSetting::On || (touchSetting_ == TouchSetting::Auto && systemTouchMode());
+    if (on == touchMode_) return;
+    touchMode_ = on;
+    toolbar_.setTouch(on);
+    if (list_) {
+        // The ListView lays out its header (HDM_LAYOUT, see headerProc) on a font or size change
+        SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(zoomFonts_.ui.get()), FALSE);
+        RECT rc{};
+        GetClientRect(list_, &rc);
+        SendMessageW(list_, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+        InvalidateRect(list_, nullptr, TRUE);
+        InvalidateRect(ListView_GetHeader(list_), nullptr, TRUE);
+    }
+    layout();
+}
+
+LRESULT CALLBACK MainWindow::headerProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref) {
+    auto* self = reinterpret_cast<MainWindow*>(ref);
+    switch (m) {
+    case WM_NCDESTROY:
+        RemoveWindowSubclass(h, &MainWindow::headerProc, id);
+        break;
+    case HDM_LAYOUT: {
+        LRESULT r = DefSubclassProc(h, m, w, l);
+        if (self->touchMode_) {
+            // Taller header for a finger; the text stays vertically centred
+            auto* hl = reinterpret_cast<HDLAYOUT*>(l);
+            const int extra = self->s(14);
+            hl->pwpos->cy += extra;
+            hl->prc->top += extra;
+        }
+        return r;
+    }
+    case WM_PAINT: {
+        LRESULT r = DefSubclassProc(h, m, w, l);
+        if (self->touchMode_) self->paintHeaderGrips(h);
+        return r;
+    }
+    }
+    return DefSubclassProc(h, m, w, l);
+}
+
+void MainWindow::paintHeaderGrips(HWND header) const {
+    // A visible grip on every divider: the column width can be dragged there with a finger
+    HDC dc = GetDC(header);
+    RECT client{};
+    GetClientRect(header, &client);
+    const int gw = std::max(2, s(4)), gh = std::max(6, static_cast<int>(client.bottom - client.top) / 2);
+    const int top = (client.top + client.bottom - gh) / 2;
+    HBRUSH brush = CreateSolidBrush(theme::pal().text2);
+    HGDIOBJ oldBrush = SelectObject(dc, brush);
+    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+    const int n = Header_GetItemCount(header);
+    for (int i = 0; i < n; ++i) {
+        RECT r{};
+        if (!Header_GetItemRect(header, i, &r) || r.right <= r.left) continue;
+        const int x = r.right - gw / 2 - 1;
+        RoundRect(dc, x, top, x + gw + 1, top + gh + 1, gw, gw);
+    }
+    SelectObject(dc, oldPen);
+    SelectObject(dc, oldBrush);
+    DeleteObject(brush);
+    ReleaseDC(header, dc);
 }
 
 // ================================================================ Zoom ==
@@ -3368,6 +3492,10 @@ void MainWindow::loadSettings() {
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"ToolbarLabels", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         toolbarLabels_ = dw != 0;
     sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"TouchMode", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
+        dw <= 2)
+        touchSetting_ = static_cast<TouchSetting>(dw);
+    sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"Zoom", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
         dw >= 25 && dw <= 500)
         zoom_ = snapZoom(static_cast<int>(dw));
@@ -3405,6 +3533,8 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"CellSelection", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = toolbarLabels_ ? 1 : 0;
     RegSetValueExW(key, L"ToolbarLabels", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = static_cast<DWORD>(touchSetting_);
+    RegSetValueExW(key, L"TouchMode", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(zoom_);
     RegSetValueExW(key, L"Zoom", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(theme::mode());
@@ -3492,6 +3622,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             });
         detail_.setZoom(zoom_);
         attachTouch();
+        updateTouchMode();
         applyTheme();
         layout();
         return 0;
@@ -3592,6 +3723,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         if (HBRUSH b = theme::ctlColor(m, w, l)) return reinterpret_cast<LRESULT>(b);
         break;
     case WM_SETTINGCHANGE:
+        // Tablet mode / keyboard of a convertible: "ConvertibleSlateMode", "UserInteractionMode"; cheap to check always
+        updateTouchMode();
         // Windows switched between light and dark apps, or high contrast went on or off
         if ((l && wcscmp(reinterpret_cast<const wchar_t*>(l), L"ImmersiveColorSet") == 0) ||
             w == SPI_SETHIGHCONTRAST) {

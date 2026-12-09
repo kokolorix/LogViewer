@@ -61,6 +61,18 @@ public:
     static void attach(HWND h, Callbacks cb);
 };
 
+/**
+ * @brief Is Windows in its touch mode?
+ *
+ * Windows 10: tablet mode (setting @c TabletMode under ImmersiveShell).
+ * Windows 11 has no tablet mode any more; it switches to its touch layout
+ * when a convertible is folded or its keyboard taken off, reported as
+ * @c SM_CONVERTIBLESLATEMODE = 0. Desktops report that too, so it only counts
+ * with a built-in touch screen. Changes arrive as @c WM_SETTINGCHANGE
+ * ("ConvertibleSlateMode", "UserInteractionMode").
+ */
+bool systemTouchMode();
+
 /// Does this mouse message come from touch or pen (promoted by Windows)? Call while handling the message.
 inline bool mouseFromTouch() {
     // MI_WP_SIGNATURE in the extra info of promoted mouse messages

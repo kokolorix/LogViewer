@@ -124,7 +124,7 @@ eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur fü
 | Ziehen, Umschalt+Klick, Strg+Klick | mehrere Zeilen selektieren: Bereich ziehen, Block ab dem Anker, einzelne Zeilen dazu/weg (Strg+Umschalt+Klick: Block dazu); Umschalt+↑/↓/Bild/Pos1/Ende erweitert, Strg+Leertaste schaltet um, Strg+A alles |
 | Strg+C / Strg+Umschalt+C | Selektion tab-getrennt kopieren (Spalten in Anzeigereihenfolge, Felder mit Tab/Zeilenumbruch/`"` in Anführungszeichen), mit bzw. ohne Kopfzeile je nach Einstellung / umgekehrt |
 | Statuszeile | Zeile der Schreibmarke, Anzahl selektierter Zeilen/Zellen und Blöcke, Zeitspanne, Summe/Maximum der Dauer, Fehler/Warnungen; Kopfzeile mitkopieren und Zellenselektion sind Ein/Aus-Knöpfe der Werkzeugleiste |
-| Werkzeugleiste (wie in ClipWatch, Knöpfe fingergroß) | Open (Pfeil: zuletzt geöffnete Logs), Reload, Close · Sidebar, Details, Pause, **Clear**, **Show all** · Search, Regex, Reset filters · Copy, **With header** (Strg+Umschalt+H), Select all, **Cells** (Strg+Umschalt+X) · About; eingeschaltete Optionen erscheinen gedrückt. Rechtsklick: Beschriftungen ein/aus. Die Einstellungen stehen auch im Kontextmenü der Tabelle und werden in `HKCU\Software\LogViewer` gespeichert |
+| Werkzeugleiste (wie in ClipWatch) | Open (Pfeil: zuletzt geöffnete Logs), Reload, Close · Sidebar, Details, Pause, **Clear**, **Show all** · Search, Regex, Reset filters · Copy, **With header** (Strg+Umschalt+H), Select all, **Cells** (Strg+Umschalt+X) · About; eingeschaltete Optionen erscheinen gedrückt. Rechtsklick: Beschriftungen ein/aus. Die Einstellungen stehen auch im Kontextmenü der Tabelle und werden in `HKCU\Software\LogViewer` gespeichert |
 | Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen (`LOGVIEWER_EDITOR`, Standard `code -g "{file}:{line}"`) |
 | Spaltenkopf / ▼ oder Rechtsklick im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
 | Rechtsklick | Selektion/Zelle kopieren, Einstellungen fürs Kopieren und Selektieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
@@ -153,6 +153,14 @@ Mit dem Finger verhalten sich Tabelle, Seitenleiste und Detailbereich wie Touch-
 Die Splitter neben Seitenleiste und Detailbereich lassen sich mit dem Finger auch etwas daneben greifen. Ein Finger zieht
 in der Seitenleiste nichts per Drag & Drop (er scrollt); dieselben Aktionen gibt es im Kontextmenü. Rechtsklick bzw.
 Halten auf einen Spaltenkopf öffnet dessen Wertefilter, das kleine ▼ muss man nicht treffen.
+
+Im Spaltenkopf: Tippen sortiert (auf ▼: Wertefilter), Halten öffnet den Wertefilter, Wischen scrollt die Tabelle seitlich,
+und ein Finger auf einer Spaltengrenze zieht die Spaltenbreite.
+
+**Touch-Modus:** Wechselt Windows in den Tablet-Modus (Windows 10) bzw. ein Convertible in die Tablet-Haltung
+(Windows 11: Tastatur ab oder umgeklappt), werden Werkzeugleiste und Spaltenkopf größer, und jede Spaltengrenze bekommt
+einen sichtbaren Greifer. Rechtsklick auf die Werkzeugleiste → „Touch mode“: „Like Windows“ (Standard, zeigt den
+erkannten Zustand), „On“ oder „Off“; gespeichert in `HKCU\Software\LogViewer\TouchMode` (0/1/2).
 
 ### Verlauf
 

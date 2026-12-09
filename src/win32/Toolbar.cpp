@@ -91,13 +91,12 @@ std::wstring tipOf(WORD cmd) {
     return t;
 }
 
-constexpr int kIconDip = 20;        ///< Icon size at 96 DPI.
-constexpr int kPadXDip = 10, kPadYDip = 12;   ///< Space around icon and label at 96 DPI (default about 7 x 6).
+constexpr int kIconDip = 16, kTouchIconDip = 22;   ///< Icon size at 96 DPI, normal / touch mode.
+constexpr int kTouchPadXDip = 12, kTouchPadYDip = 16;   ///< Touch mode: space around icon and label at 96 DPI.
 
 /// Icon from the symbol font, drawn white on black; the brightness becomes the alpha channel.
-HIMAGELIST glyphImages(UINT dpi, COLORREF colour) {
-    // 20 instead of the usual 16 px: together with the padding (createImages) the buttons are big enough for a finger
-    const int size = MulDiv(kIconDip, static_cast<int>(dpi), 96);
+HIMAGELIST glyphImages(UINT dpi, COLORREF colour, int iconDip) {
+    const int size = MulDiv(iconDip, static_cast<int>(dpi), 96);
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return nullptr;
     HFONT font = nullptr;
@@ -177,6 +176,7 @@ bool Toolbar::create(HWND parent, int id, HFONT font, bool labels) {
                             GetModuleHandleW(nullptr), nullptr);
     if (!hwnd_) return false;
     SendMessageW(hwnd_, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    defaultPadding_ = static_cast<LPARAM>(SendMessageW(hwnd_, TB_GETPADDING, 0, 0));
     SendMessageW(hwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
     createImages();
 
@@ -186,8 +186,9 @@ bool Toolbar::create(HWND parent, int id, HFONT font, bool labels) {
 
 void Toolbar::createImages() {
     const UINT dpi = dpiOf(GetParent(hwnd_));
-    HIMAGELIST img = glyphImages(dpi, theme::pal().text2);
-    HIMAGELIST dis = glyphImages(dpi, theme::pal().disabled);
+    const int icon = touch_ ? kTouchIconDip : kIconDip;
+    HIMAGELIST img = glyphImages(dpi, theme::pal().text2, icon);
+    HIMAGELIST dis = glyphImages(dpi, theme::pal().disabled, icon);
     glyphs_ = img && dis;
     SendMessageW(hwnd_, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(glyphs_ ? img : nullptr));
     SendMessageW(hwnd_, TB_SETDISABLEDIMAGELIST, 0, reinterpret_cast<LPARAM>(glyphs_ ? dis : nullptr));
@@ -200,9 +201,12 @@ void Toolbar::createImages() {
         if (dis) ImageList_Destroy(dis);
         SendMessageW(hwnd_, TB_SETBITMAPSIZE, 0, MAKELPARAM(0, 0));   // without icons only text
     }
-    // Before the buttons are (re)added: the toolbar measures them when they are added
+    // Before the buttons are (re)added: the toolbar measures them when they are added.
+    // Touch mode: buttons big enough for a finger.
     SendMessageW(hwnd_, TB_SETPADDING, 0,
-                 MAKELPARAM(MulDiv(kPadXDip, static_cast<int>(dpi), 96), MulDiv(kPadYDip, static_cast<int>(dpi), 96)));
+                 touch_ ? MAKELPARAM(MulDiv(kTouchPadXDip, static_cast<int>(dpi), 96),
+                                     MulDiv(kTouchPadYDip, static_cast<int>(dpi), 96))
+                        : defaultPadding_);
     const DWORD ex = TBSTYLE_EX_DOUBLEBUFFER | TBSTYLE_EX_DRAWDDARROWS | (glyphs_ ? TBSTYLE_EX_MIXEDBUTTONS : 0);
     SendMessageW(hwnd_, TB_SETEXTENDEDSTYLE, 0, ex);
 }
@@ -257,6 +261,16 @@ void Toolbar::layout(int width) {
     const int pad = MulDiv(2, static_cast<int>(dpiOf(hwnd_)), 96);
     MoveWindow(hwnd_, 0, 0, width, height(), TRUE);
     SendMessageW(hwnd_, TB_SETINDENT, static_cast<WPARAM>(pad * 3), 0);
+}
+
+void Toolbar::setTouch(bool on) {
+    if (on == touch_) return;
+    touch_ = on;
+    if (!hwnd_) return;
+    createImages();
+    SendMessageW(hwnd_, TB_SETBUTTONSIZE, 0, 0);
+    addButtons();
+    InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
 void Toolbar::onDpiChanged(HFONT font) {
