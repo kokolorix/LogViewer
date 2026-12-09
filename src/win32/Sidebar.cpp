@@ -21,10 +21,11 @@ constexpr int kNoCheck = 0, kUnchecked = 1, kChecked = 2;
 HWND Sidebar::create(HWND parent, int id, HFONT font) {
     tree_ = CreateWindowExW(0, WC_TREEVIEWW, L"",
                             WS_CHILD | WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT |
-                                TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_INFOTIP,
+                                TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_INFOTIP | TVS_EDITLABELS,
                             0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
                             GetModuleHandleW(nullptr), nullptr);
     if (!tree_) return nullptr;
+    // TVS_EDITLABELS: only for text rules, started explicitly (MainWindow refuses every other TVN_BEGINLABELEDIT)
     // Set TVS_CHECKBOXES only after creation (otherwise the state image list is missing)
     SetWindowLongPtrW(tree_, GWL_STYLE, GetWindowLongPtrW(tree_, GWL_STYLE) | TVS_CHECKBOXES);
     // Explorer style: no lines, with arrows
@@ -314,6 +315,30 @@ HTREEITEM Sidebar::itemAt(POINT screen) const {
     hit.pt = screen;
     ScreenToClient(tree_, &hit.pt);
     return TreeView_HitTest(tree_, &hit);
+}
+
+HTREEITEM Sidebar::itemOf(const SidebarRef& ref) const {
+    // Depth first over all items; the tree has a few dozen items, not thousands
+    HTREEITEM h = TreeView_GetRoot(tree_);
+    while (h) {
+        if (auto r = refOf(h); r && r->sameNode(ref)) return h;
+        HTREEITEM next = TreeView_GetChild(tree_, h);
+        while (!next && h) {
+            next = TreeView_GetNextSibling(tree_, h);
+            if (!next) h = TreeView_GetParent(tree_, h);
+        }
+        h = next;
+    }
+    return nullptr;
+}
+
+bool Sidebar::labelRect(const SidebarRef& ref, RECT& screen) const {
+    HTREEITEM h = itemOf(ref);
+    if (!h) return false;
+    TreeView_EnsureVisible(tree_, h);
+    if (!TreeView_GetItemRect(tree_, h, &screen, TRUE)) return false;
+    MapWindowPoints(tree_, nullptr, reinterpret_cast<POINT*>(&screen), 2);
+    return true;
 }
 
 bool Sidebar::onStateIcon(POINT screen) const {

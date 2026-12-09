@@ -115,6 +115,9 @@ public:
     std::optional<SidebarRef> refOf(HTREEITEM item) const;   ///< What an item stands for.
     std::optional<SidebarRef> selected() const;              ///< What the selected item stands for.
     HTREEITEM itemAt(POINT screen) const;                    ///< Item under a screen point.
+    HTREEITEM itemOf(const SidebarRef& ref) const;           ///< Item of a node (SidebarRef::sameNode), or nullptr.
+    /// @brief Screen rectangle of the label of @p ref (anchor for the value popup); false if not in the tree.
+    bool labelRect(const SidebarRef& ref, RECT& screen) const;
     bool onStateIcon(POINT screen) const;                    ///< Is the point on a checkbox?
     /// @brief Inside rebuild()? Notifications fired by the rebuild itself must be ignored.
     bool building() const { return building_; }
