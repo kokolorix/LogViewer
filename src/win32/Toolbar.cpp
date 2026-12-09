@@ -91,9 +91,13 @@ std::wstring tipOf(WORD cmd) {
     return t;
 }
 
+constexpr int kIconDip = 20;        ///< Icon size at 96 DPI.
+constexpr int kPadXDip = 10, kPadYDip = 12;   ///< Space around icon and label at 96 DPI (default about 7 x 6).
+
 /// Icon from the symbol font, drawn white on black; the brightness becomes the alpha channel.
 HIMAGELIST glyphImages(UINT dpi, COLORREF colour) {
-    const int size = MulDiv(16, static_cast<int>(dpi), 96);
+    // 20 instead of the usual 16 px: together with the padding (createImages) the buttons are big enough for a finger
+    const int size = MulDiv(kIconDip, static_cast<int>(dpi), 96);
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return nullptr;
     HFONT font = nullptr;
@@ -196,6 +200,9 @@ void Toolbar::createImages() {
         if (dis) ImageList_Destroy(dis);
         SendMessageW(hwnd_, TB_SETBITMAPSIZE, 0, MAKELPARAM(0, 0));   // without icons only text
     }
+    // Before the buttons are (re)added: the toolbar measures them when they are added
+    SendMessageW(hwnd_, TB_SETPADDING, 0,
+                 MAKELPARAM(MulDiv(kPadXDip, static_cast<int>(dpi), 96), MulDiv(kPadYDip, static_cast<int>(dpi), 96)));
     const DWORD ex = TBSTYLE_EX_DOUBLEBUFFER | TBSTYLE_EX_DRAWDDARROWS | (glyphs_ ? TBSTYLE_EX_MIXEDBUTTONS : 0);
     SendMessageW(hwnd_, TB_SETEXTENDEDSTYLE, 0, ex);
 }
