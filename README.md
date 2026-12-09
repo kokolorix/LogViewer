@@ -97,6 +97,10 @@ der in `LogViewer.version.json` der Update-Quelle; ein größerer Wert ist ein n
 - **Update and restart** holt die neue EXE, prüft Größe, SHA-256 und Link-Zeit, tauscht sie gegen die laufende
   (`LogViewer.exe.old` wird beim nächsten Start gelöscht) und startet neu. Die offenen Logs werden dabei wieder geöffnet
   (zusammengeführte als `--log "a.log|b.log"`), das aktive bleibt aktiv.
+- **Quelle = eigener Ordner auf pCloud Drive:** pCloud ersetzt die EXE erst, wenn kein Prozess sie mehr geladen oder
+  geöffnet hat. Eine Kopie in `%TEMP%` wartet deshalb auf das Ende des alten Prozesses und beobachtet die Datei nur über
+  das Verzeichnislisting (Größe, Änderungszeit), ohne sie zu öffnen; erst nach einer Änderung liest sie einmal die Link-Zeit.
+  Dauert es länger als ein paar Sekunden, zeigt ein Dialog die Wartezeit, mit „Start the current file now“ und „Cancel“.
 
 ## LogViewer.exe
 

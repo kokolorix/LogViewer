@@ -16,6 +16,7 @@
 #include <winver.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <cwctype>
 #include <filesystem>
@@ -686,14 +687,14 @@ std::wstring joinArguments(const std::vector<std::wstring>& args) {
     return line;
 }
 
-/// Starts exe with args. Empty, or why it failed.
-std::wstring launch(const fs::path& exe, const std::vector<std::wstring>& args) {
+/// Starts exe with args, in folder if given (else in the current one). Empty, or why it failed.
+std::wstring launch(const fs::path& exe, const std::vector<std::wstring>& args, const fs::path& folder = {}) {
     std::wstring commandLine = updater::quoteArgument(exe.wstring()) + joinArguments(args);
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(exe.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
-                        &process))
+    if (!CreateProcessW(exe.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        folder.empty() ? nullptr : folder.c_str(), &startup, &process))
         return systemErrorText(GetLastError());
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
@@ -713,17 +714,20 @@ fs::path tempFolder() {
 /// Starts the new build with --updated and the open logs and closes the
 /// window; the new process waits for this one. If the file is not the new build yet
 /// (the source is the own folder on pCloud Drive, and pCloud replaces a file only
-/// when no process has it loaded any more), a copy in %TEMP% is started: it waits
-/// for the end of this process and for the new file.
+/// when no process has it loaded or open any more), a copy in %TEMP% is started,
+/// with %TEMP% as its current folder: it waits for the end of this process and
+/// for the new file without holding anything in the deploy folder, see waitForBuild().
 void restart(std::uint32_t linkTime) {
     const fs::path exe = ownExePath();
     std::vector<std::wstring> args = {L"--updated", std::to_wstring(GetCurrentProcessId()), std::to_wstring(linkTime)};
     fs::path launcher = exe;
+    fs::path folder;
     if (linkTime != 0 && linkTimeOfFile(exe) != linkTime) {
         if (fs::path temp = tempFolder(); !temp.empty()) {
             fs::path waiter = temp / (kWaiterPrefix + std::to_wstring(GetCurrentProcessId()) + L".exe");
             if (CopyFileW(exe.c_str(), waiter.c_str(), FALSE)) {
                 launcher = waiter;
+                folder = temp;
                 args.insert(args.end(), {L"--launch", exe.wstring()});
             }
         }
@@ -732,7 +736,7 @@ void restart(std::uint32_t linkTime) {
         auto logs = g_host.restartArguments();
         args.insert(args.end(), logs.begin(), logs.end());
     }
-    if (std::wstring error = launch(launcher, args); !error.empty()) {
+    if (std::wstring error = launch(launcher, args, folder); !error.empty()) {
         debugLog(L"restart failed: " + error);
         g_state.status = Status::Failed;
         g_state.message = L"Cannot start the new version: " + error;
@@ -741,6 +745,156 @@ void restart(std::uint32_t linkTime) {
         return;
     }
     if (g_host.window) PostMessageW(g_host.window, WM_CLOSE, 0, 0);
+}
+
+// --- Waiting for pCloud Drive --------------------------------------------------
+
+/// What the directory says about a file: size and last write time.
+struct FileStamp {
+    std::uint64_t size = 0;
+    FILETIME written{};
+    bool operator==(const FileStamp& o) const {
+        return size == o.size && CompareFileTime(&written, &o.written) == 0;
+    }
+};
+
+/// Size and write time of path from the directory listing of its folder. Unlike
+/// CreateFile (also GetFileAttributesEx), this opens the folder, not the file:
+/// pCloud Drive sees no open handle on it and can replace it.
+std::optional<FileStamp> peekFile(const fs::path& path) {
+    WIN32_FIND_DATAW found{};
+    HANDLE search = FindFirstFileExW(path.c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, 0);
+    if (search == INVALID_HANDLE_VALUE) return std::nullopt;
+    FindClose(search);
+    if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return std::nullopt;
+    FileStamp stamp;
+    stamp.size = (static_cast<std::uint64_t>(found.nFileSizeHigh) << 32) | found.nFileSizeLow;
+    stamp.written = found.ftLastWriteTime;
+    return stamp;
+}
+
+/// Shared by the polling thread and the dialog of waitForBuild().
+struct WaitState {
+    fs::path target;
+    std::uint32_t expected = 0;
+    HANDLE stop = nullptr;           // manual-reset: end polling
+    HANDLE arrivedEvent = nullptr;   // manual-reset: set when the new build is there
+    std::atomic<bool> arrived{false};
+    ULONGLONG started = 0;
+    ULONGLONG shown = 0;             // second of the wait the dialog shows
+};
+
+/// Polls the directory once a second. Opens the file itself (to read the link
+/// time) only after its size or write time has changed and stayed so for two
+/// seconds, so once per replacement instead of twice a second as before; the
+/// first look right after the old process ended counts as a change.
+void pollForBuild(WaitState& w) {
+    constexpr DWORD kPollMs = 1000;
+    constexpr ULONGLONG kStableMs = 2000;
+    std::optional<FileStamp> last;       // seen in the previous poll
+    std::optional<FileStamp> examined;   // last one whose link time was read
+    ULONGLONG since = 0;
+    do {
+        std::optional<FileStamp> now = peekFile(w.target);
+        if (!now) {          // gone while pCloud swaps it
+            last.reset();
+            continue;
+        }
+        if (!last || !(*last == *now)) {
+            last = now;
+            since = GetTickCount64();
+            continue;
+        }
+        if (GetTickCount64() - since < kStableMs || (examined && *examined == *now)) continue;
+        examined = now;
+        std::uint32_t found = linkTimeOfFile(w.target);
+        debugLog(L"examined " + w.target.wstring() + L": link time " + std::to_wstring(found));
+        if (found >= w.expected) {
+            w.arrived = true;
+            SetEvent(w.arrivedEvent);
+            return;
+        }
+    } while (WaitForSingleObject(w.stop, kPollMs) == WAIT_TIMEOUT);
+}
+
+constexpr int kStartOldButton = 100;
+
+std::wstring waitText(const WaitState& w) {
+    ULONGLONG s = (GetTickCount64() - w.started) / 1000;
+    wchar_t elapsed[32];
+    swprintf_s(elapsed, L"%llu:%02llu", s / 60, s % 60);
+    return L"pCloud Drive has not replaced the file yet:\n" + w.target.wstring() +
+           L"\n\nLogViewer starts by itself as soon as the new version is there. Waiting for " + elapsed + L".";
+}
+
+HRESULT CALLBACK waitDialogProc(HWND dlg, UINT msg, WPARAM, LPARAM, LONG_PTR ref) {
+    auto& w = *reinterpret_cast<WaitState*>(ref);
+    switch (msg) {
+    case TDN_CREATED: SendMessageW(dlg, TDM_SET_PROGRESS_BAR_MARQUEE, TRUE, 0); break;
+    case TDN_TIMER:
+        if (w.arrived) {
+            PostMessageW(dlg, WM_CLOSE, 0, 0);
+            break;
+        }
+        if (ULONGLONG second = (GetTickCount64() - w.started) / 1000; second != w.shown) {
+            w.shown = second;
+            std::wstring text = waitText(w);
+            SendMessageW(dlg, TDM_SET_ELEMENT_TEXT, TDE_CONTENT, reinterpret_cast<LPARAM>(text.c_str()));
+        }
+        break;
+    }
+    return S_OK;
+}
+
+/// Waits in the copy in %TEMP% until target is the expected build, without
+/// keeping the file open in between (pCloud Drive does not replace an open
+/// file and retries only minutes later). After a few seconds a dialog shows
+/// the wait; there one can start the file as it is or cancel.
+/// @return @c true: start target (the new build, or the old one on request).
+bool waitForBuild(const fs::path& target, std::uint32_t expected) {
+    WaitState w;
+    w.target = target;
+    w.expected = expected;
+    w.started = GetTickCount64();
+    w.stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    w.arrivedEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!w.stop || !w.arrivedEvent) {
+        if (w.stop) CloseHandle(w.stop);
+        if (w.arrivedEvent) CloseHandle(w.arrivedEvent);
+        return true;
+    }
+    std::thread poller([&w] { pollForBuild(w); });
+
+    bool start = true;
+    if (WaitForSingleObject(w.arrivedEvent, 5000) == WAIT_TIMEOUT) {
+        const TASKDIALOG_BUTTON buttons[] = {{kStartOldButton, L"Start the current file now"}};
+        std::wstring text = waitText(w);
+        TASKDIALOGCONFIG config{};
+        config.cbSize = sizeof(config);
+        config.dwFlags = TDF_SHOW_MARQUEE_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION;
+        config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+        config.pszWindowTitle = L"LogViewer update";
+        config.pszMainIcon = TD_INFORMATION_ICON;
+        config.pszMainInstruction = L"Waiting for the new version";
+        config.pszContent = text.c_str();
+        config.pButtons = buttons;
+        config.cButtons = static_cast<UINT>(std::size(buttons));
+        config.pfCallback = waitDialogProc;
+        config.lpCallbackData = reinterpret_cast<LONG_PTR>(&w);
+        int pressed = IDCANCEL;
+        if (SUCCEEDED(TaskDialogIndirect(&config, &pressed, nullptr, nullptr))) {
+            if (!w.arrived) start = pressed == kStartOldButton;
+        } else {
+            // No dialog: wait a quarter of an hour, then start whatever is there
+            WaitForSingleObject(w.arrivedEvent, 15 * 60 * 1000);
+        }
+    }
+    SetEvent(w.stop);
+    poller.join();
+    CloseHandle(w.stop);
+    CloseHandle(w.arrivedEvent);
+    if (start && !w.arrived) debugLog(L"starting without the new build: " + target.wstring());
+    return start;
 }
 
 // --- State and UI -----------------------------------------------------------
@@ -998,9 +1152,11 @@ bool handleStartup(std::vector<std::wstring>& args) {
     }
 
     if (!target.empty()) {
-        // pCloud replaces the file now that nobody has it loaded; two minutes, then whatever is there
-        for (int attempt = 0; attempt < 240 && linkTimeOfFile(target) < expected; ++attempt) Sleep(500);
-        std::vector<std::wstring> next = {L"--updated", L"0", std::to_wstring(expected)};
+        // pCloud replaces the file now that nobody has it loaded
+        if (!waitForBuild(target, expected)) return false; // cancelled: start nothing
+        // The new process waits for this one, then it can delete this copy
+        std::vector<std::wstring> next = {L"--updated", std::to_wstring(GetCurrentProcessId()),
+                                          std::to_wstring(expected)};
         next.insert(next.end(), args.begin(), args.end());
         if (std::wstring error = launch(target, next); !error.empty())
             MessageBoxW(nullptr, (L"LogViewer could not be started after the update:\n\n" + error).c_str(), kAppName,
