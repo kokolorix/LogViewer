@@ -51,10 +51,21 @@
  *
  * The restart starts the EXE with `--updated <pid> <linkTime>` and the open
  * logs, and closes the window. The new process waits for the end of the old
- * one (handleStartup()), deletes LogViewer.exe.old and, if its image is not
- * yet the expected build (pCloud replaced the file only after the old
- * process ended), waits for the file through a copy in %TEMP% and starts it
- * once more.
+ * one (handleStartup()) and deletes LogViewer.exe.old.
+ *
+ * @par Waiting for pCloud Drive
+ * If the file is not yet the expected build (the source is the own folder on
+ * pCloud Drive: pCloud replaces a file only when no process has it loaded or
+ * open), a copy of the EXE in %TEMP% is started instead, with `--launch <exe>`
+ * and %TEMP% as current folder. It waits for the end of the old process
+ * through its process handle, then watches the file only through the
+ * directory listing of its folder (size, write time), which opens no handle
+ * on the file. Only when these have changed and stayed for two seconds does
+ * it read the link time, once per change. Polling with CreateFile twice a
+ * second, as before, kept pCloud from replacing the file; after two minutes
+ * the old version came up again. Now there is no time limit: after a few
+ * seconds a dialog shows the wait and offers to start the file as it is or to
+ * cancel. The started build waits for the end of the copy and deletes it.
  */
 
 #pragma once
