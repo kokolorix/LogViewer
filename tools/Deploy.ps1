@@ -25,7 +25,7 @@
     File name of the executable, $(TargetFileName).
 
 .PARAMETER DeployDir
-    The deploy folder, e.g. P:\Sachen\SW\Tools\LogViewer\x64.
+    The deploy folder, e.g. P:\Sachen\SW\Tools\LogViewer\x64 (or ...\ARM64).
 
 .NOTES
     Written for Windows PowerShell 5.1 as well as PowerShell 7.

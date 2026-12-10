@@ -45,7 +45,8 @@ Architektur und Designentscheidungen: [mainpage.md](mainpage.md) (Startseite der
 
 ## Bauen
 
-**Visual Studio 2022:** `LogViewer.sln` öffnen, x64 Debug/Release. Projekte: `LogViewer` (Win32-UI, Startprojekt), `lvcore` (Kern, statische Lib), `lvdump` (CLI), `core_tests` (Tests; Testdaten werden nach `bin\x64\<Config>\data` kopiert). Ausgabe nach `bin\x64\<Config>\`.
+**Visual Studio 2022:** `LogViewer.sln` öffnen, Plattform x64 oder ARM64 (Windows on ARM), Debug/Release. Projekte: `LogViewer` (Win32-UI, Startprojekt), `lvcore` (Kern, statische Lib), `lvdump` (CLI), `core_tests` (Tests; Testdaten werden nach `bin\<Plattform>\<Config>\data` kopiert). Ausgabe nach `bin\<Plattform>\<Config>\`.
+Für ARM64 braucht Visual Studio die Komponente „MSVC Build Tools für ARM64/ARM64EC“ (auf einem x64-Rechner wird nur gebaut, `core_tests` läuft dort nicht).
 
 **CMake:**
 
@@ -59,6 +60,12 @@ Windows (MSVC): `cmake -S . -B build -G "Visual Studio 17 2022"` → Ziel `LogVi
 
 Cross-Build von Linux (MinGW-w64, statisch gelinkte Einzel-EXE):
 `cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release`
+
+ARM64 (Windows on ARM) mit [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), von Linux oder Windows aus
+(GCC hat kein brauchbares `aarch64-w64-mingw32`):
+`cmake -S . -B build-arm64 -DCMAKE_TOOLCHAIN_FILE=cmake/llvm-mingw-arm64.cmake -DLLVM_MINGW_ROOT=<llvm-mingw> -DCMAKE_BUILD_TYPE=Release`
+
+MSVC für ARM64: `cmake -S . -B build-arm64 -G "Visual Studio 17 2022" -A ARM64`
 
 ## Dokumentation
 
@@ -79,7 +86,7 @@ Ein **Release**-Build in Visual Studio deployt danach automatisch:
 
 1. `tools/WriteBuildInfo.ps1` schreibt `LogViewer.version.json` neben die EXE (Version, Branch, Commit, Link-Zeit, Größe, SHA-256).
 2. `tools/Deploy.ps1` beendet einen LogViewer, der aus dem Deploy-Ordner läuft, kopiert `LogViewer.exe` und danach die JSON-Datei
-   nach `P:\Sachen\SW\Tools\LogViewer\x64` (pCloud Drive). Fehlt der Ordner, wird nichts deployt und der Build läuft trotzdem durch.
+   nach `P:\Sachen\SW\Tools\LogViewer\<Plattform>` (`x64` bzw. `ARM64`, pCloud Drive). Fehlt der Ordner, wird nichts deployt und der Build läuft trotzdem durch.
 
 Der Zielordner lässt sich mit der MSBuild-Eigenschaft `LvDeployDir` überschreiben, z. B. `msbuild /p:LvDeployDir=D:\Deploy`.
 
@@ -90,7 +97,7 @@ der in `LogViewer.version.json` der Update-Quelle; ein größerer Wert ist ein n
 
 - **Quelle** (Systemmenü „Check for updates…" oder „Updates…" im About-Dialog, pro Rechner im Windows Credential Manager
   unter `LogViewer/Update source`): leer = Ordner der laufenden EXE, ein Ordner (z. B. `P:\Sachen\SW\Tools\LogViewer`,
-  der Unterordner `x64` wird selbst gefunden), ein pCloud-Freigabelink auf diesen Ordner oder eine https-URL einer
+  der Unterordner der eigenen Plattform, `x64` bzw. `ARM64`, wird selbst gefunden), ein pCloud-Freigabelink auf diesen Ordner oder eine https-URL einer
   `LogViewer.version.json`.
 - **Prüfung** 20 s nach dem Start, dann alle 10 min (Ordner) bzw. stündlich (Link). Ein neuerer Build erscheint als grüner
   Chip „⬆ Update" in der Werkzeugleiste und im Systemmenü.
