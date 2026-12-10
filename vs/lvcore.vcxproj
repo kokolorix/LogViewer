@@ -84,6 +84,7 @@
     <ClCompile Include="..\src\core\RecentFiles.cpp" />
     <ClCompile Include="..\src\core\Json.cpp" />
     <ClCompile Include="..\src\core\Selection.cpp" />
+    <ClCompile Include="..\src\core\TextSearch.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\core\Encoding.h" />
@@ -98,6 +99,7 @@
     <ClInclude Include="..\src\core\RecentFiles.h" />
     <ClInclude Include="..\src\core\Json.h" />
     <ClInclude Include="..\src\core\Selection.h" />
+    <ClInclude Include="..\src\core\TextSearch.h" />
     <ClInclude Include="..\src\core\LogEntry.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

@@ -33,6 +33,7 @@ add_library(lvcore STATIC
     src/core/RecentFiles.cpp
     src/core/Json.cpp
     src/core/Selection.cpp
+    src/core/TextSearch.cpp
 )
 target_include_directories(lvcore PUBLIC src)
 

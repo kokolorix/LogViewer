@@ -124,18 +124,20 @@ eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur fü
 
 | Taste / Aktion | Wirkung |
 |---|---|
-| Strg+F / Strg+R | Suche fokussieren / Regex an-aus |
+| Find (Werkzeugleiste), Strg+F | Suchleiste öffnen; ein erneuter Klick auf **Find** klappt sie wieder zu (ebenso Esc oder ×). Die Suche **filtert nicht**: sie markiert die Treffer in den Zellen und springt von Zeile zu Zeile (Enter/F3 vor, Umschalt+Enter/Umschalt+F3 zurück, ▲ ▼), Zähler „3 of 12“. Schalter wie in ClipWatch: **Aa** Groß/Klein (Alt+C), **W** ganzes Wort (Alt+W), **.\*** Regex (Alt+R, Strg+R), **≡** nur Zeilen mit Treffern zeigen (Alt+L, endet mit dem Schließen der Suchleiste). Im Touch-Modus ist die Leiste größer |
+| 💾 in der Suchleiste, Strg+S | Die aktuelle Suche (mit Aa, W, .\*) als dauerhaften Filter an das Log hängen; sie erscheint als Regel im Baum der Seitenleiste und lässt sich dort wie jede Regel abschalten, negieren, kombinieren und löschen. Rechtsklick auf eine Textregel → **Edit in search bar** lädt sie in die Suchleiste („Editing filter“); 💾 schreibt die Änderung dann in diese Regel zurück (NOT und an/aus bleiben), **⧉** (Klon) speichert sie stattdessen als neue Regel. Schliessen der Suchleiste beendet das Bearbeiten. Eine eigene Filterleiste gibt es nicht mehr: **Live/Pause** und der Zähler „angezeigt / gesamt“ stehen im blauen Kopf |
 | Klick auf Zeile, Enter, Strg+D | Detailbereich (Esc oder ✕ schließt) |
 | F1 / Systemmenü „About LogViewer" | Version, Build-Zeit, Commit (Copy-Knopf, Tooltip mit vollem Hash und Branch), alle Tastenkürzel nach Gruppen, „Updates…" |
 | ↑ / ↓ | navigieren, Detail folgt |
 | Ziehen, Umschalt+Klick, Strg+Klick | mehrere Zeilen selektieren: Bereich ziehen, Block ab dem Anker, einzelne Zeilen dazu/weg (Strg+Umschalt+Klick: Block dazu); Umschalt+↑/↓/Bild/Pos1/Ende erweitert, Strg+Leertaste schaltet um, Strg+A alles |
 | Strg+C / Strg+Umschalt+C | Selektion tab-getrennt kopieren (Spalten in Anzeigereihenfolge, Felder mit Tab/Zeilenumbruch/`"` in Anführungszeichen), mit bzw. ohne Kopfzeile je nach Einstellung / umgekehrt |
 | Statuszeile | Zeile der Schreibmarke, Anzahl selektierter Zeilen/Zellen und Blöcke, Zeitspanne, Summe/Maximum der Dauer, Fehler/Warnungen; Kopfzeile mitkopieren und Zellenselektion sind Ein/Aus-Knöpfe der Werkzeugleiste |
-| Werkzeugleiste (wie in ClipWatch) | Open (Pfeil: zuletzt geöffnete Logs), Reload, Close · Sidebar, Details, Pause, **Clear**, **Show all** · Search, Regex, Reset filters · Copy, **With header** (Strg+Umschalt+H), Select all, **Cells** (Strg+Umschalt+X) · About; eingeschaltete Optionen erscheinen gedrückt. Rechtsklick: Beschriftungen ein/aus. Die Einstellungen stehen auch im Kontextmenü der Tabelle und werden in `HKCU\Software\LogViewer` gespeichert |
+| Werkzeugleiste (wie in ClipWatch) | Open (Pfeil: zuletzt geöffnete Logs), Reload, Close · Sidebar, Details, Pause, **Clear**, **Show all** · **Find** (Suchleiste auf/zu), Reset filters · Copy, **With header** (Strg+Umschalt+H), Select all, **Cells** (Strg+Umschalt+X) · About; eingeschaltete Optionen erscheinen gedrückt. Rechtsklick: Beschriftungen ein/aus. Die Einstellungen stehen auch im Kontextmenü der Tabelle und werden in `HKCU\Software\LogViewer` gespeichert |
 | Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen (`LOGVIEWER_EDITOR`, Standard `code -g "{file}:{line}"`) |
 | Spaltenkopf / ▼ oder Rechtsklick im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
 | Rechtsklick | Selektion/Zelle kopieren, Einstellungen fürs Kopieren und Selektieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
 | Level-Badges im Kopf, Quell-Chips | Level bzw. Datei ein-/ausblenden |
+| Blauer Kopf | Titel und daneben der volle Pfad der Logdatei (bei zusammengeführten Logs der gemeinsame Ordner); darunter Prozess, Zeitspanne, Threads, Kodierung und nach dem Laden „loaded in 0.74 s“ |
 | Live/Pause (Strg+P) | Tabelle einfrieren, neue Einträge sammeln |
 | Ansicht leeren (Strg+L) | Blendet alle bisherigen Einträge aus, die Datei bleibt unverändert; neue Einträge erscheinen weiter. Praktisch, um einen einzelnen Vorgang nachzuvollziehen. **Show all** (Strg+Umschalt+L) oder Reload zeigt wieder alles. Der Zähler zeigt „(N cleared)“ |
 | F5, Strg+O, Drag & Drop | aktives Log neu laden, öffnen (jede Datei als eigenes Log) |

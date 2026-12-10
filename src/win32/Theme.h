@@ -62,6 +62,8 @@ struct Palette {
     COLORREF green, greenLight;
     COLORREF onSolid;              ///< Text on a solid level colour (active level chip).
     COLORREF dirty;                ///< "Uncommitted changes" in the About dialog.
+    COLORREF findHit;              ///< Background of a search match in the table.
+    COLORREF findCurrent;          ///< ... in the selected row (the current match).
 };
 
 /// @brief The palette of the current theme.
@@ -171,6 +173,7 @@ struct Fonts {
      * into a syntax error in every file that includes the shell headers.
      */
     GdiObj<HFONT> ui, uiBold, uiSmall, uiSmallBold, mono, title;
+    GdiObj<HFONT> uiLarge, uiLargeBold;   ///< Touch mode: search bar.
 
     /// @brief (Re)creates all fonts for @p dpi.
     void create(UINT dpi) {
@@ -188,6 +191,8 @@ struct Fonts {
         uiSmall.reset(mk(8, FW_NORMAL, L"Segoe UI"));
         uiSmallBold.reset(mk(7, FW_BOLD, L"Segoe UI"));
         title.reset(mk(12, FW_SEMIBOLD, L"Segoe UI"));
+        uiLarge.reset(mk(12, FW_NORMAL, L"Segoe UI"));
+        uiLargeBold.reset(mk(12, FW_SEMIBOLD, L"Segoe UI"));
         // Cascadia Mono if installed; otherwise GDI would substitute something only
         // Consolas-like -> ask for Consolas explicitly
         mono.reset(mk(9, FW_NORMAL, hasFont(L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas"));

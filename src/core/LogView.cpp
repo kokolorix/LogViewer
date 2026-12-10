@@ -143,31 +143,49 @@ bool LogView::setFilter(FilterState f, std::string* regexError) {
     matcher_.reset();
     rules_.clear();
     std::string err;
-    matcher_ = makeMatcher(filter_.search, filter_.regex, err);
+    if (!(suspended_ && suspended_->search)) matcher_ = makeMatcher(filter_.search, filter_.regex, err);
+    suspendedNode_ = suspended_ && !suspended_->search ? nodeAt(filter_.rules, suspended_->rule) : nullptr;
     for (const auto& r : filter_.rules) {
         std::string ruleErr;
         if (auto c = compile(r, ruleErr)) rules_.push_back(std::move(*c));
         if (err.empty() && !ruleErr.empty()) err = "Filter: " + ruleErr;
     }
+    suspendedNode_ = nullptr;
     rebuild();
     if (!err.empty() && regexError) *regexError = err;
     return err.empty();
 }
 
+void LogView::setRowSearch(std::shared_ptr<const TextSearch> search) {
+    rowSearch_ = std::move(search);
+    rebuild();
+}
+
+void LogView::setSuspended(std::optional<Suspended> s) {
+    if (s == suspended_) return;
+    suspended_ = std::move(s);
+    setFilter(FilterState(filter_));   // recompiles with or without the part
+}
+
 std::optional<LogView::Compiled> LogView::compile(const FilterNode& n, std::string& error) const {
-    if (!n.enabled) return std::nullopt;
+    if (!n.enabled || &n == suspendedNode_) return std::nullopt;
     Compiled c;
     c.kind = n.kind;
     c.negate = n.negate;
     switch (n.kind) {
     case FilterNode::Kind::Text: {
         std::string err;
-        c.matcher = makeMatcher(n.pattern, n.regex, err);
+        if (n.matchCase || n.wholeWord) {
+            // Options of the search bar: the lower-case search text is not enough
+            c.search = TextSearch::make(n.pattern, SearchOptions{n.matchCase, n.wholeWord, n.regex}, err);
+        } else {
+            c.matcher = makeMatcher(n.pattern, n.regex, err);
+        }
         if (!err.empty()) {
             if (error.empty()) error = err;
             return std::nullopt;     // an invalid regex does not filter (like the search field)
         }
-        if (!c.matcher) return std::nullopt; // empty text
+        if (!c.matcher && !c.search) return std::nullopt; // empty text
         break;
     }
     case FilterNode::Kind::Values:
@@ -194,11 +212,11 @@ void LogView::resolve(Compiled& c) const {
     for (auto& k : c.children) resolve(k);
 }
 
-bool LogView::eval(const Compiled& c, const LogEntry& e) {
+bool LogView::eval(const Compiled& c, const LogEntry& e) const {
     bool r = true;
     switch (c.kind) {
     case FilterNode::Kind::Text:
-        r = c.matcher->matches(e.search);
+        r = c.search ? c.search->matches(e, model_) : c.matcher->matches(e.search);
         break;
     case FilterNode::Kind::Values: {
         auto id = e.ids[static_cast<std::size_t>(c.column)];
@@ -256,6 +274,7 @@ bool LogView::accept(const LogEntry& e) const {
     if (matcher_ && !matcher_->matches(e.search)) return false;
     for (const auto& r : rules_)
         if (!eval(r, e)) return false;
+    if (rowSearch_ && !rowSearch_->matches(e, model_)) return false;
     return true;
 }
 
