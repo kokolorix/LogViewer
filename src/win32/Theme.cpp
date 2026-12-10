@@ -53,6 +53,8 @@ const Palette kLight = {
     hex(0x0a7d3e), hex(0xe6f4ea),
     hex(0xffffff),
     hex(0xb00000),
+    // search matches
+    hex(0xfff0a0), hex(0xffc04d),
 };
 
 const Palette kDark = {
@@ -76,6 +78,8 @@ const Palette kDark = {
     hex(0x4cc38a), hex(0x183a2a),
     hex(0x111418),
     hex(0xff7b7b),
+    // search matches
+    hex(0x5e4d14), hex(0x9a6412),
 };
 
 enum class PreferredAppMode { Default, AllowDark, ForceDark, ForceLight };

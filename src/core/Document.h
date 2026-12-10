@@ -132,6 +132,12 @@ public:
      * @return @c false for an invalid regex; the message is also kept in regexError().
      */
     bool setFilter(FilterState f);
+    /**
+     * @brief "Show only matches" of the search bar, see LogView::setRowSearch().
+     *
+     * Kept across reset() like the filter.
+     */
+    void setRowSearch(std::shared_ptr<const TextSearch> search);
     /// @brief Message of the last invalid regex, empty if the filter is valid.
     const std::string& regexError() const { return regexError_; }
 

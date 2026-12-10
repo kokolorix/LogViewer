@@ -42,6 +42,7 @@ constexpr int kIdList = 1;
 constexpr int kIdSearch = 2;
 constexpr int kIdSidebar = 3;
 constexpr int kIdToolbar = 4;
+constexpr int kIdFind = 5;
 // Actions from TreeView notifications: run them afterwards via a posted message, because they rebuild the tree
 constexpr UINT kMsgSidebarToggle = WM_APP + 2;   // checkbox toggled
 constexpr UINT kMsgSidebarDelete = WM_APP + 3;   // Del
@@ -60,6 +61,8 @@ bool isLogNode(const SidebarRef& r) {
     return r.kind == SidebarRef::Kind::Doc || r.kind == SidebarRef::Kind::File || isFilterNode(r);
 }
 constexpr UINT_PTR kTimerSearch = 1;
+constexpr UINT_PTR kTimerFind = 2;        // search field typed: search after a short pause
+constexpr UINT_PTR kTimerFindCount = 3;   // view changed: count the matches again
 constexpr UINT_PTR kTimerDragScroll = 0x5E1;   // on the ListView: auto-scroll while dragging a selection
 constexpr UINT_PTR kListSubclass = 1;
 constexpr UINT_PTR kHeaderSubclass = 2;   // on the column header (touch mode)
@@ -488,6 +491,8 @@ void MainWindow::showActiveDoc() {
     if (popup_) DestroyWindow(popup_);
     setupColumns();            // file column only for merged logs
     if (Doc* d = doc()) {
+        // A log opened while "only matches" is on gets it too
+        d->setRowSearch(findVisible_ && findOnly_ ? find_ : nullptr);
         if (!d->paused && d->hasPending()) d->flush();
         // Empty the table first: restore() scrolls relative to the current position
         ListView_SetItemCountEx(list_, 0, 0);
@@ -683,6 +688,288 @@ void MainWindow::toggleLevel(Level l) {
     applyFilter(std::move(f));
 }
 
+// ======================================================== Search bar ==
+
+namespace {
+
+/// UTF-16 index of byte @p pos of the UTF-8 text @p s (positions of the matches -> wide text of the cell).
+std::size_t utf16Index(std::string_view s, std::size_t pos) {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < pos && i < s.size(); ++i) {
+        const auto b = static_cast<unsigned char>(s[i]);
+        if ((b & 0xC0) != 0x80) n += b >= 0xF0 ? 2 : 1;   // outside the BMP: a surrogate pair
+    }
+    return n;
+}
+
+} // namespace
+
+void MainWindow::showFind() {
+    if (!findVisible_) {
+        findVisible_ = true;
+        ShowWindow(findEdit_, SW_SHOWNA);
+        // A selected word becomes the search text? The table selects rows, not words:
+        // the field keeps the last search, as in ClipWatch after closing.
+        updateFind(false);
+        layout();
+        syncToolbar();
+    }
+    SetFocus(findEdit_);
+    SendMessageW(findEdit_, EM_SETSEL, 0, -1);
+}
+
+void MainWindow::hideFind() {
+    if (!findVisible_) return;
+    findVisible_ = false;
+    KillTimer(hwnd_, kTimerFind);
+    ShowWindow(findEdit_, SW_HIDE);
+    applyRowSearch();   // "only matches" ends with the bar
+    findRows_.clear();
+    findDirty_ = true;
+    if (GetFocus() == findEdit_ || !GetFocus()) SetFocus(list_);
+    layout();
+    syncToolbar();
+    InvalidateRect(list_, nullptr, FALSE);
+}
+
+void MainWindow::toggleFind() {
+    if (findVisible_) hideFind();
+    else showFind();
+}
+
+void MainWindow::setFindOption(ChipKind k) {
+    switch (k) {
+    case ChipKind::FindCase: findOpts_.matchCase = !findOpts_.matchCase; break;
+    case ChipKind::FindWord: findOpts_.wholeWord = !findOpts_.wholeWord; break;
+    case ChipKind::FindRegex: findOpts_.regex = !findOpts_.regex; break;
+    case ChipKind::FindOnly: findOnly_ = !findOnly_; break;
+    default: return;
+    }
+    KillTimer(hwnd_, kTimerFind);
+    updateFind(true);
+    if (findVisible_) SetFocus(findEdit_);
+}
+
+void MainWindow::updateFind(bool jump) {
+    int n = GetWindowTextLengthW(findEdit_);
+    std::wstring t(static_cast<std::size_t>(n) + 1, L'\0');
+    GetWindowTextW(findEdit_, t.data(), n + 1);
+    t.resize(static_cast<std::size_t>(n));
+    find_ = lv::TextSearch::make(narrow(t), findOpts_, findError_);
+    applyRowSearch();
+    countFind();
+    if (jump && !findRows_.empty()) {
+        // The first match from the caret on (in table order), so typing more
+        // characters keeps the current match where it is
+        const int caret = caretRow();
+        auto it = std::lower_bound(findRows_.begin(), findRows_.end(), static_cast<std::uint32_t>(std::max(0, caret)));
+        const std::uint32_t row = it != findRows_.end() ? *it : findRows_.front();
+        selectAt(static_cast<int>(row), caretCol_, false, false);
+        ListView_EnsureVisible(list_, static_cast<int>(row), FALSE);
+    }
+    InvalidateRect(findEdit_, nullptr, TRUE);
+    InvalidateRect(hwnd_, &findRc_, FALSE);
+    InvalidateRect(list_, nullptr, FALSE);
+}
+
+void MainWindow::applyRowSearch() {
+    const auto want = findVisible_ && findOnly_ ? find_ : nullptr;
+    for (std::size_t i = 0; i < ws_.size(); ++i) {
+        auto& d = static_cast<Doc&>(ws_.at(i));
+        if (d.view().rowSearch() == want) continue;
+        const bool active = &d == doc();
+        Snapshot snap = active ? snapshot() : d.anchor;
+        d.setRowSearch(want);
+        d.selection.retainVisible(d.view());   // hidden rows are no longer selected
+        if (active) restore(snap, Keep::Selection);
+        sidebar_.updateDoc(d, active);
+    }
+    markFindDirty();
+}
+
+void MainWindow::markFindDirty() {
+    findDirty_ = true;
+    if (!findVisible_ || findCountPending_) return;
+    // Not on every batch while tailing: at most every 150 ms
+    findCountPending_ = true;
+    SetTimer(hwnd_, kTimerFindCount, 150, nullptr);
+}
+
+void MainWindow::countFind() {
+    findDirty_ = false;
+    findRows_.clear();
+    const lv::TextSearch* s = activeFind();
+    if (s && view_) {
+        const bool all = view_->rowSearch().get() == s;   // "only matches": every row is one
+        const std::size_t n = view_->size();
+        for (std::size_t r = 0; r < n; ++r)
+            if (all || s->matches((*view_)[r], *model_)) findRows_.push_back(static_cast<std::uint32_t>(r));
+    }
+    InvalidateRect(hwnd_, &findRc_, FALSE);
+}
+
+void MainWindow::findNext(bool forward) {
+    if (!findVisible_ || GetWindowTextLengthW(findEdit_) == 0) {
+        showFind();
+        return;
+    }
+    if (findDirty_) countFind();
+    if (findRows_.empty()) {
+        MessageBeep(MB_OK);
+        return;
+    }
+    const int caret = caretRow();
+    std::uint32_t row;
+    if (forward) {
+        auto it = caret < 0 ? findRows_.begin()
+                            : std::upper_bound(findRows_.begin(), findRows_.end(), static_cast<std::uint32_t>(caret));
+        row = it != findRows_.end() ? *it : findRows_.front();   // wraps around
+    } else {
+        auto it = std::lower_bound(findRows_.begin(), findRows_.end(), static_cast<std::uint32_t>(std::max(0, caret)));
+        row = caret >= 0 && it != findRows_.begin() ? *std::prev(it) : findRows_.back();
+    }
+    selectAt(static_cast<int>(row), caretCol_, false, false);
+    ListView_EnsureVisible(list_, static_cast<int>(row), FALSE);
+    InvalidateRect(hwnd_, &findRc_, FALSE);
+}
+
+std::wstring MainWindow::findStatus() const {
+    if (!findError_.empty()) return widen(findError_);
+    if (GetWindowTextLengthW(findEdit_) == 0) return {};
+    if (findRows_.empty()) return L"No results";
+    const std::wstring total = std::to_wstring(findRows_.size());
+    const int caret = caretRow();
+    if (caret >= 0) {
+        auto it = std::lower_bound(findRows_.begin(), findRows_.end(), static_cast<std::uint32_t>(caret));
+        if (it != findRows_.end() && *it == static_cast<std::uint32_t>(caret))
+            return std::to_wstring(it - findRows_.begin() + 1) + L" of " + total;
+    }
+    return total + (findRows_.size() == 1 ? L" result" : L" results");
+}
+
+void MainWindow::layoutFind(int width) {
+    if (!findVisible_) {
+        findStatusRc_ = {};
+        if (findTips_) {
+            // No tooltips over the table where the chips were
+            for (auto k = static_cast<int>(ChipKind::FindCase); k <= static_cast<int>(ChipKind::FindClose); ++k) {
+                TTTOOLINFOW ti{};
+                ti.cbSize = sizeof(ti);
+                ti.hwnd = hwnd_;
+                ti.uId = static_cast<UINT_PTR>(k);
+                SendMessageW(findTips_, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&ti));
+            }
+        }
+        return;
+    }
+    // Touch mode: bigger text in the field, so it fills the taller field
+    HFONT font = touchMode_ ? fonts_.uiLarge.get() : fonts_.ui.get();
+    if (reinterpret_cast<HFONT>(SendMessageW(findEdit_, WM_GETFONT, 0, 0)) != font)
+        SendMessageW(findEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    // One row as in ClipWatch: field, Aa W .* ≡, ▲ ▼, counter, ×; bigger in touch mode
+    const int h = findRc_.bottom - findRc_.top;
+    const int eh = touchMode_ ? s(38) : s(28);
+    const int y = findRc_.top + (h - eh) / 2;
+    const int gap = touchMode_ ? s(6) : s(4);
+    int x = s(14);
+    const int ew = std::clamp(width / 3, touchMode_ ? s(220) : s(180), s(420));
+    MoveWindow(findEdit_, x, y, ew, eh, TRUE);
+    x += ew + gap * 2;
+    const ChipKind kinds[] = {ChipKind::FindCase, ChipKind::FindWord, ChipKind::FindRegex, ChipKind::FindOnly,
+                              ChipKind::FindPrev, ChipKind::FindNext};
+    for (ChipKind k : kinds) {
+        chips_.push_back({{x, y, x + eh, y + eh}, k, 0});
+        x += eh + gap;
+        if (k == ChipKind::FindOnly) x += gap * 2;   // the options apart from the arrows
+    }
+    const int closeX = std::max(x, width - s(14) - eh);
+    findStatusRc_ = {x + gap, findRc_.top, std::max<LONG>(x + gap, closeX - gap), findRc_.bottom};
+    chips_.push_back({{closeX, y, closeX + eh, y + eh}, ChipKind::FindClose, 0});
+
+    // Tooltips follow the chips
+    if (findTips_) {
+        for (const Chip& c : chips_) {
+            if (c.kind < ChipKind::FindCase) continue;
+            TTTOOLINFOW ti{};
+            ti.cbSize = sizeof(ti);
+            ti.hwnd = hwnd_;
+            ti.uId = static_cast<UINT_PTR>(c.kind);
+            ti.rect = c.rc;
+            SendMessageW(findTips_, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&ti));
+        }
+    }
+}
+
+void MainWindow::markMatches(HDC dc, const RECT& tr, const std::wstring& text, std::string_view utf8, UINT fmt,
+                             bool current) const {
+    const lv::TextSearch* s = activeFind();
+    if (!s || text.empty()) return;
+    const auto hits = s->find(utf8, 64);
+    if (hits.empty()) return;
+    auto width = [&](std::size_t from, std::size_t to) {
+        SIZE sz{};
+        GetTextExtentPoint32W(dc, text.c_str() + from, static_cast<int>(to - from), &sz);
+        return static_cast<int>(sz.cx);
+    };
+    const int full = width(0, text.size());
+    const int avail = tr.right - tr.left;
+    if (full > avail && (fmt & DT_PATH_ELLIPSIS)) return;   // shortened in the middle: positions unknown
+    // Right-aligned only if it fits; a shortened text starts at the left
+    const int x0 = (fmt & DT_RIGHT) && full <= avail ? tr.right - full : tr.left;
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    const int top = (tr.top + tr.bottom - tm.tmHeight) / 2;
+    const COLORREF bg = current ? theme::pal().findCurrent : theme::pal().findHit;
+    for (const auto& [b, e] : hits) {
+        const std::size_t wb = std::min(utf16Index(utf8, b), text.size());
+        const std::size_t we = std::min(utf16Index(utf8, e), text.size());
+        if (we <= wb) continue;
+        RECT r{x0 + width(0, wb), top, x0 + width(0, we), top + tm.tmHeight};
+        r.left = std::max(r.left, tr.left);
+        r.right = std::min(r.right, tr.right);
+        if (r.right <= r.left) break;
+        theme::fillRect(dc, r, bg);
+    }
+}
+
+LRESULT CALLBACK MainWindow::findEditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR ref) {
+    auto* self = reinterpret_cast<MainWindow*>(ref);
+    switch (m) {
+    case WM_KEYDOWN:
+        if (w == VK_RETURN) {
+            self->findNext(GetKeyState(VK_SHIFT) >= 0);
+            return 0;
+        }
+        if (w == VK_DOWN || w == VK_UP) {   // as the arrows next to the field
+            self->findNext(w == VK_DOWN);
+            return 0;
+        }
+        break;
+    case WM_CHAR:
+        if (w == L'\r' || w == 0x1B) return 0;   // Enter and Escape are handled; the edit control would beep
+        break;
+    case WM_SYSKEYDOWN:
+        switch (w) {
+        case 'C': self->setFindOption(ChipKind::FindCase); return 0;
+        case 'W': self->setFindOption(ChipKind::FindWord); return 0;
+        case 'R': self->setFindOption(ChipKind::FindRegex); return 0;
+        case 'L': self->setFindOption(ChipKind::FindOnly); return 0;
+        default: break;
+        }
+        break;
+    case WM_SYSCHAR:
+        if (w == L'c' || w == L'w' || w == L'r' || w == L'l' || w == L'C' || w == L'W' || w == L'R' || w == L'L')
+            return 0;   // no menu beep for the option keys
+        break;
+    case WM_NCDESTROY:
+        RemoveWindowSubclass(h, findEditProc, 0);
+        break;
+    default:
+        break;
+    }
+    return DefSubclassProc(h, m, w, l);
+}
+
 // ============================================================ Table ==
 
 void MainWindow::createList() {
@@ -800,6 +1087,7 @@ void MainWindow::restore(const Snapshot& sn, Keep keep) {
     refreshChips();
     InvalidateRect(hwnd_, &toolbarRc_, FALSE);
     InvalidateRect(hwnd_, &statusRc_, FALSE);
+    markFindDirty();
 }
 
 void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
@@ -812,6 +1100,7 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
     const lv::ColumnMask selMask = doc() ? doc()->selection.mask(view_->entryAt(row)) : 0;
     const bool sel = !cellMode_ && selMask != 0;
     const bool caret = (d.itemState & ODS_FOCUS) && GetFocus() == list_;
+    const bool currentHit = activeFind() && static_cast<int>(row) == caretRow();   // the selected match
     RECT caretCell{};
 
     theme::fillRect(dc, rc, sel ? theme::pal().rowSel : (row % 2 == 0 ? theme::pal().rowEven : theme::pal().rowOdd));
@@ -831,7 +1120,7 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
         const Column c = listColumns_[static_cast<std::size_t>(idx)];
         if (cellMode_ && (selMask & lv::columnBit(c))) theme::fillRect(dc, cell, theme::pal().rowSel);
         if (cellMode_ && caret && c == caretCol_) caretCell = cell;
-        drawCell(dc, cell, c, e);
+        drawCell(dc, cell, c, e, currentHit);
     }
 
     // ERROR/WARNING: coloured left border (like .vr.le / .vr.lw)
@@ -844,7 +1133,7 @@ void MainWindow::drawRow(const DRAWITEMSTRUCT& d) {
     else if (caret && caretCell.right > caretCell.left) DrawFocusRect(dc, &caretCell);
 }
 
-void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) const {
+void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e, bool current) const {
     const int pad = zs(6);
     RECT tr{cell.left + pad, cell.top, cell.right - pad, cell.bottom};
     if (tr.right <= tr.left) return;
@@ -910,7 +1199,9 @@ void MainWindow::drawCell(HDC dc, RECT cell, Column col, const lv::LogEntry& e) 
         break;
     }
 
-    std::wstring text = widenCell(view_->cellText(e, col));
+    const std::string utf8 = view_->cellText(e, col);
+    std::wstring text = widenCell(utf8);
+    markMatches(dc, tr, text, utf8, fmt, current);
     DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &tr, fmt);
 }
 
@@ -1345,11 +1636,11 @@ void MainWindow::syncToolbar() {
     toolbar_.setChecked(IDM_SIDEBAR, sidebarVisible_);
     toolbar_.setChecked(IDM_DETAIL, detailOpen_);
     toolbar_.setChecked(IDM_PAUSE, paused());
-    toolbar_.setChecked(IDM_REGEX, view_ && view_->filter().regex);
+    toolbar_.setChecked(IDM_FIND, findVisible_);
     toolbar_.setChecked(IDM_COPY_HEADER, copyHeader_);
     toolbar_.setChecked(IDM_CELLS, cellMode_);
     const bool has = doc() != nullptr;
-    for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_DETAIL, IDM_PAUSE, IDM_CLEAR_VIEW, IDM_REGEX, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
+    for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_DETAIL, IDM_PAUSE, IDM_CLEAR_VIEW, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
         toolbar_.setEnabled(cmd, has);
     toolbar_.setEnabled(IDM_SHOW_ALL, cleared());
 }
@@ -1386,6 +1677,7 @@ void MainWindow::toolbarMenu(POINT pt) {
 void MainWindow::selectionChanged() {
     InvalidateRect(list_, nullptr, FALSE);
     InvalidateRect(hwnd_, &statusRc_, FALSE);
+    InvalidateRect(hwnd_, &findRc_, FALSE);   // "3 of 12" follows the caret
 }
 
 std::wstring MainWindow::statusText() const {
@@ -2596,7 +2888,10 @@ void MainWindow::layout() {
     const int tbH = toolbar_.height();
     headerRc_ = {0, tbH, rc.right, tbH + s(54)};
     toolbarRc_ = {0, headerRc_.bottom, rc.right, headerRc_.bottom + s(44)};
-    const int top = toolbarRc_.bottom + 1;
+    // Search bar below the filter bar while open; bigger in touch mode
+    const int findH = touchMode_ ? s(54) : s(40);
+    findRc_ = findVisible_ ? RECT{0, toolbarRc_.bottom + 1, rc.right, toolbarRc_.bottom + 1 + findH} : RECT{};
+    const int top = (findVisible_ ? findRc_.bottom : toolbarRc_.bottom) + 1;
     // Status bar at the bottom over the full width
     statusRc_ = {0, std::max<LONG>(top, rc.bottom - s(26)), rc.right, rc.bottom};
     rc.bottom = statusRc_.top;
@@ -2618,6 +2913,7 @@ void MainWindow::layout() {
     int eh = s(28);
     MoveWindow(search_, searchLeft, toolbarRc_.top + (s(44) - eh) / 2, std::max(s(120), chipsLeft - s(10) - searchLeft),
                eh, TRUE);
+    layoutFind(rc.right);
 
     int h = std::max<int>(0, rc.bottom - top);
     // Sidebar on the left
@@ -2853,6 +3149,17 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     RECT border{0, toolbarRc_.bottom, client.right, toolbarRc_.bottom + 1};
     theme::fillRect(dc, border, theme::pal().border);
 
+    // Search bar
+    if (findVisible_) {
+        theme::fillRect(dc, findRc_, theme::pal().card);
+        RECT line{0, findRc_.bottom, client.right, findRc_.bottom + 1};
+        theme::fillRect(dc, line, theme::pal().border);
+        SetTextColor(dc, findError_.empty() ? theme::pal().text2 : theme::pal().errorText);
+        SelectObject(dc, touchMode_ ? fonts_.uiLarge : fonts_.ui);
+        std::wstring st = findStatus();
+        DrawTextW(dc, st.c_str(), -1, &findStatusRc_, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+
     if (view_) {
         std::wstring cnt = countText();
         SetTextColor(dc, regexError().empty() ? theme::pal().text2 : theme::pal().errorText);
@@ -2919,7 +3226,23 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             bg = theme::pal().greenLight;
             br = theme::pal().green;
             break;
+        case ChipKind::FindCase:
+        case ChipKind::FindWord:
+        case ChipKind::FindRegex:
+        case ChipKind::FindOnly: {
+            bool on = false;
+            if (c.kind == ChipKind::FindCase) { text = L"Aa"; on = findOpts_.matchCase; }
+            if (c.kind == ChipKind::FindWord) { text = L"W"; on = findOpts_.wholeWord; }
+            if (c.kind == ChipKind::FindRegex) { text = L".*"; on = findOpts_.regex; if (!touchMode_) font = fonts_.mono; }
+            if (c.kind == ChipKind::FindOnly) { text = L"\u2261"; on = findOnly_; }
+            if (on) { fg = theme::pal().accent; bg = theme::pal().accentLight; br = theme::pal().accent; }
+            break;
         }
+        case ChipKind::FindPrev: text = L"\u25B2"; break;
+        case ChipKind::FindNext: text = L"\u25BC"; break;
+        case ChipKind::FindClose: text = L"\u00D7"; br = theme::pal().card; break;
+        }
+        if (c.kind >= ChipKind::FindCase && touchMode_ && font != fonts_.mono.get()) font = fonts_.uiLargeBold;
         if (hot && c.kind != ChipKind::Level && bg == theme::pal().card) bg = theme::pal().hover;
         theme::fillRound(dc, c.rc, bg, br, s(c.kind == ChipKind::Level ? 18 : 6));
         SelectObject(dc, font);
@@ -2939,7 +3262,9 @@ int MainWindow::chipAt(POINT p) const {
 }
 
 void MainWindow::onChip(const Chip& c) {
-    if (!view_ && c.kind != ChipKind::Open && c.kind != ChipKind::Sidebar && c.kind != ChipKind::Update) return;
+    if (!view_ && c.kind != ChipKind::Open && c.kind != ChipKind::Sidebar && c.kind != ChipKind::Update &&
+        c.kind < ChipKind::FindCase)
+        return;
     switch (c.kind) {
     case ChipKind::Level: toggleLevel(static_cast<Level>(c.index)); break;
     case ChipKind::Regex: {
@@ -2964,6 +3289,16 @@ void MainWindow::onChip(const Chip& c) {
     }
     case ChipKind::Sidebar: setSidebarVisible(!sidebarVisible_); break;
     case ChipKind::Update: updater::showDialog(hwnd_); break;
+    case ChipKind::FindCase:
+    case ChipKind::FindWord:
+    case ChipKind::FindRegex:
+    case ChipKind::FindOnly: setFindOption(c.kind); break;
+    case ChipKind::FindPrev:
+    case ChipKind::FindNext:
+        findNext(c.kind == ChipKind::FindNext);
+        if (findVisible_) SetFocus(findEdit_);
+        break;
+    case ChipKind::FindClose: hideFind(); break;
     }
 }
 
@@ -2979,6 +3314,7 @@ void MainWindow::setTheme(theme::Mode mode) {
 void MainWindow::applyTheme() {
     theme::applyTitleBar(hwnd_);
     theme::applyEdit(search_);
+    theme::applyEdit(findEdit_);
     theme::applyListView(list_, L"Explorer");
     sidebar_.applyTheme();
     if (touchMode_) sidebar_.setTouch(true);   // check boxes in the new colours
@@ -3060,6 +3396,7 @@ void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
     zoomFonts_.create(zoomDpi());
     SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(zoomFonts_.ui.get()), TRUE);
     SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
+    SendMessageW(findEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
     detail_.applyFonts();
     sidebar_.setFont(fonts_.ui);
     if (touchMode_) sidebar_.setTouch(true);   // check boxes for the new DPI
@@ -3587,7 +3924,38 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                                   nullptr);
         SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
         SendMessageW(search_, EM_SETCUEBANNER, TRUE,
-                     reinterpret_cast<LPARAM>(L"Search log\u2026 (Ctrl+F, Ctrl+R = regex)"));
+                     reinterpret_cast<LPARAM>(L"Filter log\u2026 (Ctrl+Shift+F, Ctrl+R = regex)"));
+        // Search bar: hidden until the Find button or Ctrl+F opens it
+        findEdit_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 0, 0,
+                                    hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdFind)),
+                                    GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(findEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
+        SendMessageW(findEdit_, EM_SETCUEBANNER, TRUE,
+                     reinterpret_cast<LPARAM>(L"Find (Enter: next, Shift+Enter: previous)"));
+        SetWindowSubclass(findEdit_, findEditProc, 0, reinterpret_cast<DWORD_PTR>(this));
+        findTips_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd_, nullptr,
+                                    GetModuleHandleW(nullptr), nullptr);
+        {
+            const std::pair<ChipKind, const wchar_t*> tips[] = {
+                {ChipKind::FindCase, L"Match case (Alt+C)"},
+                {ChipKind::FindWord, L"Whole word (Alt+W)"},
+                {ChipKind::FindRegex, L"Regular expression, ECMAScript syntax (Alt+R)"},
+                {ChipKind::FindOnly, L"Show only the rows with matches (Alt+L); ends when the search bar closes"},
+                {ChipKind::FindPrev, L"Previous match (Shift+Enter, Shift+F3)"},
+                {ChipKind::FindNext, L"Next match (Enter, F3)"},
+                {ChipKind::FindClose, L"Close (Esc, or the Find button)"},
+            };
+            for (const auto& [kind, text] : tips) {
+                TTTOOLINFOW ti{};
+                ti.cbSize = sizeof(ti);
+                ti.uFlags = TTF_SUBCLASS;
+                ti.hwnd = hwnd_;
+                ti.uId = static_cast<UINT_PTR>(kind);
+                ti.lpszText = const_cast<LPWSTR>(text);
+                SendMessageW(findTips_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+            }
+        }
         toolbar_.create(hwnd_, kIdToolbar, fonts_.ui, toolbarLabels_);
         createList();
         sidebar_.create(hwnd_, kIdSidebar, fonts_.ui);
@@ -3664,7 +4032,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         RECT rc;
         GetClientRect(hwnd_, &rc);
         // Double buffered: only the top area + splitter are painted by ourselves
-        int h = toolbarRc_.bottom + 1;
+        int h = (findVisible_ ? findRc_.bottom : toolbarRc_.bottom) + 1;
         HDC mem = CreateCompatibleDC(dc);
         HBITMAP bmp = CreateCompatibleBitmap(dc, std::max<LONG>(1, rc.right), std::max(1, h));
         auto ob = SelectObject(mem, bmp);
@@ -3733,7 +4101,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         break;
     }
     case WM_CTLCOLOREDIT:
-        if (reinterpret_cast<HWND>(l) == search_ && !regexError().empty()) {
+        if ((reinterpret_cast<HWND>(l) == search_ && !regexError().empty()) ||
+            (reinterpret_cast<HWND>(l) == findEdit_ && !findError_.empty())) {
             HDC dc = reinterpret_cast<HDC>(w);
             if (theme::isDark()) SetTextColor(dc, theme::pal().text1);
             SetBkColor(dc, theme::pal().errorBg);
@@ -3769,11 +4138,16 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         if (l && toolbar_.hwnd() && reinterpret_cast<HWND>(l) == toolbar_.hwnd()) {
             // Toolbar button: like the shortcut, but copy/select all always for the table
             switch (LOWORD(w)) {
+            case IDM_FIND: toggleFind(); break;   // the button closes the bar again
             case IDM_COPY: copySelection(false, true); break;
             case IDM_SELECT_ALL: selectAll(); break;
             default: handle(WM_COMMAND, MAKEWPARAM(LOWORD(w), 0), 0); break;
             }
             syncToolbar();   // on/off buttons show the actual state
+            return 0;
+        }
+        if (LOWORD(w) == kIdFind && HIWORD(w) == EN_CHANGE) {
+            SetTimer(hwnd_, kTimerFind, 150, nullptr);
             return 0;
         }
         if (LOWORD(w) == kIdSearch && HIWORD(w) == EN_CHANGE) {
@@ -3782,7 +4156,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         switch (LOWORD(w)) {
-        case IDM_FIND:
+        case IDM_FIND: showFind(); return 0;
+        case IDM_FIND_NEXT: findNext(true); return 0;
+        case IDM_FIND_PREV: findNext(false); return 0;
+        case IDM_FILTER:
             SetFocus(search_);
             SendMessageW(search_, EM_SETSEL, 0, -1);
             return 0;
@@ -3809,7 +4186,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case IDM_REGEX:
-            if (view_) {
+            if (GetFocus() == findEdit_) setFindOption(ChipKind::FindRegex);   // Ctrl+R in the search field: its regex
+            else if (view_) {
                 auto f = view_->filter();
                 f.regex = !f.regex;
                 applyFilter(std::move(f));
@@ -3842,13 +4220,25 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case IDM_ESCAPE:
-            if (detailOpen_) closeDetail();
+            if (GetFocus() == findEdit_ || (findVisible_ && !detailOpen_ && GetFocus() == list_)) hideFind();
+            else if (detailOpen_) closeDetail();
             else if (GetFocus() == search_ && GetWindowTextLengthW(search_) > 0) SetWindowTextW(search_, L"");
             else SetFocus(list_);
             return 0;
         }
         break;
     case WM_TIMER:
+        if (w == kTimerFind) {
+            KillTimer(hwnd_, kTimerFind);
+            updateFind(true);
+            return 0;
+        }
+        if (w == kTimerFindCount) {
+            KillTimer(hwnd_, kTimerFindCount);
+            findCountPending_ = false;
+            if (findVisible_ && findDirty_) countFind();
+            return 0;
+        }
         if (w == kTimerSearch) {
             KillTimer(hwnd_, kTimerSearch);
             if (view_) {
@@ -3929,6 +4319,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         if (hot != hotChip_) {
             hotChip_ = hot;
             InvalidateRect(hwnd_, &toolbarRc_, FALSE);
+            InvalidateRect(hwnd_, &findRc_, FALSE);
             InvalidateRect(hwnd_, &sideCapRc_, FALSE);
             InvalidateRect(hwnd_, &statusRc_, FALSE);
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
@@ -3940,6 +4331,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         if (hotChip_ >= 0) {
             hotChip_ = -1;
             InvalidateRect(hwnd_, &toolbarRc_, FALSE);
+            InvalidateRect(hwnd_, &findRc_, FALSE);
             InvalidateRect(hwnd_, &sideCapRc_, FALSE);
             InvalidateRect(hwnd_, &statusRc_, FALSE);
         }

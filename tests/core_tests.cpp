@@ -8,6 +8,7 @@
 #include "../src/core/LogView.h"
 #include "../src/core/Selection.h"
 #include "../src/core/TextParser.h"
+#include "../src/core/TextSearch.h"
 
 #include <filesystem>
 #include <fstream>
@@ -1949,6 +1950,82 @@ static void testDefaultSort() {
     fs::remove_all(dir);
 }
 
+static void testTextSearch() {
+    std::string err;
+    auto make = [&](std::string t, bool matchCase, bool wholeWord, bool regex) {
+        return TextSearch::make(std::move(t), SearchOptions{matchCase, wholeWord, regex}, err);
+    };
+    CHECK(!make("", false, false, false));
+    CHECK(!make("(", false, false, true));
+    CHECK(!err.empty());
+
+    // Plain, ignoring case; positions in the original text (also after umlauts)
+    auto s = make("hotkey", false, false, false);
+    auto r = s->find("Global HotKey, \xC3\x84 hotkey");
+    CHECK_EQ(r.size(), std::size_t(2));
+    CHECK_EQ(r[0].first, std::size_t(7));
+    CHECK_EQ(r[1].first, std::size_t(18));
+    s = make("\xC3\xA4rger", false, false, false);   // "ärger" finds "Ärger"
+    CHECK(s->contains("Viel \xC3\x84rger"));
+
+    // Match case
+    s = make("HotKey", true, false, false);
+    CHECK(s->contains("Global HotKey"));
+    CHECK(!s->contains("Global hotkey"));
+
+    // Whole word
+    s = make("key", false, true, false);
+    CHECK(!s->contains("hotkey"));
+    CHECK(s->contains("hot key."));
+    CHECK(s->contains("key"));
+    CHECK(!s->contains("key_1"));
+    CHECK_EQ(s->find("key keys key").size(), std::size_t(2));
+
+    // Regex, with case and whole word
+    s = make("clip(board)?", false, false, true);
+    CHECK_EQ(s->find("ClipBoard clip").size(), std::size_t(2));
+    s = make("Clip", true, true, true);
+    CHECK(!s->contains("ClipBoard clip"));
+    CHECK(s->contains("a Clip."));
+    s = make("x*", false, false, true);   // only empty matches: nothing to mark
+    CHECK(s->find("abc").empty());
+
+    // Rows of a log: the same columns as the filter (detail yes, callstack no)
+    LogModel m;
+    m.addFile(g_data / "ClipWatch.exe-Debug.log");
+    m.poll();
+    auto count = [&](const std::shared_ptr<const TextSearch>& t) {
+        std::size_t n = 0;
+        for (const auto& e : m.entries()) n += t->matches(e, m) ? 1 : 0;
+        return n;
+    };
+    CHECK_EQ(count(make("HOTKEY", false, false, false)), std::size_t(1));
+    CHECK_EQ(count(make("HOTKEY", true, false, false)), std::size_t(0));
+    CHECK_EQ(count(make("hotkey", true, false, false)), std::size_t(1));
+    CHECK_EQ(count(make("Win+Alt+X", true, false, false)), std::size_t(1));
+    CHECK_EQ(count(make("RtlUserThreadStart", false, false, false)), std::size_t(0));
+    CHECK_EQ(count(make("Clipboard (formats|image)", false, false, true)), std::size_t(3));
+    CHECK_EQ(count(make("clipboard (formats|image)", true, false, true)), std::size_t(0));
+    CHECK_EQ(count(make("Clip", false, true, false)), std::size_t(0));   // only as part of ClipWatch, Clipboard
+
+    // "Show only matches": a view with a row search, kept by the document across reset()
+    LogView v(m);
+    v.setFilter(FilterState{});
+    v.setRowSearch(make("hotkey", false, false, false));
+    CHECK_EQ(v.size(), std::size_t(1));
+    v.setRowSearch(nullptr);
+    CHECK_EQ(v.size(), std::size_t(14));
+
+    LogDocument d({g_data / "ClipWatch.exe-Debug.log"});
+    d.model().poll();
+    d.flush();
+    d.view().rebuild();
+    d.setRowSearch(make("hotkey", false, false, false));
+    CHECK_EQ(d.view().size(), std::size_t(1));
+    d.reset();
+    CHECK(d.view().rowSearch() != nullptr);
+}
+
 int main(int argc, char** argv) {
     // Test data: argument, otherwise LV_TEST_DATA (CMake), otherwise "data" next to the EXE (the VS project copies it there)
     if (argc > 1) g_data = argv[1];
@@ -1966,6 +2043,7 @@ int main(int argc, char** argv) {
     testTextLog();
     testEncodings();
     testView();
+    testTextSearch();
     testTailingAndRotation();
     testMultiFileMerge();
     testChunkedReadProgress();

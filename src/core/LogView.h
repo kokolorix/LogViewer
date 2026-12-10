@@ -18,6 +18,7 @@
 
 #include "Filter.h"
 #include "LogModel.h"
+#include "TextSearch.h"
 
 #include <array>
 #include <memory>
@@ -228,6 +229,16 @@ public:
     /// @brief Sets the sort order (stable re-sort of the current rows).
     void setSort(SortState s);
 
+    /**
+     * @brief Shows only the rows with a match of @p search ("show only matches"
+     *        of the search bar); @c nullptr shows all again. Rebuilds the view.
+     *
+     * Kept apart from the filter: it is not saved, copied or shown in the
+     * sidebar, and it ends with the search bar (see TextSearch.h).
+     */
+    void setRowSearch(std::shared_ptr<const TextSearch> search);
+    const std::shared_ptr<const TextSearch>& rowSearch() const { return rowSearch_; }   ///< See setRowSearch().
+
     const FilterState& filter() const { return filter_; }   ///< Current filter.
     const SortState& sort() const { return sort_; }         ///< Current sort order.
 
@@ -309,6 +320,7 @@ private:
     FilterState filter_ = FilterState{};
     SortState sort_;
     std::unique_ptr<TextMatcher> matcher_;
+    std::shared_ptr<const TextSearch> rowSearch_;   ///< See setRowSearch().
     std::vector<Compiled> rules_;
     /// Per column: id -> excluded. @c char instead of @c bool, so the vector is a plain array, not bits.
     std::array<std::vector<char>, kFilterColumnCount> excludedIds_;

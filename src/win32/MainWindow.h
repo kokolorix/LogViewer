@@ -2,9 +2,16 @@
  * @file MainWindow.h
  * @brief Main window: header band, toolbar, sidebar, virtual table, detail pane.
  *
- * Header band (title, time span, level badges), search bar (search, regex,
- * source chips, counters, live/pause), sidebar with the open logs and their
- * filters, virtual table, detail pane.
+ * Header band (title, time span, level badges), filter bar (filter text,
+ * regex, source chips, counters, live/pause), search bar (toggled by the Find
+ * button: match case, whole word, regex, only matches, previous/next, "n of m"),
+ * sidebar with the open logs and their filters, virtual table, detail pane.
+ *
+ * Filter and search are kept apart: the filter decides which rows the table
+ * shows and belongs to the log (sidebar, history, copy and paste); the search
+ * marks the matches in the cells and steps through their rows, as in
+ * ClipWatch. Only "show only matches" (≡) hides rows by the search, and only
+ * while the search bar is open (see lv::TextSearch).
  *
  * Every open log (Doc) has its own model, view and Watcher thread and keeps
  * filter, sort order, selection and scroll position. The table always shows
@@ -30,6 +37,7 @@
 #include "Watcher.h"
 #include "core/Document.h"
 #include "core/Selection.h"
+#include "core/TextSearch.h"
 
 #include <shobjidl.h>
 
@@ -54,7 +62,8 @@ public:
 
 private:
     /// Kind of a clickable chip in the header band or search bar.
-    enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update };
+    enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update,
+                          FindCase, FindWord, FindRegex, FindOnly, FindPrev, FindNext, FindClose };
     /// A chip as laid out by layoutChips(): rectangle and what it stands for.
     struct Chip {
         RECT rc;
@@ -129,6 +138,24 @@ private:
     bool paused() const { return doc() && doc()->paused; }
     const std::string& regexError() const { return doc() ? doc()->regexError() : kNoError; }
     void toggleLevel(lv::Level l);
+
+    // --- Search bar (find; the filter is the field in the filter bar) ---
+    void showFind();                     ///< Opens the search bar (if closed) and focuses its field.
+    void hideFind();                     ///< Closes it: marks and "only matches" end.
+    void toggleFind();                   ///< Find button in the toolbar: open, or close if open.
+    void setFindOption(ChipKind k);      ///< Toggles Aa, W, .* or ≡.
+    /// Compiles the text of the search field; @p jump: select the first match from the caret.
+    void updateFind(bool jump);
+    /// Applies "only matches" to every open log (or ends it).
+    void applyRowSearch();
+    /// The search that marks matches: only while the bar is open.
+    const lv::TextSearch* activeFind() const { return findVisible_ ? find_.get() : nullptr; }
+    void markFindDirty();                ///< The view changed: count the matches again (soon).
+    void countFind();                    ///< Rows of the active view with a match (#findRows_).
+    void findNext(bool forward);         ///< Selects the next / previous row with a match.
+    std::wstring findStatus() const;     ///< "3 of 12", "No results", the regex error.
+    void layoutFind(int width);          ///< Places the field and the chips of the search bar.
+    static LRESULT CALLBACK findEditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref);
     bool levelExcluded(lv::Level l) const;
 
     // --- Table ---
@@ -139,7 +166,11 @@ private:
     void restore(const Snapshot& s, Keep keep);
     std::optional<std::uint32_t> selectedEntry() const;   ///< Row with the caret.
     void drawRow(const DRAWITEMSTRUCT& d);
-    void drawCell(HDC dc, RECT cell, lv::Column col, const lv::LogEntry& e) const;
+    /// @p current: the row is the selected match (stronger marks).
+    void drawCell(HDC dc, RECT cell, lv::Column col, const lv::LogEntry& e, bool current) const;
+    /// Marks the matches of the search in @p text, drawn with @p fmt into @p tr (font selected).
+    void markMatches(HDC dc, const RECT& tr, const std::wstring& text, std::string_view utf8, UINT fmt,
+                     bool current) const;
     void onListNotify(NMHDR* hdr, LRESULT& result);
     void contextMenu(POINT screenPt);
     void openFilterPopup(int listColumn);
@@ -345,7 +376,17 @@ private:
     int wheelZoom_ = 0;        ///< accumulated Ctrl+mouse wheel delta
     RECT zoomRc_{};            ///< zoom display in the status bar
     HWND list_ = nullptr;
-    HWND search_ = nullptr;
+    HWND search_ = nullptr;   ///< The filter field (filter bar).
+    HWND findEdit_ = nullptr; ///< The field of the search bar.
+    HWND findTips_ = nullptr; ///< Tooltips of the search bar chips.
+    bool findVisible_ = false;
+    lv::SearchOptions findOpts_;
+    bool findOnly_ = false;                       ///< ≡: show only rows with matches.
+    std::shared_ptr<const lv::TextSearch> find_;  ///< Compiled search text; nullptr if empty or invalid.
+    std::string findError_;                       ///< Invalid regex of the search field.
+    std::vector<std::uint32_t> findRows_;         ///< Rows of the active view with a match, ascending.
+    bool findDirty_ = true;                       ///< #findRows_ is out of date.
+    bool findCountPending_ = false;               ///< The timer for countFind() runs.
     HWND popup_ = nullptr;
     HWND lastFocus_ = nullptr;
     Sidebar sidebar_;
@@ -385,6 +426,7 @@ private:
     }
     std::vector<Chip> chips_;
     std::wstring chipsSig_;               ///< chipSignature() at the last layoutChips()
+    RECT findRc_{}, findStatusRc_{};      ///< Search bar (empty when closed) and its counter.
     RECT headerRc_{}, toolbarRc_{}, splitRc_{}, countRc_{}, totalRc_{}, sideCapRc_{}, sideSplitRc_{};
     int hotChip_ = -1;
     Drag drag_ = Drag::None;

@@ -154,6 +154,11 @@ bool LogView::setFilter(FilterState f, std::string* regexError) {
     return err.empty();
 }
 
+void LogView::setRowSearch(std::shared_ptr<const TextSearch> search) {
+    rowSearch_ = std::move(search);
+    rebuild();
+}
+
 std::optional<LogView::Compiled> LogView::compile(const FilterNode& n, std::string& error) const {
     if (!n.enabled) return std::nullopt;
     Compiled c;
@@ -256,6 +261,7 @@ bool LogView::accept(const LogEntry& e) const {
     if (matcher_ && !matcher_->matches(e.search)) return false;
     for (const auto& r : rules_)
         if (!eval(r, e)) return false;
+    if (rowSearch_ && !rowSearch_->matches(e, model_)) return false;
     return true;
 }
 
