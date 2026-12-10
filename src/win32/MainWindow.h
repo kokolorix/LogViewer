@@ -98,6 +98,7 @@ private:
         std::vector<char> sourceSeen;       ///< Per source: a batch has arrived.
         std::size_t sourcesSeen = 0;        ///< Number of set entries in #sourceSeen.
         ULONGLONG lastFlush = 0, loadStart = 0;
+        std::optional<ULONGLONG> loadMs;    ///< How long the initial load took (shown in the header); empty while loading.
         lv::Selection selection;   ///< multi-selection; the caret is the ListView selection
     };
     /// Row and column under a point.

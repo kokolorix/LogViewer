@@ -434,6 +434,7 @@ void MainWindow::startWatcher(Doc& d) {
     d.sourcesSeen = 0;
     d.lastFlush = 0;
     d.loadStart = GetTickCount64();
+    d.loadMs.reset();
     if (d.files().empty()) return;
     // onBatch recognises late messages of the old Watcher by the generation
     d.generation = ++generation_;
@@ -560,6 +561,8 @@ void MainWindow::onBatch(BatchMsg* raw) {
     } else if (!loading(*d) && r.added == 0) {
         sidebar_.updateDoc(*d, active);
     }
+    // Initial load finished: remember how long it took (reload and added files start again)
+    if (!d->loadMs && !loading(*d)) d->loadMs = GetTickCount64() - d->loadStart;
     if (active) {
         refreshChips();
         InvalidateRect(hwnd_, &headerRc_, FALSE);
@@ -3204,6 +3207,11 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             if (!src.error.empty()) enc += L" (" + widen(src.tag) + L": " + widen(src.error) + L")";
         }
         sub += L"  |  " + enc;
+        if (doc()->loadMs) {
+            wchar_t buf[64];
+            swprintf(buf, 64, L"  |  loaded in %.2f s", static_cast<double>(*doc()->loadMs) / 1000.0);
+            sub += buf;
+        }
         if (loading()) {
             auto p = model_->progress();
             const double mb = 1024.0 * 1024.0;
@@ -3225,6 +3233,25 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     RECT t1{left, headerRc_.top + s(6), limit, headerRc_.top + s(30)};
     SelectObject(dc, fonts_.title);
     DrawTextW(dc, title.c_str(), -1, &t1, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (doc() && !doc()->files().empty()) {
+        // Where the log is: its full path (merged logs: the folder, if they share one), after the title
+        const auto& files = doc()->files();
+        std::wstring where = files.front().wstring();
+        if (files.size() > 1) {
+            const auto folder = files.front().parent_path();
+            const bool same = std::all_of(files.begin(), files.end(), [&](const auto& f) { return f.parent_path() == folder; });
+            where = same ? folder.wstring() : L"several folders";
+        }
+        RECT tr = t1;
+        DrawTextW(dc, title.c_str(), -1, &tr, DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
+        RECT pr{tr.right + s(14), t1.top, limit, t1.bottom};
+        if (pr.right - pr.left > s(60)) {
+            SelectObject(dc, fonts_.uiSmall);
+            SetTextColor(dc, theme::pal().headerSub);
+            DrawTextW(dc, where.c_str(), -1, &pr, DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS | DT_NOPREFIX);
+            SetTextColor(dc, theme::pal().headerText);
+        }
+    }
     RECT t2{left, t1.bottom, limit, headerRc_.bottom - s(4)};
     SelectObject(dc, fonts_.uiSmall);
     SetTextColor(dc, theme::pal().headerSub);

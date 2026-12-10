@@ -137,6 +137,7 @@ eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur fü
 | Spaltenkopf / ▼ oder Rechtsklick im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
 | Rechtsklick | Selektion/Zelle kopieren, Einstellungen fürs Kopieren und Selektieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
 | Level-Badges im Kopf, Quell-Chips | Level bzw. Datei ein-/ausblenden |
+| Blauer Kopf | Titel und daneben der volle Pfad der Logdatei (bei zusammengeführten Logs der gemeinsame Ordner); darunter Prozess, Zeitspanne, Threads, Kodierung und nach dem Laden „loaded in 0.74 s“ |
 | Live/Pause (Strg+P) | Tabelle einfrieren, neue Einträge sammeln |
 | Ansicht leeren (Strg+L) | Blendet alle bisherigen Einträge aus, die Datei bleibt unverändert; neue Einträge erscheinen weiter. Praktisch, um einen einzelnen Vorgang nachzuvollziehen. **Show all** (Strg+Umschalt+L) oder Reload zeigt wieder alles. Der Zähler zeigt „(N cleared)“ |
 | F5, Strg+O, Drag & Drop | aktives Log neu laden, öffnen (jede Datei als eigenes Log) |
