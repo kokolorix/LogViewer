@@ -66,6 +66,8 @@ private:
     enum class Keep { Anchor, Selection };
     /// How openFiles() opens several files: one log each, one merged log, or into the active log.
     enum class Open { Separate, Merge, AddToActive };
+    /// Setting: touch mode follows Windows, or is always on / off.
+    enum class TouchSetting { Auto = 0, On = 1, Off = 2 };
     /// Splitter being dragged.
     enum class Drag { None, Detail, Sidebar };
 
@@ -286,6 +288,18 @@ private:
     void setZoom(int percent);
     void zoomStep(int steps);
     void layout();
+    // --- Touch (see Touch.h) ---
+    void attachTouch();                  ///< Gestures for table, sidebar and details.
+    bool touchGrab(POINT screen);        ///< Touch near a splitter: start dragging it.
+    void dragSplitter(POINT client);     ///< Moves the splitter being dragged (#drag_) to @p client.
+    void setTouchSetting(TouchSetting t);
+    /// Evaluates the setting and Windows' mode (systemTouchMode()); switches the UI when it changed.
+    void updateTouchMode();
+    /// Subclass of the column header: height and grips in touch mode.
+    static LRESULT CALLBACK headerProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref);
+    void paintHeaderGrips(HWND header) const;
+    /// Header item whose right edge (divider) is within @p pad of @p x (header client), or -1.
+    int headerDividerAt(int x, int pad) const;
     void layoutChips(HDC dc);
     std::wstring chipSignature() const;
     std::wstring countText() const;   ///< Text of the counter in the toolbar.   ///< Texts whose width determines the chip layout, see the implementation.
@@ -397,6 +411,13 @@ private:
     Toolbar toolbar_;
     HMENU themeMenu_ = nullptr;          ///< Theme submenu of the system menu (owned by it).
     bool toolbarLabels_ = true;          ///< setting: labels next to the icons
+    TouchSetting touchSetting_ = TouchSetting::Auto;
+    bool touchMode_ = false;             ///< Touch mode in effect: bigger toolbar and column headers, grips.
+    /// Column width dragged with a finger at the header.
+    struct ColumnDrag {
+        int column = -1;
+        int startX = 0, startWidth = 0;
+    } colDrag_;
 };
 
 } // namespace lvw

@@ -39,6 +39,7 @@ public:
     void setEnabled(WORD cmd, bool on);                   ///< Enables or greys a button.
     bool labels() const { return labels_; }               ///< Labels shown?
     void setLabels(bool on);                              ///< Shows or hides the labels.
+    void setTouch(bool on);                               ///< Touch mode: bigger icons and buttons.
     RECT buttonRect(WORD cmd) const;            ///< Screen coordinates (to place a dropdown menu).
 
     /// @brief Background, tooltips; @c true = handled (@p result set).
@@ -55,6 +56,8 @@ private:
     HWND hwnd_ = nullptr;
     HIMAGELIST images_ = nullptr, disabled_ = nullptr;
     bool labels_ = true;
+    bool touch_ = false;          ///< Touch mode, see setTouch().
+    LPARAM defaultPadding_ = 0;   ///< TB_GETPADDING of the fresh toolbar, restored when touch mode ends.
     bool glyphs_ = false;   ///< Symbol font present; without it the buttons show text only.
 };
 

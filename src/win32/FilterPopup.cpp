@@ -76,6 +76,11 @@ void FilterPopup::createChildren() {
     // Theme before LVS_EX_CHECKBOXES: the check box images are drawn from the theme set at that moment
     theme::applyListView(list_, nullptr);
     ListView_SetExtendedListViewStyle(list_, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    if (touch_) {
+        // Big check boxes; the rows grow with the state images
+        HIMAGELIST mine = theme::checkboxImages(MulDiv(26, static_cast<int>(dpiOf(hwnd_)), 96), false);
+        if (HIMAGELIST prev = ListView_SetImageList(list_, mine, LVSIL_STATE)) ImageList_Destroy(prev);
+    }
     LVCOLUMNW col{};
     col.mask = LVCF_WIDTH | LVCF_FMT;
     col.fmt = LVCFMT_LEFT;

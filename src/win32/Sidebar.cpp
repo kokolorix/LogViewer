@@ -37,15 +37,50 @@ HWND Sidebar::create(HWND parent, int id, HFONT font) {
 }
 
 void Sidebar::setFont(HFONT font) {
+    font_ = font;
     SendMessageW(tree_, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-    // Row height a bit airier than the default
+    updateItemHeight();
+}
+
+void Sidebar::updateItemHeight() {
+    // Row height a bit airier than the default; in touch mode room for the big check boxes
     HDC dc = GetDC(tree_);
-    auto old = SelectObject(dc, font);
+    auto old = SelectObject(dc, font_);
     TEXTMETRICW tm{};
     GetTextMetricsW(dc, &tm);
     SelectObject(dc, old);
     ReleaseDC(tree_, dc);
-    TreeView_SetItemHeight(tree_, tm.tmHeight + tm.tmHeight / 2);
+    int h = tm.tmHeight + tm.tmHeight / 2;
+    if (touch_) {
+        int cx = 0, cy = 0;
+        if (touchChecks_) ImageList_GetIconSize(touchChecks_, &cx, &cy);
+        h = std::max(h, cy + MulDiv(10, static_cast<int>(dpiOf(tree_)), 96));
+    }
+    TreeView_SetItemHeight(tree_, h);
+}
+
+void Sidebar::setTouch(bool on) {
+    if (!tree_) return;
+    // Only our own list is ever destroyed here: the TreeView may replace its check boxes on a theme
+    // change (applyTheme calls setTouch(true) again then), and the one it hands back is kept for later.
+    HIMAGELIST prev = nullptr;
+    if (on) {
+        HIMAGELIST mine = theme::checkboxImages(MulDiv(26, static_cast<int>(dpiOf(tree_)), 96), true);
+        prev = TreeView_SetImageList(tree_, mine, TVSIL_STATE);
+        if (prev != touchChecks_) {
+            systemChecks_ = prev;   // the TreeView's own (it may have dropped ours: not destroyed again)
+            prev = nullptr;
+        }
+        touchChecks_ = mine;
+    } else if (touch_) {
+        prev = TreeView_SetImageList(tree_, systemChecks_, TVSIL_STATE);
+        if (prev != touchChecks_) prev = nullptr;
+        touchChecks_ = nullptr;
+    }
+    if (prev) ImageList_Destroy(prev);
+    touch_ = on;
+    updateItemHeight();
+    InvalidateRect(tree_, nullptr, TRUE);
 }
 
 void Sidebar::applyTheme() { theme::applyTreeView(tree_); }

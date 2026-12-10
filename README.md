@@ -126,7 +126,7 @@ eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur fü
 | Statuszeile | Zeile der Schreibmarke, Anzahl selektierter Zeilen/Zellen und Blöcke, Zeitspanne, Summe/Maximum der Dauer, Fehler/Warnungen; Kopfzeile mitkopieren und Zellenselektion sind Ein/Aus-Knöpfe der Werkzeugleiste |
 | Werkzeugleiste (wie in ClipWatch) | Open (Pfeil: zuletzt geöffnete Logs), Reload, Close · Sidebar, Details, Pause, **Clear**, **Show all** · Search, Regex, Reset filters · Copy, **With header** (Strg+Umschalt+H), Select all, **Cells** (Strg+Umschalt+X) · About; eingeschaltete Optionen erscheinen gedrückt. Rechtsklick: Beschriftungen ein/aus. Die Einstellungen stehen auch im Kontextmenü der Tabelle und werden in `HKCU\Software\LogViewer` gespeichert |
 | Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen (`LOGVIEWER_EDITOR`, Standard `code -g "{file}:{line}"`) |
-| Spaltenkopf / ▼ im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
+| Spaltenkopf / ▼ oder Rechtsklick im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
 | Rechtsklick | Selektion/Zelle kopieren, Einstellungen fürs Kopieren und Selektieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
 | Level-Badges im Kopf, Quell-Chips | Level bzw. Datei ein-/ausblenden |
 | Live/Pause (Strg+P) | Tabelle einfrieren, neue Einträge sammeln |
@@ -137,6 +137,31 @@ eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur fü
 | Klick auf ein Log, Strg+Tab / Strg+Umschalt+Tab | zwischen offenen Logs wechseln |
 | Strg+W | aktives Log schließen |
 | Pfeil neben „Open“, Abschnitt „Recent“ in der Seitenleiste | zuletzt geöffnete Logs (Klick oder Enter öffnet, Entf entfernt aus dem Verlauf) |
+
+### Touch
+
+Mit dem Finger verhalten sich Tabelle, Seitenleiste und Detailbereich wie Touch-Apps; Stift und Maus bleiben unverändert.
+
+| Geste | Tabelle | Seitenleiste | Details |
+|---|---|---|---|
+| Tippen | Zeile wählen, Details öffnen | wie Klick (Checkbox, Log wechseln, Verlauf öffnen) | Abschnitt auf-/zuklappen |
+| Doppeltippen | Quelle im Editor öffnen | Filter bearbeiten | Callstack-Frame öffnen |
+| Halten (~0,6 s), loslassen | Kontextmenü | Kontextmenü | Kontextmenü |
+| Wischen | scrollen mit Nachlauf (fast senkrechtes Wischen rastet auf die Senkrechte ein) | scrollen | scrollen |
+| Kurz ruhen (~0,3 s), dann ziehen | Selektion aufziehen (am Rand scrollt es mit) | – | – |
+| Zwei Finger auseinander/zusammen | Zoom | Zoom | Zoom |
+
+Die Splitter neben Seitenleiste und Detailbereich lassen sich mit dem Finger auch etwas daneben greifen. Ein Finger zieht
+in der Seitenleiste nichts per Drag & Drop (er scrollt); dieselben Aktionen gibt es im Kontextmenü. Rechtsklick bzw.
+Halten auf einen Spaltenkopf öffnet dessen Wertefilter, das kleine ▼ muss man nicht treffen.
+
+Im Spaltenkopf: Tippen sortiert (auf ▼: Wertefilter), Halten öffnet den Wertefilter, Wischen scrollt die Tabelle seitlich,
+und ein Finger auf einer Spaltengrenze zieht die Spaltenbreite.
+
+**Touch-Modus:** Wechselt Windows in den Tablet-Modus (Windows 10) bzw. ein Convertible in die Tablet-Haltung
+(Windows 11: Tastatur ab oder umgeklappt), werden Werkzeugleiste und Spaltenkopf größer, jede Spaltengrenze bekommt
+einen sichtbaren Greifer, und die Checkboxen in Seitenleiste und Wertefilter werden fingergroß. Rechtsklick auf die Werkzeugleiste → „Touch mode“: „Like Windows“ (Standard, zeigt den
+erkannten Zustand), „On“ oder „Off“; gespeichert in `HKCU\Software\LogViewer\TouchMode` (0/1/2).
 
 ### Verlauf
 

@@ -21,6 +21,10 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
 namespace lvw::theme {
 
 namespace {
@@ -285,6 +289,113 @@ void applyDialog(HWND dlg) {
         },
         0);
     InvalidateRect(dlg, nullptr, TRUE);
+}
+
+namespace {
+/// Coverage (0..255) of what @p draw paints white into a @p size x @p size area, drawn 4x and averaged.
+template <class Draw>
+std::vector<BYTE> coverage(int size, Draw draw) {
+    constexpr int k = 4;
+    const int big = size * k;
+    std::vector<BYTE> out(static_cast<std::size_t>(size) * static_cast<std::size_t>(size), 0);
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return out;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = big;
+    bi.bmiHeader.biHeight = -big;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp) {
+        DeleteDC(dc);
+        return out;
+    }
+    auto* px = static_cast<const std::uint32_t*>(bits);
+    HGDIOBJ ob = SelectObject(dc, bmp);
+    RECT all{0, 0, big, big};
+    FillRect(dc, &all, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+    draw(dc, big);
+    GdiFlush();
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            unsigned sum = 0;
+            for (int dy = 0; dy < k; ++dy)
+                for (int dx = 0; dx < k; ++dx)
+                    sum += px[static_cast<std::size_t>((y * k + dy) * big + x * k + dx)] & 0xFF;
+            out[static_cast<std::size_t>(y * size + x)] = static_cast<BYTE>(sum / (k * k));
+        }
+    SelectObject(dc, ob);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    return out;
+}
+} // namespace
+
+HIMAGELIST checkboxImages(int size, bool leadingBlank) {
+    size = std::max(size, 8);
+    const Palette& p = pal();
+    // Box: rounded square with a margin; tick: a polyline through the lower left to the upper right
+    auto box = [](bool filled) {
+        return [filled](HDC dc, int big) {
+            const int m = big / 8, r = big / 5, pen = std::max(2, big / 14);
+            HPEN hp = CreatePen(PS_SOLID, pen, RGB(255, 255, 255));
+            HGDIOBJ op = SelectObject(dc, hp);
+            HGDIOBJ obr = SelectObject(dc, GetStockObject(filled ? WHITE_BRUSH : NULL_BRUSH));
+            RoundRect(dc, m + pen / 2, m + pen / 2, big - m - pen / 2, big - m - pen / 2, r, r);
+            SelectObject(dc, obr);
+            SelectObject(dc, op);
+            DeleteObject(hp);
+        };
+    };
+    auto tick = [](HDC dc, int big) {
+        const int pen = std::max(2, big / 9);
+        LOGBRUSH lb{BS_SOLID, RGB(255, 255, 255), 0};
+        HPEN hp = ExtCreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND, pen, &lb, 0, nullptr);
+        HGDIOBJ op = SelectObject(dc, hp);
+        POINT pts[] = {{big * 30 / 100, big * 52 / 100}, {big * 44 / 100, big * 66 / 100}, {big * 70 / 100, big * 36 / 100}};
+        Polyline(dc, pts, 3);
+        SelectObject(dc, op);
+        DeleteObject(hp);
+    };
+    const auto frame = coverage(size, box(false));
+    const auto fill = coverage(size, box(true));
+    const auto check = coverage(size, tick);
+
+    HIMAGELIST list = ImageList_Create(size, size, ILC_COLOR32, 3, 0);
+    if (!list) return nullptr;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = size;
+    bi.bmiHeader.biHeight = -size;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    // Premultiplied ARGB, as image lists expect it: @p under, then @p over (white tick) on top
+    auto add = [&](const std::vector<BYTE>* under, COLORREF c, const std::vector<BYTE>* over) {
+        void* bits = nullptr;
+        HBITMAP bmp = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!bmp) return;
+        auto* px = static_cast<std::uint32_t*>(bits);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(size) * static_cast<std::size_t>(size); ++i) {
+            const double a1 = under ? (*under)[i] / 255.0 : 0, a2 = over ? (*over)[i] / 255.0 : 0;
+            double r = GetRValue(c) * a1, g = GetGValue(c) * a1, b = GetBValue(c) * a1, a = a1;
+            r = 255 * a2 + r * (1 - a2);
+            g = 255 * a2 + g * (1 - a2);
+            b = 255 * a2 + b * (1 - a2);
+            a = a2 + a * (1 - a2);
+            px[i] = (static_cast<std::uint32_t>(a * 255 + 0.5) << 24) | (static_cast<std::uint32_t>(r + 0.5) << 16) |
+                    (static_cast<std::uint32_t>(g + 0.5) << 8) | static_cast<std::uint32_t>(b + 0.5);
+        }
+        ImageList_Add(list, bmp, nullptr);
+        DeleteObject(bmp);
+    };
+    if (leadingBlank) add(nullptr, 0, nullptr);
+    add(&frame, p.text2, nullptr);
+    add(&fill, p.accent, &check);
+    return list;
 }
 
 HBRUSH ctlColor(UINT msg, WPARAM w, LPARAM) {

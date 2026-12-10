@@ -102,6 +102,15 @@ void applyScrollable(HWND h, const wchar_t* lightTheme);
 void applyListView(HWND list, const wchar_t* lightTheme);
 /// @brief TreeView: background, text, scroll bars, tooltips.
 void applyTreeView(HWND tree);
+/**
+ * @brief Check box state images of @p size pixels in the current palette, for touch mode.
+ *
+ * Unchecked and checked (accent filled, white tick), drawn 4x larger and scaled
+ * down for smooth edges. @p leadingBlank puts an empty image first, as a TreeView
+ * with TVS_CHECKBOXES expects it (state 0 = none); a ListView counts from 1 and
+ * needs none. The caller owns the list.
+ */
+HIMAGELIST checkboxImages(int size, bool leadingBlank);
 /// @brief Push button, check box or similar.
 void applyButton(HWND button);
 /// @brief Edit control: border and scroll bars (the colours come from ctlColor()).

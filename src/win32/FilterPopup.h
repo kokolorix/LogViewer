@@ -44,6 +44,8 @@ public:
                      std::vector<lv::LogView::ValueCount> values, HFONT font, OnOk onOk, OnClosed onClosed);
 
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
+    /// Touch mode: big check boxes in popups opened from now on.
+    static void setTouch(bool on) { touch_ = on; }
 
 private:
     friend class Window<FilterPopup>;
@@ -55,6 +57,7 @@ private:
     };
 
     FilterPopup() = default;
+    static inline bool touch_ = false;
     void onFinalDestroy() override;
     void createChildren();
     void layout();
