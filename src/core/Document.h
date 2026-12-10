@@ -138,6 +138,8 @@ public:
      * Kept across reset() like the filter.
      */
     void setRowSearch(std::shared_ptr<const TextSearch> search);
+    /// @brief See LogView::setSuspended(); kept across reset(), not saved with the filter.
+    void setSuspended(std::optional<LogView::Suspended> s);
     /// @brief Message of the last invalid regex, empty if the filter is valid.
     const std::string& regexError() const { return regexError_; }
 

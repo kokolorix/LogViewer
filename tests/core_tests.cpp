@@ -2047,6 +2047,27 @@ static void testTextSearch() {
     fs.rules.back().wholeWord = true;
     v.setFilter(fs);
     CHECK_EQ(v.size(), std::size_t(0));
+
+    // Editing a rule in the search bar suspends it in the view; the other parts keep filtering
+    fs = FilterState{};
+    fs.excluded[static_cast<std::size_t>(FilterColumn::Level)].insert("DEBUG");
+    fs.rules.push_back(FilterNode::text("hotkey"));
+    v.setFilter(fs);
+    CHECK_EQ(v.size(), std::size_t(1));
+    v.setSuspended(LogView::Suspended{false, {0}});
+    CHECK_EQ(v.size(), std::size_t(7));          // only the level filter
+    CHECK(v.filter() == fs);                      // the filter itself is unchanged
+    v.setFilter(fs);                              // stays suspended across filter changes
+    CHECK_EQ(v.size(), std::size_t(7));
+    v.setSuspended(LogView::Suspended{false, {5}});   // no such rule: nothing suspended
+    CHECK_EQ(v.size(), std::size_t(1));
+    fs.search = "hotkey";
+    fs.rules.clear();
+    v.setFilter(fs);
+    v.setSuspended(LogView::Suspended{true, {}});
+    CHECK_EQ(v.size(), std::size_t(7));
+    v.setSuspended(std::nullopt);
+    CHECK_EQ(v.size(), std::size_t(1));
 }
 
 int main(int argc, char** argv) {

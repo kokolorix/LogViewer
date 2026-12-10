@@ -488,7 +488,11 @@ void MainWindow::bindActive() {
 void MainWindow::showActiveDoc() {
     if (popup_) DestroyWindow(popup_);
     setupColumns();            // file column only for merged logs
-    if (findTarget_ && (!doc() || doc()->id() != findTarget_->doc)) findTarget_.reset();   // edited rule belongs to another log
+    if (findTarget_ && (!doc() || doc()->id() != findTarget_->doc)) {
+        // The edited rule belongs to another log: editing ends there, the rule filters again
+        auto t = std::exchange(findTarget_, std::nullopt);
+        if (auto* d = static_cast<Doc*>(ws_.find(t->doc))) applySuspension(*d);
+    }
     if (Doc* d = doc()) {
         // A log opened while "only matches" is on gets it too
         d->setRowSearch(findVisible_ && findOnly_ ? find_ : nullptr);
@@ -597,6 +601,7 @@ void MainWindow::applyFilter(lv::FilterState f, std::optional<SidebarRef> select
     Doc* d = doc();
     if (!d) return;
     Snapshot snap = snapshot();
+    d->setSuspended(suspensionFor(*d, f));   // a rule being edited in the search bar does not filter yet
     d->setFilter(std::move(f));
     d->selection.retainVisible(d->view());   // what is filtered out is no longer selected
     restore(snap, Keep::Selection);
@@ -705,7 +710,8 @@ void MainWindow::showFind() {
 void MainWindow::hideFind() {
     if (!findVisible_) return;
     findVisible_ = false;
-    findTarget_.reset();   // closing ends the editing; the rule stays as last saved
+    if (auto t = std::exchange(findTarget_, std::nullopt))   // closing ends the editing; the rule filters again
+        if (auto* d = static_cast<Doc*>(ws_.find(t->doc))) applySuspension(*d);
     KillTimer(hwnd_, kTimerFind);
     ShowWindow(findEdit_, SW_HIDE);
     applyRowSearch();   // "only matches" ends with the bar
@@ -873,6 +879,37 @@ void MainWindow::saveFindAsFilter(bool asNew) {
     if (findVisible_) SetFocus(findEdit_);
 }
 
+std::optional<lv::LogView::Suspended> MainWindow::suspensionFor(const Doc& d, const lv::FilterState& f) {
+    if (!findTarget_ || findTarget_->doc != d.id()) return std::nullopt;
+    if (findTarget_->quick) {
+        if (f.search.empty()) return std::nullopt;
+        return lv::LogView::Suspended{true, {}};
+    }
+    const auto* n = lv::nodeAt(f.rules, findTarget_->path);
+    if (!n || *n != findTarget_->original) {
+        // Moved (drag and drop, a rule before it removed): look for it at the top level
+        n = nullptr;
+        for (std::size_t i = 0; i < f.rules.size() && !n; ++i)
+            if (f.rules[i] == findTarget_->original) {
+                n = &f.rules[i];
+                findTarget_->path = {i};
+            }
+    }
+    if (!n) return std::nullopt;
+    return lv::LogView::Suspended{false, findTarget_->path};
+}
+
+void MainWindow::applySuspension(Doc& d) {
+    auto want = suspensionFor(d, d.view().filter());
+    if (d.view().suspended() == want) return;
+    const bool active = &d == doc();
+    Snapshot snap = active ? snapshot() : d.anchor;
+    d.setSuspended(std::move(want));
+    d.selection.retainVisible(d.view());
+    if (active) restore(snap, Keep::Selection);
+    sidebar_.updateDoc(d, active);
+}
+
 void MainWindow::editInFind(const SidebarRef& ref) {
     activateDoc(ref.doc);
     Doc* d = doc();
@@ -893,6 +930,7 @@ void MainWindow::editInFind(const SidebarRef& ref) {
     findOpts_ = {t.original.matchCase, t.original.wholeWord, t.original.regex};
     findOnly_ = false;
     findTarget_ = t;
+    applySuspension(*d);   // the search sees all rows the other filters let through
     showFind();
     SetWindowTextW(findEdit_, widen(t.original.pattern).c_str());   // searches via EN_CHANGE
     KillTimer(hwnd_, kTimerFind);

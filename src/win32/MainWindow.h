@@ -161,6 +161,14 @@ private:
     void saveFindAsFilter(bool asNew = false);
     /// Sidebar menu "Edit in search bar": loads a text rule (or the quick search text) into the search bar.
     void editInFind(const SidebarRef& ref);
+    /**
+     * The part of @p f that the search bar is editing, to be left out of the
+     * view of @p d (see lv::LogView::setSuspended()); finds the rule again if
+     * its path moved and updates #findTarget_.
+     */
+    std::optional<lv::LogView::Suspended> suspensionFor(const Doc& d, const lv::FilterState& f);
+    /// Applies suspensionFor() to log @p d (keeps the position if it is the active one).
+    void applySuspension(Doc& d);
     std::wstring findStatus() const;     ///< findStatusOfMatches(), with "Editing filter" while a rule is edited.
     std::wstring findStatusOfMatches() const;   ///< "3 of 12", "No results", the regex error.
     void layoutFind(int width);          ///< Places the field and the chips of the search bar.

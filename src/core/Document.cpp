@@ -72,6 +72,7 @@ bool LogDocument::removeFile(const std::filesystem::path& file) {
 void LogDocument::reset() {
     FilterState filter = view_ ? view_->filter() : FilterState{};
     auto rowSearch = view_ ? view_->rowSearch() : nullptr;
+    auto suspended = view_ ? view_->suspended() : std::nullopt;
     SortState sort = view_ ? view_->sort() : defaultSort(files_.size());
     // Files added or removed: a default order follows the new file count, a chosen one stays
     if (sort == defaultSort(1) || sort == defaultSort(2)) sort = defaultSort(files_.size());
@@ -80,6 +81,7 @@ void LogDocument::reset() {
     for (const auto& f : files_) model_->addFile(f, forced_);
     view_ = std::make_unique<LogView>(*model_);
     if (rowSearch) view_->setRowSearch(std::move(rowSearch));
+    view_->setSuspended(std::move(suspended));
     setFilter(std::move(filter));
     view_->setSort(sort);
     pendingFirst_.reset();
@@ -152,6 +154,13 @@ void LogDocument::setRowSearch(std::shared_ptr<const TextSearch> search) {
     if (view_->rowSearch() == search) return;
     view_->setRowSearch(std::move(search));
     pendingFirst_.reset();   // setRowSearch rebuilds from all entries
+    dirty_ = false;
+}
+
+void LogDocument::setSuspended(std::optional<LogView::Suspended> s) {
+    if (view_->suspended() == s) return;
+    view_->setSuspended(std::move(s));
+    pendingFirst_.reset();   // rebuilt from all entries
     dirty_ = false;
 }
 

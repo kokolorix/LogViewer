@@ -239,6 +239,24 @@ public:
     void setRowSearch(std::shared_ptr<const TextSearch> search);
     const std::shared_ptr<const TextSearch>& rowSearch() const { return rowSearch_; }   ///< See setRowSearch().
 
+    /// @brief A part of the filter that is not applied for now, see setSuspended().
+    struct Suspended {
+        bool search = false;   ///< The quick search text (FilterState::search).
+        FilterPath rule;       ///< A rule, if not #search.
+        friend bool operator==(const Suspended&, const Suspended&) = default;
+    };
+    /**
+     * @brief Leaves one part of the filter out until called again with @c std::nullopt. Rebuilds.
+     *
+     * While a rule is edited in the search bar it must not hide rows, or the
+     * search would only see what the old rule lets through. The filter
+     * itself (filter(), what is saved and shown in the sidebar) is unchanged;
+     * the other parts keep filtering. A path that no longer names a rule
+     * suspends nothing.
+     */
+    void setSuspended(std::optional<Suspended> s);
+    const std::optional<Suspended>& suspended() const { return suspended_; }   ///< See setSuspended().
+
     const FilterState& filter() const { return filter_; }   ///< Current filter.
     const SortState& sort() const { return sort_; }         ///< Current sort order.
 
@@ -322,6 +340,8 @@ private:
     SortState sort_;
     std::unique_ptr<TextMatcher> matcher_;
     std::shared_ptr<const TextSearch> rowSearch_;   ///< See setRowSearch().
+    std::optional<Suspended> suspended_;            ///< See setSuspended().
+    const FilterNode* suspendedNode_ = nullptr;     ///< The suspended rule in filter_.rules, while compiling.
     std::vector<Compiled> rules_;
     /// Per column: id -> excluded. @c char instead of @c bool, so the vector is a plain array, not bits.
     std::array<std::vector<char>, kFilterColumnCount> excludedIds_;
