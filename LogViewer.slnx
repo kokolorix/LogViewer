@@ -1,9 +1,11 @@
 <Solution>
   <Configurations>
     <Platform Name="x64" />
+    <Platform Name="ARM64" />
   </Configurations>
   <Folder Name="/stuff/">
     <Project Path="docs/Docs.vcxproj" Id="fde62012-240d-5338-a323-2662047ee625">
+      <Platform Solution="*|ARM64" Project="x64" />
       <Build Project="false" />
     </Project>
     <Project Path="vs/core_tests.vcxproj" Id="c89f9315-55b3-584c-b7b5-54ade91bc975">

@@ -324,7 +324,7 @@ Werkzeugleiste und der Verlauf (`RecentFiles`). Der Editor für „Quelle
 
 ## Bauen und Dokumentation
 
-**Visual Studio:** `LogViewer.sln`, x64 Debug/Release. Projekte: `LogViewer`
+**Visual Studio:** `LogViewer.slnx`, x64 und ARM64, Debug/Release. Projekte: `LogViewer`
 (Win32-UI), `lvcore` (Kern), `lvdump` (CLI), `core_tests` (Tests) und `Docs`.
 
 **CMake:**
