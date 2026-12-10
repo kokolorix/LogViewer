@@ -169,8 +169,14 @@ und ein Finger auf einer Spaltengrenze zieht die Spaltenbreite.
 
 **Touch-Modus:** Wechselt Windows in den Tablet-Modus (Windows 10) bzw. ein Convertible in die Tablet-Haltung
 (Windows 11: Tastatur ab oder umgeklappt), werden Werkzeugleiste und Spaltenkopf größer, jede Spaltengrenze bekommt
-einen sichtbaren Greifer, und die Checkboxen in Seitenleiste und Wertefilter werden fingergroß. Rechtsklick auf die Werkzeugleiste → „Touch mode“: „Like Windows“ (Standard, zeigt den
+einen sichtbaren Greifer, die Statusleiste wird höher (Zoomfeld in größerer Schrift), und die Checkboxen in Seitenleiste und Wertefilter werden fingergroß. Rechtsklick auf die Werkzeugleiste → „Touch mode“: „Like Windows“ (Standard, zeigt den
 erkannten Zustand), „On“ oder „Off“; gespeichert in `HKCU\Software\LogViewer\TouchMode` (0/1/2).
+
+### Zoom
+
+Ctrl+Mausrad, Ctrl++ / Ctrl+- / Ctrl+0 oder zwei Finger zoomen Tabelle und Details (50–300 %). Rechts in der
+Statusleiste steht der Zoom („Zoom 125%“, bei 100 % grau); ein Klick darauf öffnet wie in ClipWatch ein Menü mit
+Vergrößern, Verkleinern und 50/75/100/150/200 % (die aktuelle Stufe markiert), ein Doppelklick setzt ihn auf 100 % zurück.
 
 ### Verlauf
 

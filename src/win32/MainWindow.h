@@ -336,6 +336,8 @@ private:
     void remeasureRows();   ///< Makes the ListView ask for the row height again (WM_MEASUREITEM).
     void setZoom(int percent);
     void zoomStep(int steps);
+    /// Zoom in, out and the factors 50 to 200 %, above the zoom field in the status bar.
+    void showZoomMenu();
     void layout();
     // --- Touch (see Touch.h) ---
     void attachTouch();                  ///< Gestures for table, sidebar and details.
@@ -392,7 +394,8 @@ private:
     theme::Fonts zoomFonts_;   ///< table, detail content (dpi_ * zoom_)
     int zoom_ = 100;           ///< percent, stored as HKCU\\Software\\LogViewer\\Zoom
     int wheelZoom_ = 0;        ///< accumulated Ctrl+mouse wheel delta
-    RECT zoomRc_{};            ///< zoom display in the status bar
+    RECT zoomRc_{};            ///< zoom field in the status bar: click = menu, double click = 100 %
+    bool hotZoom_ = false;     ///< mouse over the zoom field
     HWND list_ = nullptr;
     HWND findEdit_ = nullptr; ///< The field of the search bar.
     HWND findTips_ = nullptr; ///< Tooltips of the search bar chips.
