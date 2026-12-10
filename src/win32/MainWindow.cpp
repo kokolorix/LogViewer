@@ -2981,6 +2981,7 @@ void MainWindow::applyTheme() {
     theme::applyEdit(search_);
     theme::applyListView(list_, L"Explorer");
     sidebar_.applyTheme();
+    if (touchMode_) sidebar_.setTouch(true);   // check boxes in the new colours
     toolbar_.applyTheme();
     if (model_) detail_.refresh(*model_);   // the overview keeps badge colours of the old theme
     detail_.applyTheme();
@@ -3061,6 +3062,7 @@ void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
     SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
     detail_.applyFonts();
     sidebar_.setFont(fonts_.ui);
+    if (touchMode_) sidebar_.setTouch(true);   // check boxes for the new DPI
     toolbar_.onDpiChanged(fonts_.ui);
     for (std::size_t i = 0; i < listColumns_.size(); ++i)
         ListView_SetColumnWidth(list_, static_cast<int>(i), zs(widths96()[static_cast<std::size_t>(listColumns_[i])]));
@@ -3281,6 +3283,8 @@ void MainWindow::updateTouchMode() {
     if (on == touchMode_) return;
     touchMode_ = on;
     toolbar_.setTouch(on);
+    sidebar_.setTouch(on);
+    FilterPopup::setTouch(on);
     if (list_) {
         // The ListView lays out its header (HDM_LAYOUT, see headerProc) on a font or size change
         SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(zoomFonts_.ui.get()), FALSE);

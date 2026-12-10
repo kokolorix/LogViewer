@@ -96,6 +96,8 @@ public:
     HWND hwnd() const { return tree_; }
     /// @brief Sets the font (DPI change).
     void setFont(HFONT font);
+    /// Touch mode: big check boxes and taller rows. Call again after a theme or DPI change (colours, size).
+    void setTouch(bool on);
     /// @brief Colours, scroll bars and tooltips of the current theme.
     void applyTheme();
     /// @brief History for the section "Recent"; @p missing[i]: file(s) of entry i not found (grey).
@@ -156,7 +158,13 @@ private:
     std::wstring docLabel(const lv::LogDocument& d) const;
     static std::wstring folderOf(const std::filesystem::path& file);
 
+    void updateItemHeight();
+
     HWND tree_ = nullptr;
+    HFONT font_ = nullptr;
+    bool touch_ = false;
+    HIMAGELIST touchChecks_ = nullptr;    ///< Our state images in touch mode.
+    HIMAGELIST systemChecks_ = nullptr;   ///< The TreeView's own, restored when touch mode ends.
     std::vector<SidebarRef> refs_;                       ///< lParam -> node.
     std::unordered_map<unsigned, HTREEITEM> docItems_;
     std::set<unsigned> collapsed_;

@@ -159,8 +159,8 @@ Im Spaltenkopf: Tippen sortiert (auf ▼: Wertefilter), Halten öffnet den Werte
 und ein Finger auf einer Spaltengrenze zieht die Spaltenbreite.
 
 **Touch-Modus:** Wechselt Windows in den Tablet-Modus (Windows 10) bzw. ein Convertible in die Tablet-Haltung
-(Windows 11: Tastatur ab oder umgeklappt), werden Werkzeugleiste und Spaltenkopf größer, und jede Spaltengrenze bekommt
-einen sichtbaren Greifer. Rechtsklick auf die Werkzeugleiste → „Touch mode“: „Like Windows“ (Standard, zeigt den
+(Windows 11: Tastatur ab oder umgeklappt), werden Werkzeugleiste und Spaltenkopf größer, jede Spaltengrenze bekommt
+einen sichtbaren Greifer, und die Checkboxen in Seitenleiste und Wertefilter werden fingergroß. Rechtsklick auf die Werkzeugleiste → „Touch mode“: „Like Windows“ (Standard, zeigt den
 erkannten Zustand), „On“ oder „Off“; gespeichert in `HKCU\Software\LogViewer\TouchMode` (0/1/2).
 
 ### Verlauf
