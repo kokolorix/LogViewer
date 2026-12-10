@@ -39,7 +39,6 @@ namespace {
 constexpr const wchar_t* kClass = kMainWindowClass; // a second start finds the window by it
 constexpr wchar_t kRegKey[] = L"Software\\LogViewer";
 constexpr int kIdList = 1;
-constexpr int kIdSearch = 2;
 constexpr int kIdSidebar = 3;
 constexpr int kIdToolbar = 4;
 constexpr int kIdFind = 5;
@@ -60,7 +59,6 @@ bool isFilterNode(const SidebarRef& r) {
 bool isLogNode(const SidebarRef& r) {
     return r.kind == SidebarRef::Kind::Doc || r.kind == SidebarRef::Kind::File || isFilterNode(r);
 }
-constexpr UINT_PTR kTimerSearch = 1;
 constexpr UINT_PTR kTimerFind = 2;        // search field typed: search after a short pause
 constexpr UINT_PTR kTimerFindCount = 3;   // view changed: count the matches again
 constexpr UINT_PTR kTimerDragScroll = 0x5E1;   // on the ListView: auto-scroll while dragging a selection
@@ -505,7 +503,6 @@ void MainWindow::showActiveDoc() {
         closeDetail();
         ListView_SetItemCountEx(list_, 0, 0);
     }
-    syncSearchBox();
     updateHeaderMarkers();
     updateTitle();
     updateTaskbarProgress();
@@ -513,19 +510,6 @@ void MainWindow::showActiveDoc() {
     InvalidateRect(list_, nullptr, FALSE);
 }
 
-void MainWindow::syncSearchBox() {
-    std::wstring want = view_ ? widen(view_->filter().search) : std::wstring{};
-    int n = GetWindowTextLengthW(search_);
-    std::wstring cur(static_cast<std::size_t>(n) + 1, L'\0');
-    GetWindowTextW(search_, cur.data(), n + 1);
-    cur.resize(static_cast<std::size_t>(n));
-    if (cur == want) return;
-    KillTimer(hwnd_, kTimerSearch);
-    suppressSearch_ = true;
-    SetWindowTextW(search_, want.c_str());
-    suppressSearch_ = false;
-    InvalidateRect(search_, nullptr, TRUE);
-}
 
 void MainWindow::onBatch(BatchMsg* raw) {
     std::unique_ptr<BatchMsg> msg(raw);
@@ -574,7 +558,7 @@ void MainWindow::onBatch(BatchMsg* raw) {
     if (active) {
         refreshChips();
         InvalidateRect(hwnd_, &headerRc_, FALSE);
-        InvalidateRect(hwnd_, &toolbarRc_, FALSE);
+        InvalidateRect(hwnd_, &headerRc_, FALSE);
         updateTaskbarProgress();
     }
 }
@@ -616,7 +600,6 @@ void MainWindow::applyFilter(lv::FilterState f, std::optional<SidebarRef> select
     d->selection.retainVisible(d->view());   // what is filtered out is no longer selected
     restore(snap, Keep::Selection);
     updateHeaderMarkers();
-    syncSearchBox();
     rememberFilter(*d);
     sidebar_.rebuild(ws_, select);
     syncToolbar();
@@ -833,6 +816,33 @@ void MainWindow::findNext(bool forward) {
     InvalidateRect(hwnd_, &findRc_, FALSE);
 }
 
+void MainWindow::saveFindAsFilter() {
+    Doc* d = doc();
+    if (!findVisible_ || !find_ || !d) {
+        MessageBeep(MB_OK);   // nothing to keep: bar closed, field empty or invalid regex
+        return;
+    }
+    // The search as a text rule with the same options (see FilterNode::matchCase / wholeWord)
+    lv::FilterNode rule = lv::FilterNode::text(find_->text(), findOpts_.regex);
+    rule.matchCase = findOpts_.matchCase;
+    rule.wholeWord = findOpts_.wholeWord;
+    lv::FilterState f = d->view().filter();
+    if (std::find(f.rules.begin(), f.rules.end(), rule) == f.rules.end()) f.rules.push_back(rule);
+    const auto index = static_cast<std::size_t>(std::find(f.rules.begin(), f.rules.end(), rule) - f.rules.begin());
+    SidebarRef ref;
+    ref.kind = SidebarRef::Kind::Rule;
+    ref.doc = d->id();
+    ref.path = {index};
+    if (!sidebarVisible_) setSidebarVisible(true);   // show where it went
+    // Now the filter does what ≡ did: switch it off, the bar keeps marking
+    if (findOnly_) {
+        findOnly_ = false;
+        applyRowSearch();
+    }
+    applyFilter(std::move(f), ref);
+    if (findVisible_) SetFocus(findEdit_);
+}
+
 std::wstring MainWindow::findStatus() const {
     if (!findError_.empty()) return widen(findError_);
     if (GetWindowTextLengthW(findEdit_) == 0) return {};
@@ -876,11 +886,11 @@ void MainWindow::layoutFind(int width) {
     MoveWindow(findEdit_, x, y, ew, eh, TRUE);
     x += ew + gap * 2;
     const ChipKind kinds[] = {ChipKind::FindCase, ChipKind::FindWord, ChipKind::FindRegex, ChipKind::FindOnly,
-                              ChipKind::FindPrev, ChipKind::FindNext};
+                              ChipKind::FindSave, ChipKind::FindPrev, ChipKind::FindNext};
     for (ChipKind k : kinds) {
         chips_.push_back({{x, y, x + eh, y + eh}, k, 0});
         x += eh + gap;
-        if (k == ChipKind::FindOnly) x += gap * 2;   // the options apart from the arrows
+        if (k == ChipKind::FindSave) x += gap * 2;   // the options apart from the arrows
     }
     const int closeX = std::max(x, width - s(14) - eh);
     findStatusRc_ = {x + gap, findRc_.top, std::max<LONG>(x + gap, closeX - gap), findRc_.bottom};
@@ -1085,7 +1095,7 @@ void MainWindow::restore(const Snapshot& sn, Keep keep) {
     }
     InvalidateRect(list_, nullptr, FALSE);
     refreshChips();
-    InvalidateRect(hwnd_, &toolbarRc_, FALSE);
+    InvalidateRect(hwnd_, &headerRc_, FALSE);
     InvalidateRect(hwnd_, &statusRc_, FALSE);
     markFindDirty();
 }
@@ -2046,7 +2056,8 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
 }
 
 bool MainWindow::canEditSidebarNode(const SidebarRef& ref) {
-    if (ref.kind == SidebarRef::Kind::Quick) return true;
+    // The quick search text has no field any more (filter bar removed): remove it, or save the search as a rule
+    if (ref.kind == SidebarRef::Kind::Quick) return !ref.quick.search;
     if (ref.kind != SidebarRef::Kind::Rule) return false;
     const auto* d = ws_.find(ref.doc);
     const auto* n = d ? lv::nodeAt(d->view().filter().rules, ref.path) : nullptr;
@@ -2059,12 +2070,6 @@ void MainWindow::editSidebarNode(const SidebarRef& ref) {
     if (!doc() || doc()->id() != ref.doc || !view_) return;
     const auto& f = view_->filter();
 
-    if (ref.kind == SidebarRef::Kind::Quick && ref.quick.search) {
-        // The quick search is the search field
-        SetFocus(search_);
-        SendMessageW(search_, EM_SETSEL, 0, -1);
-        return;
-    }
     RECT anchor{};
     if (!sidebar_.labelRect(ref, anchor)) return;
 
@@ -2887,11 +2892,10 @@ void MainWindow::layout() {
     syncToolbar();
     const int tbH = toolbar_.height();
     headerRc_ = {0, tbH, rc.right, tbH + s(54)};
-    toolbarRc_ = {0, headerRc_.bottom, rc.right, headerRc_.bottom + s(44)};
     // Search bar below the filter bar while open; bigger in touch mode
     const int findH = touchMode_ ? s(54) : s(40);
-    findRc_ = findVisible_ ? RECT{0, toolbarRc_.bottom + 1, rc.right, toolbarRc_.bottom + 1 + findH} : RECT{};
-    const int top = (findVisible_ ? findRc_.bottom : toolbarRc_.bottom) + 1;
+    findRc_ = findVisible_ ? RECT{0, headerRc_.bottom, rc.right, headerRc_.bottom + findH} : RECT{};
+    const int top = findVisible_ ? findRc_.bottom + 1 : headerRc_.bottom;
     // Status bar at the bottom over the full width
     statusRc_ = {0, std::max<LONG>(top, rc.bottom - s(26)), rc.right, rc.bottom};
     rc.bottom = statusRc_.top;
@@ -2900,19 +2904,6 @@ void MainWindow::layout() {
     layoutChips(dc);
     ReleaseDC(hwnd_, dc);
 
-    // Search field fills the room between the sidebar button and the chips
-    int chipsLeft = rc.right - s(12);
-    int searchLeft = s(14);
-    for (auto& c : chips_) {
-        if (c.kind == ChipKind::Sidebar && c.rc.top >= toolbarRc_.top && c.rc.bottom <= toolbarRc_.bottom)
-            searchLeft = c.rc.right + s(8);
-        else if (c.kind != ChipKind::Level && c.kind != ChipKind::Sidebar)
-            chipsLeft = std::min<int>(chipsLeft, c.rc.left);
-    }
-    chipsLeft = std::min<int>(chipsLeft, countRc_.left);
-    int eh = s(28);
-    MoveWindow(search_, searchLeft, toolbarRc_.top + (s(44) - eh) / 2, std::max(s(120), chipsLeft - s(10) - searchLeft),
-               eh, TRUE);
     layoutFind(rc.right);
 
     int h = std::max<int>(0, rc.bottom - top);
@@ -3037,10 +3028,22 @@ void MainWindow::layoutChips(HDC dc) {
         return static_cast<int>(sz.cx);
     };
 
-    // --- Header: level badges on the right, before them "N entries"
+    // --- Header from the right: update, live/pause, "shown / total", level badges, source chips
     int x = rc.right - s(16);
-    const int bh = s(20), by = (headerRc_.top + headerRc_.bottom - bh) / 2;
+    const int th = s(26), ty = (headerRc_.top + headerRc_.bottom - th) / 2;
+    auto add = [&](ChipKind k, int idx, const std::wstring& t, HFONT f) {
+        int w = textW(f, t) + s(24);
+        chips_.push_back({{x - w, ty, x, ty + th}, k, idx});
+        x -= w + s(8);
+    };
+    if (updater::updateAvailable()) add(ChipKind::Update, 0, L"\u2B06 Update", fonts_.uiBold);
     if (model_) {
+        add(ChipKind::Pause, 0, paused() ? L"\u25B6 Resume" : L"\u23F8 Live", fonts_.uiBold);
+        std::wstring cnt = countText();
+        int cw = std::min<int>(textW(fonts_.uiSmall, cnt) + s(8), s(320));
+        countRc_ = {x - cw, headerRc_.top, x, headerRc_.bottom};
+        x -= cw + s(12);
+        const int bh = s(20), by = (headerRc_.top + headerRc_.bottom - bh) / 2;
         for (auto it = std::rbegin(kBadgeOrder); it != std::rend(kBadgeOrder); ++it) {
             std::size_t n = model_->levelCounts()[*it];
             if (!n) continue;
@@ -3049,35 +3052,19 @@ void MainWindow::layoutChips(HDC dc) {
             chips_.push_back({{x - w, by, x, by + bh}, ChipKind::Level, static_cast<int>(*it)});
             x -= w + s(6);
         }
-        std::wstring tot = std::to_wstring(model_->size()) + L" entries";
-        int w = textW(fonts_.uiSmall, tot);
-        totalRc_ = {x - w, headerRc_.top, x, headerRc_.bottom};
+        if (model_->multiFile()) {
+            x -= s(6);
+            for (int i = static_cast<int>(model_->sourceCount()) - 1; i >= 0; --i) {
+                std::wstring t = widen(model_->source(static_cast<std::uint16_t>(i)).tag);
+                int w = textW(fonts_.uiSmallBold, t) + s(18);
+                chips_.push_back({{x - w, by, x, by + bh}, ChipKind::Source, i});
+                x -= w + s(6);
+            }
+        }
     } else {
-        totalRc_ = {};
+        countRc_ = {};
     }
-
-    // --- Toolbar from the right: open, live/pause, counters, source chips, regex
-    const int th = s(28), ty = toolbarRc_.top + (s(44) - th) / 2;
-    x = rc.right - s(14);
-    auto add = [&](ChipKind k, int idx, const std::wstring& t, HFONT f) {
-        int w = textW(f, t) + s(24);
-        chips_.push_back({{x - w, ty, x, ty + th}, k, idx});
-        x -= w + s(8);
-    };
-    if (updater::updateAvailable()) add(ChipKind::Update, 0, L"\u2B06 Update", fonts_.uiBold);
-    std::wstring pauseText = paused() ? L"\u25B6 Resume" : L"\u23F8 Live";
-    add(ChipKind::Pause, 0, pauseText, fonts_.uiBold);
-
-    std::wstring cnt = countText();
-    int cw = std::min<int>(textW(fonts_.uiSmall, cnt) + s(8), s(320));
-    countRc_ = {x - cw, toolbarRc_.top, x, toolbarRc_.bottom};
-    x -= cw + s(8);
-
-    if (model_ && model_->multiFile()) {
-        for (int i = static_cast<int>(model_->sourceCount()) - 1; i >= 0; --i)
-            add(ChipKind::Source, i, widen(model_->source(static_cast<std::uint16_t>(i)).tag), fonts_.uiSmallBold);
-    }
-    add(ChipKind::Regex, 0, L".*", fonts_.mono);
+    totalRc_ = {x, headerRc_.top, x, headerRc_.bottom};   // the title ends before it
 }
 
 void MainWindow::paintTop(HDC dc, const RECT& client) {
@@ -3130,9 +3117,11 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     SelectObject(dc, fonts_.uiSmall);
     SetTextColor(dc, theme::pal().headerSub);
     DrawTextW(dc, sub.c_str(), -1, &t2, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-    if (model_) {
-        std::wstring tot = std::to_wstring(model_->size()) + L" entries";
-        DrawTextW(dc, tot.c_str(), -1, &totalRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+    if (view_) {
+        // "shown / total" of the filter, where the filter bar showed it
+        std::wstring cnt = countText();
+        SetTextColor(dc, regexError().empty() ? theme::pal().headerSub : theme::pal().errorText);
+        DrawTextW(dc, cnt.c_str(), -1, &countRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
     // Progress bar at the bottom edge of the header band
     if (loading()) {
@@ -3144,11 +3133,6 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
         theme::fillRect(dc, bar, theme::pal().headerBar);
     }
 
-    // Toolbar
-    theme::fillRect(dc, toolbarRc_, theme::pal().card);
-    RECT border{0, toolbarRc_.bottom, client.right, toolbarRc_.bottom + 1};
-    theme::fillRect(dc, border, theme::pal().border);
-
     // Search bar
     if (findVisible_) {
         theme::fillRect(dc, findRc_, theme::pal().card);
@@ -3158,13 +3142,6 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
         SelectObject(dc, touchMode_ ? fonts_.uiLarge : fonts_.ui);
         std::wstring st = findStatus();
         DrawTextW(dc, st.c_str(), -1, &findStatusRc_, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
-    }
-
-    if (view_) {
-        std::wstring cnt = countText();
-        SetTextColor(dc, regexError().empty() ? theme::pal().text2 : theme::pal().errorText);
-        SelectObject(dc, fonts_.uiSmall);
-        DrawTextW(dc, cnt.c_str(), -1, &countRc_, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
     }
 
     for (std::size_t i = 0; i < chips_.size(); ++i) {
@@ -3238,6 +3215,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             if (on) { fg = theme::pal().accent; bg = theme::pal().accentLight; br = theme::pal().accent; }
             break;
         }
+        case ChipKind::FindSave: text = L"\U0001F4BE"; break;
         case ChipKind::FindPrev: text = L"\u25B2"; break;
         case ChipKind::FindNext: text = L"\u25BC"; break;
         case ChipKind::FindClose: text = L"\u00D7"; br = theme::pal().card; break;
@@ -3298,6 +3276,7 @@ void MainWindow::onChip(const Chip& c) {
         findNext(c.kind == ChipKind::FindNext);
         if (findVisible_) SetFocus(findEdit_);
         break;
+    case ChipKind::FindSave: saveFindAsFilter(); break;
     case ChipKind::FindClose: hideFind(); break;
     }
 }
@@ -3313,7 +3292,6 @@ void MainWindow::setTheme(theme::Mode mode) {
 
 void MainWindow::applyTheme() {
     theme::applyTitleBar(hwnd_);
-    theme::applyEdit(search_);
     theme::applyEdit(findEdit_);
     theme::applyListView(list_, L"Explorer");
     sidebar_.applyTheme();
@@ -3395,7 +3373,6 @@ void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
     fonts_.create(dpi_);
     zoomFonts_.create(zoomDpi());
     SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(zoomFonts_.ui.get()), TRUE);
-    SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
     SendMessageW(findEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
     detail_.applyFonts();
     sidebar_.setFont(fonts_.ui);
@@ -3919,12 +3896,6 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         fonts_.create(dpi_);
         loadSettings();
         zoomFonts_.create(zoomDpi());
-        search_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
-                                  0, 0, 0, 0, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdSearch)), GetModuleHandleW(nullptr),
-                                  nullptr);
-        SendMessageW(search_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
-        SendMessageW(search_, EM_SETCUEBANNER, TRUE,
-                     reinterpret_cast<LPARAM>(L"Filter log\u2026 (Ctrl+Shift+F, Ctrl+R = regex)"));
         // Search bar: hidden until the Find button or Ctrl+F opens it
         findEdit_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 0, 0,
                                     hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdFind)),
@@ -3942,6 +3913,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 {ChipKind::FindWord, L"Whole word (Alt+W)"},
                 {ChipKind::FindRegex, L"Regular expression, ECMAScript syntax (Alt+R)"},
                 {ChipKind::FindOnly, L"Show only the rows with matches (Alt+L); ends when the search bar closes"},
+                {ChipKind::FindSave, L"Keep the search as a filter rule of this log; it appears in the sidebar (Ctrl+S)"},
                 {ChipKind::FindPrev, L"Previous match (Shift+Enter, Shift+F3)"},
                 {ChipKind::FindNext, L"Next match (Enter, F3)"},
                 {ChipKind::FindClose, L"Close (Esc, or the Find button)"},
@@ -4032,7 +4004,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         RECT rc;
         GetClientRect(hwnd_, &rc);
         // Double buffered: only the top area + splitter are painted by ourselves
-        int h = (findVisible_ ? findRc_.bottom : toolbarRc_.bottom) + 1;
+        int h = findVisible_ ? findRc_.bottom + 1 : headerRc_.bottom;
         HDC mem = CreateCompatibleDC(dc);
         HBITMAP bmp = CreateCompatibleBitmap(dc, std::max<LONG>(1, rc.right), std::max(1, h));
         auto ob = SelectObject(mem, bmp);
@@ -4101,8 +4073,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         break;
     }
     case WM_CTLCOLOREDIT:
-        if ((reinterpret_cast<HWND>(l) == search_ && !regexError().empty()) ||
-            (reinterpret_cast<HWND>(l) == findEdit_ && !findError_.empty())) {
+        if (reinterpret_cast<HWND>(l) == findEdit_ && !findError_.empty()) {
             HDC dc = reinterpret_cast<HDC>(w);
             if (theme::isDark()) SetTextColor(dc, theme::pal().text1);
             SetBkColor(dc, theme::pal().errorBg);
@@ -4150,19 +4121,11 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             SetTimer(hwnd_, kTimerFind, 150, nullptr);
             return 0;
         }
-        if (LOWORD(w) == kIdSearch && HIWORD(w) == EN_CHANGE) {
-            if (suppressSearch_) return 0;
-            SetTimer(hwnd_, kTimerSearch, 200, nullptr); // debounce as in the HTML viewer
-            return 0;
-        }
         switch (LOWORD(w)) {
         case IDM_FIND: showFind(); return 0;
         case IDM_FIND_NEXT: findNext(true); return 0;
         case IDM_FIND_PREV: findNext(false); return 0;
-        case IDM_FILTER:
-            SetFocus(search_);
-            SendMessageW(search_, EM_SETSEL, 0, -1);
-            return 0;
+        case IDM_FIND_SAVE: saveFindAsFilter(); return 0;
         case IDM_OPEN: openFileDialog(); return 0;
         case IDM_RELOAD:
             if (doc()) reloadDoc(*doc());
@@ -4186,7 +4149,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case IDM_REGEX:
-            if (GetFocus() == findEdit_) setFindOption(ChipKind::FindRegex);   // Ctrl+R in the search field: its regex
+            if (findVisible_) setFindOption(ChipKind::FindRegex);   // the regex of the search bar
             else if (view_) {
                 auto f = view_->filter();
                 f.regex = !f.regex;
@@ -4222,7 +4185,6 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         case IDM_ESCAPE:
             if (GetFocus() == findEdit_ || (findVisible_ && !detailOpen_ && GetFocus() == list_)) hideFind();
             else if (detailOpen_) closeDetail();
-            else if (GetFocus() == search_ && GetWindowTextLengthW(search_) > 0) SetWindowTextW(search_, L"");
             else SetFocus(list_);
             return 0;
         }
@@ -4237,22 +4199,6 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             KillTimer(hwnd_, kTimerFindCount);
             findCountPending_ = false;
             if (findVisible_ && findDirty_) countFind();
-            return 0;
-        }
-        if (w == kTimerSearch) {
-            KillTimer(hwnd_, kTimerSearch);
-            if (view_) {
-                int n = GetWindowTextLengthW(search_);
-                std::wstring t(static_cast<std::size_t>(n) + 1, L'\0');
-                GetWindowTextW(search_, t.data(), n + 1);
-                t.resize(static_cast<std::size_t>(n));
-                auto f = view_->filter();
-                std::string text = narrow(t);
-                if (text == f.search) return 0;
-                f.search = std::move(text);
-                applyFilter(std::move(f));
-                InvalidateRect(search_, nullptr, TRUE);
-            }
             return 0;
         }
         break;
@@ -4318,7 +4264,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         int hot = chipAt(p);
         if (hot != hotChip_) {
             hotChip_ = hot;
-            InvalidateRect(hwnd_, &toolbarRc_, FALSE);
+            InvalidateRect(hwnd_, &headerRc_, FALSE);
             InvalidateRect(hwnd_, &findRc_, FALSE);
             InvalidateRect(hwnd_, &sideCapRc_, FALSE);
             InvalidateRect(hwnd_, &statusRc_, FALSE);
@@ -4330,7 +4276,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSELEAVE:
         if (hotChip_ >= 0) {
             hotChip_ = -1;
-            InvalidateRect(hwnd_, &toolbarRc_, FALSE);
+            InvalidateRect(hwnd_, &headerRc_, FALSE);
             InvalidateRect(hwnd_, &findRc_, FALSE);
             InvalidateRect(hwnd_, &sideCapRc_, FALSE);
             InvalidateRect(hwnd_, &statusRc_, FALSE);

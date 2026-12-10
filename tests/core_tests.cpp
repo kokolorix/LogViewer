@@ -2024,6 +2024,29 @@ static void testTextSearch() {
     CHECK_EQ(d.view().size(), std::size_t(1));
     d.reset();
     CHECK(d.view().rowSearch() != nullptr);
+
+    // Saved as a filter rule (disk button): match case and whole word survive the text form
+    auto rule = FilterNode::text("Key", false);
+    rule.matchCase = true;
+    rule.wholeWord = true;
+    CHECK_EQ(serialize(rule), std::string("text \"Key\" case word"));
+    auto back = parseFilter(serialize(rule));
+    CHECK(back && *back == rule);
+    auto onlyWord = parseFilter("not regex \"x\" word");
+    CHECK(onlyWord && onlyWord->wholeWord && !onlyWord->matchCase && onlyWord->negate && onlyWord->regex);
+    CHECK(describe(rule).find("(Aa, W)") != std::string::npos);
+    FilterState fs;
+    fs.rules.push_back(FilterNode::text("hotkey"));
+    fs.rules.back().matchCase = true;
+    v.setFilter(fs);
+    CHECK_EQ(v.size(), std::size_t(1));
+    fs.rules.back().pattern = "HOTKEY";
+    v.setFilter(fs);
+    CHECK_EQ(v.size(), std::size_t(0));
+    fs.rules.back() = FilterNode::text("Clip");
+    fs.rules.back().wholeWord = true;
+    v.setFilter(fs);
+    CHECK_EQ(v.size(), std::size_t(0));
 }
 
 int main(int argc, char** argv) {

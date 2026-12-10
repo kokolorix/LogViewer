@@ -2,16 +2,17 @@
  * @file MainWindow.h
  * @brief Main window: header band, toolbar, sidebar, virtual table, detail pane.
  *
- * Header band (title, time span, level badges), filter bar (filter text,
- * regex, source chips, counters, live/pause), search bar (toggled by the Find
- * button: match case, whole word, regex, only matches, previous/next, "n of m"),
+ * Header band (title, time span, source chips, level badges, "shown / total",
+ * live/pause), search bar (toggled by the Find button: match case, whole word,
+ * regex, only matches, previous/next, "n of m", save as filter rule),
  * sidebar with the open logs and their filters, virtual table, detail pane.
  *
  * Filter and search are kept apart: the filter decides which rows the table
  * shows and belongs to the log (sidebar, history, copy and paste); the search
  * marks the matches in the cells and steps through their rows, as in
  * ClipWatch. Only "show only matches" (≡) hides rows by the search, and only
- * while the search bar is open (see lv::TextSearch).
+ * while the search bar is open (see lv::TextSearch). The disk button turns the
+ * search into a lasting filter rule of the log.
  *
  * Every open log (Doc) has its own model, view and Watcher thread and keeps
  * filter, sort order, selection and scroll position. The table always shows
@@ -63,7 +64,7 @@ public:
 private:
     /// Kind of a clickable chip in the header band or search bar.
     enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update,
-                          FindCase, FindWord, FindRegex, FindOnly, FindPrev, FindNext, FindClose };
+                          FindCase, FindWord, FindRegex, FindOnly, FindPrev, FindNext, FindSave, FindClose };
     /// A chip as laid out by layoutChips(): rectangle and what it stands for.
     struct Chip {
         RECT rc;
@@ -116,7 +117,7 @@ private:
     void reloadDoc(Doc& d);
     void closeDoc(unsigned id);
     void activateDoc(unsigned id);
-    void showActiveDoc();                   ///< Switches table, header and search field to the active log.
+    void showActiveDoc();                   ///< Switches table and header to the active log.
     void bindActive();                      ///< Sets model_/view_ to those of the active log.
     /// WM_APP_BATCH: applies a batch to its log; throttles table updates while loading.
     void onBatch(BatchMsg* msg);
@@ -134,7 +135,6 @@ private:
     bool loading() const;
     static bool loading(const Doc& d);
     void updateTaskbarProgress();
-    void syncSearchBox();
     bool paused() const { return doc() && doc()->paused; }
     const std::string& regexError() const { return doc() ? doc()->regexError() : kNoError; }
     void toggleLevel(lv::Level l);
@@ -153,6 +153,7 @@ private:
     void markFindDirty();                ///< The view changed: count the matches again (soon).
     void countFind();                    ///< Rows of the active view with a match (#findRows_).
     void findNext(bool forward);         ///< Selects the next / previous row with a match.
+    void saveFindAsFilter();             ///< Disk button: the search as a filter rule of the active log.
     std::wstring findStatus() const;     ///< "3 of 12", "No results", the regex error.
     void layoutFind(int width);          ///< Places the field and the chips of the search bar.
     static LRESULT CALLBACK findEditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref);
@@ -221,7 +222,7 @@ private:
     /// Can a double-click / Enter edit this node (search text or value list)?
     bool canEditSidebarNode(const SidebarRef& ref);
     /**
-     * Double-click / Enter on a filter: the search field for the quick search,
+     * Double-click / Enter on a filter (not the quick search text, which has no field):
      * the value popup for value lists (quick filter or rule), in-place editing
      * of the text for text rules.
      */
@@ -376,7 +377,6 @@ private:
     int wheelZoom_ = 0;        ///< accumulated Ctrl+mouse wheel delta
     RECT zoomRc_{};            ///< zoom display in the status bar
     HWND list_ = nullptr;
-    HWND search_ = nullptr;   ///< The filter field (filter bar).
     HWND findEdit_ = nullptr; ///< The field of the search bar.
     HWND findTips_ = nullptr; ///< Tooltips of the search bar chips.
     bool findVisible_ = false;
@@ -392,7 +392,6 @@ private:
     Sidebar sidebar_;
     bool sidebarVisible_ = true;
     int sidebarWidth96_ = 260;
-    bool suppressSearch_ = false;
     std::optional<SidebarRef> pendingToggle_;      ///< checkbox clicked, evaluated via a posted message
     std::optional<SidebarRef> pendingDelete_;
     std::optional<std::size_t> pendingRecent_;
@@ -427,7 +426,7 @@ private:
     std::vector<Chip> chips_;
     std::wstring chipsSig_;               ///< chipSignature() at the last layoutChips()
     RECT findRc_{}, findStatusRc_{};      ///< Search bar (empty when closed) and its counter.
-    RECT headerRc_{}, toolbarRc_{}, splitRc_{}, countRc_{}, totalRc_{}, sideCapRc_{}, sideSplitRc_{};
+    RECT headerRc_{}, splitRc_{}, countRc_{}, totalRc_{}, sideCapRc_{}, sideSplitRc_{};
     int hotChip_ = -1;
     Drag drag_ = Drag::None;
     int dragOffset_ = 0;

@@ -106,6 +106,8 @@ void write(std::string& out, const FilterNode& n) {
         if (n.negate) out += "not ";
         out += n.regex ? "regex " : "text ";
         quote(out, n.pattern);
+        if (n.matchCase) out += " case";
+        if (n.wholeWord) out += " word";
         break;
     case FilterNode::Kind::Values: {
         out += filterColumnKey(n.column);
@@ -228,7 +230,12 @@ private:
         std::string id = ident();
         std::optional<FilterNode> n;
         if (id == "text" || id == "regex") {
-            if (auto s = str()) n = FilterNode::text(std::move(*s), id == "regex", negate);
+            if (auto s = str()) {
+                n = FilterNode::text(std::move(*s), id == "regex", negate);
+                // Optional options of the search bar, in this order
+                if (keyword("case")) n->matchCase = true;
+                if (keyword("word")) n->wholeWord = true;
+            }
         } else if (id == "and" || id == "or") {
             if (expect('(')) {
                 std::vector<FilterNode> kids;
@@ -298,10 +305,15 @@ std::vector<FilterNode>* siblingsOf(std::vector<FilterNode>& rules, const Filter
 
 std::string describe(const FilterNode& n) {
     switch (n.kind) {
-    case FilterNode::Kind::Text:
-        if (n.regex) return std::string(n.negate ? "Not regex /" : "Regex /") + clip(n.pattern, 60) + "/";
+    case FilterNode::Kind::Text: {
+        std::string opts;
+        if (n.matchCase) opts += "Aa";
+        if (n.wholeWord) opts += opts.empty() ? "W" : ", W";
+        if (!opts.empty()) opts = " (" + opts + ")";
+        if (n.regex) return std::string(n.negate ? "Not regex /" : "Regex /") + clip(n.pattern, 60) + "/" + opts;
         return std::string(n.negate ? "Text doesn't contain \xE2\x80\x9C" : "Text contains \xE2\x80\x9C") +
-               clip(n.pattern, 60) + "\xE2\x80\x9D";
+               clip(n.pattern, 60) + "\xE2\x80\x9D" + opts;
+    }
     case FilterNode::Kind::Values: {
         std::string s(columnLabel(n.column));
         s += n.negate ? " \xE2\x88\x89 {" : " \xE2\x88\x88 {"; // ∉ / ∈

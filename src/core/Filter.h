@@ -8,7 +8,7 @@
  *
  * A filter can be serialised as text, e.g.
  * @code
- * and(level not in ["TRACE"], or(text "hotkey", regex "clip(board)?"))
+ * and(level not in ["TRACE"], or(text "hotkey", regex "clip(board)?", text "Key" case word))
  * @endcode
  * Text was chosen over a binary or JSON format because it goes through the
  * clipboard: copy filters from one log and paste them into another, mail
@@ -58,6 +58,8 @@ struct FilterNode {
     ///@{
     std::string pattern;
     bool regex = false;
+    bool matchCase = false;   ///< Upper and lower case differ (text form: suffix "case").
+    bool wholeWord = false;   ///< Only whole words (text form: suffix "word"); see TextSearch.
     ///@}
 
     /// @name Kind::Values

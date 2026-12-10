@@ -124,8 +124,8 @@ eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur fü
 
 | Taste / Aktion | Wirkung |
 |---|---|
-| Find (Werkzeugleiste), Strg+F | Suchleiste öffnen; ein erneuter Klick auf **Find** klappt sie wieder zu (ebenso Esc oder ×). Die Suche **filtert nicht**: sie markiert die Treffer in den Zellen und springt von Zeile zu Zeile (Enter/F3 vor, Umschalt+Enter/Umschalt+F3 zurück, ▲ ▼), Zähler „3 of 12“. Schalter wie in ClipWatch: **Aa** Groß/Klein (Alt+C), **W** ganzes Wort (Alt+W), **.\*** Regex (Alt+R), **≡** nur Zeilen mit Treffern zeigen (Alt+L, endet mit dem Schließen der Suchleiste). Im Touch-Modus ist die Leiste größer |
-| Filterfeld, Strg+Umschalt+F / Strg+R | Textfilter fokussieren / Regex an-aus. Der Filter bestimmt, welche Zeilen die Tabelle zeigt, und gehört zum Log (Seitenleiste, Verlauf, Kopieren/Einfügen) |
+| Find (Werkzeugleiste), Strg+F | Suchleiste öffnen; ein erneuter Klick auf **Find** klappt sie wieder zu (ebenso Esc oder ×). Die Suche **filtert nicht**: sie markiert die Treffer in den Zellen und springt von Zeile zu Zeile (Enter/F3 vor, Umschalt+Enter/Umschalt+F3 zurück, ▲ ▼), Zähler „3 of 12“. Schalter wie in ClipWatch: **Aa** Groß/Klein (Alt+C), **W** ganzes Wort (Alt+W), **.\*** Regex (Alt+R, Strg+R), **≡** nur Zeilen mit Treffern zeigen (Alt+L, endet mit dem Schließen der Suchleiste). Im Touch-Modus ist die Leiste größer |
+| 💾 in der Suchleiste, Strg+S | Die aktuelle Suche (mit Aa, W, .\*) als dauerhaften Filter an das Log hängen; sie erscheint als Regel im Baum der Seitenleiste und lässt sich dort wie jede Regel abschalten, negieren, kombinieren und löschen. Eine eigene Filterleiste gibt es nicht mehr: **Live/Pause** und der Zähler „angezeigt / gesamt“ stehen im blauen Kopf |
 | Klick auf Zeile, Enter, Strg+D | Detailbereich (Esc oder ✕ schließt) |
 | F1 / Systemmenü „About LogViewer" | Version, Build-Zeit, Commit (Copy-Knopf, Tooltip mit vollem Hash und Branch), alle Tastenkürzel nach Gruppen, „Updates…" |
 | ↑ / ↓ | navigieren, Detail folgt |

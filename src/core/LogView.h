@@ -296,6 +296,7 @@ private:
         bool negate = false;
         Combine op = Combine::And;
         std::unique_ptr<TextMatcher> matcher;
+        std::shared_ptr<const TextSearch> search;   ///< Instead of #matcher with match case / whole word.
         FilterColumn column = FilterColumn::Level;
         const std::set<std::string>* values = nullptr;   ///< Points into filter_.rules.
         /// Id -> in values. Re-resolved on every rebuild/append, because new values get new ids while tailing.
@@ -307,7 +308,7 @@ private:
     /// Maps the values of Values nodes to ids of the current pools.
     void resolve(Compiled& c) const;
     /// Evaluates a compiled rule for one entry (with short-circuit AND/OR).
-    static bool eval(const Compiled& c, const LogEntry& e);
+    bool eval(const Compiled& c, const LogEntry& e) const;
 
     /// Exclusion lists, search and rules: is @p e visible?
     bool accept(const LogEntry& e) const;

@@ -167,12 +167,17 @@ std::optional<LogView::Compiled> LogView::compile(const FilterNode& n, std::stri
     switch (n.kind) {
     case FilterNode::Kind::Text: {
         std::string err;
-        c.matcher = makeMatcher(n.pattern, n.regex, err);
+        if (n.matchCase || n.wholeWord) {
+            // Options of the search bar: the lower-case search text is not enough
+            c.search = TextSearch::make(n.pattern, SearchOptions{n.matchCase, n.wholeWord, n.regex}, err);
+        } else {
+            c.matcher = makeMatcher(n.pattern, n.regex, err);
+        }
         if (!err.empty()) {
             if (error.empty()) error = err;
             return std::nullopt;     // an invalid regex does not filter (like the search field)
         }
-        if (!c.matcher) return std::nullopt; // empty text
+        if (!c.matcher && !c.search) return std::nullopt; // empty text
         break;
     }
     case FilterNode::Kind::Values:
@@ -199,11 +204,11 @@ void LogView::resolve(Compiled& c) const {
     for (auto& k : c.children) resolve(k);
 }
 
-bool LogView::eval(const Compiled& c, const LogEntry& e) {
+bool LogView::eval(const Compiled& c, const LogEntry& e) const {
     bool r = true;
     switch (c.kind) {
     case FilterNode::Kind::Text:
-        r = c.matcher->matches(e.search);
+        r = c.search ? c.search->matches(e, model_) : c.matcher->matches(e.search);
         break;
     case FilterNode::Kind::Values: {
         auto id = e.ids[static_cast<std::size_t>(c.column)];
