@@ -61,6 +61,7 @@ bool isLogNode(const SidebarRef& r) {
 }
 constexpr UINT_PTR kTimerFind = 2;        // search field typed: search after a short pause
 constexpr UINT_PTR kTimerFindCount = 3;   // view changed: count the matches again
+constexpr UINT_PTR kTimerZoomMenu = 4;    // click on the zoom field: its menu, unless a double click follows
 constexpr UINT_PTR kTimerDragScroll = 0x5E1;   // on the ListView: auto-scroll while dragging a selection
 constexpr UINT_PTR kListSubclass = 1;
 constexpr UINT_PTR kHeaderSubclass = 2;   // on the column header (touch mode)
@@ -1855,16 +1856,25 @@ void MainWindow::paintStatus(HDC target) {
     theme::fillRect(dc, line, theme::pal().border);
     SetBkMode(dc, TRANSPARENT);
 
-    // right: zoom (click: reset)
-    SelectObject(dc, fonts_.uiSmall);
+    // Right: the zoom field (click: menu, double click: 100 %). In touch mode in the
+    // larger font, as the search bar; its target spans the whole height and the padding.
+    const int pad = s(touchMode_ ? 16 : 12);
+    SelectObject(dc, touchMode_ ? fonts_.uiLarge : fonts_.uiSmall);
     const std::wstring zoomText = L"Zoom " + std::to_wstring(zoom_) + L"%";
     SIZE zsz{};
     GetTextExtentPoint32W(dc, zoomText.c_str(), static_cast<int>(zoomText.size()), &zsz);
-    zoomRc_ = {statusRc_.right - s(12) - zsz.cx, statusRc_.top + 1, statusRc_.right - s(12), statusRc_.bottom};
+    zoomRc_ = {statusRc_.right - 2 * pad - zsz.cx, statusRc_.top + 1, statusRc_.right, statusRc_.bottom};
+    if (hotZoom_) theme::fillRect(dc, zoomRc_, theme::pal().hoverStrong);
+    RECT zt{zoomRc_.left + pad, zoomRc_.top, zoomRc_.right - pad, zoomRc_.bottom};
+    // Dimmed at 100 %: nothing to reset
     SetTextColor(dc, zoom_ == 100 ? theme::pal().text2 : theme::pal().text1);
-    DrawTextW(dc, zoomText.c_str(), -1, &zoomRc_, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    DrawTextW(dc, zoomText.c_str(), -1, &zt, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    const int inset = s(touchMode_ ? 8 : 5);
+    RECT sepRc{zoomRc_.left, statusRc_.top + inset, zoomRc_.left + 1, statusRc_.bottom - inset};
+    theme::fillRect(dc, sepRc, theme::pal().border);
 
-    const int textRight = zoomRc_.left - s(24);
+    const int textRight = zoomRc_.left - pad;
+    SelectObject(dc, touchMode_ ? fonts_.ui : fonts_.uiSmall);
     SetTextColor(dc, theme::pal().text2);
     RECT tr{statusRc_.left + s(12), statusRc_.top + 1, textRight, statusRc_.bottom};
     const std::wstring text = statusText();
@@ -3012,7 +3022,7 @@ void MainWindow::layout() {
     findRc_ = findVisible_ ? RECT{0, headerRc_.bottom, rc.right, headerRc_.bottom + findH} : RECT{};
     const int top = findVisible_ ? findRc_.bottom + 1 : headerRc_.bottom;
     // Status bar at the bottom over the full width
-    statusRc_ = {0, std::max<LONG>(top, rc.bottom - s(26)), rc.right, rc.bottom};
+    statusRc_ = {0, std::max<LONG>(top, rc.bottom - s(touchMode_ ? 40 : 26)), rc.right, rc.bottom};
     rc.bottom = statusRc_.top;
 
     HDC dc = GetDC(hwnd_);
@@ -3844,6 +3854,35 @@ void MainWindow::setZoom(int percent) {
     InvalidateRect(hwnd_, &statusRc_, FALSE);
 }
 
+void MainWindow::showZoomMenu() {
+    // As in ClipWatch: zoom in/out, then fixed factors; the current one checked
+    static constexpr int kPercents[] = {50, 75, 100, 150, 200};
+    constexpr UINT kZoomIn = 1, kZoomOut = 2, kFactorBase = 100;   // + the percent
+    HMENU m = CreatePopupMenu();
+    if (!m) return;
+    const int first = kZoomSteps[0], last = kZoomSteps[std::size(kZoomSteps) - 1];
+    AppendMenuW(m, MF_STRING | (zoom_ < last ? MF_ENABLED : MF_GRAYED), kZoomIn, L"Zoom &in\tCtrl++");
+    AppendMenuW(m, MF_STRING | (zoom_ > first ? MF_ENABLED : MF_GRAYED), kZoomOut, L"Zoom &out\tCtrl+-");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    for (int percent : kPercents) {
+        std::wstring text = L"&" + std::to_wstring(percent) + L"%";
+        if (percent == 100) text += L"\tCtrl+0";
+        AppendMenuW(m, MF_STRING, kFactorBase + static_cast<UINT>(percent), text.c_str());
+        if (percent == zoom_)
+            CheckMenuRadioItem(m, kFactorBase + kPercents[0], kFactorBase + kPercents[std::size(kPercents) - 1],
+                               kFactorBase + static_cast<UINT>(percent), MF_BYCOMMAND);
+    }
+    // Above the field, right-aligned with it (it sits at the right edge of the window)
+    POINT pt{zoomRc_.right, zoomRc_.top};
+    ClientToScreen(hwnd_, &pt);
+    const UINT cmd = static_cast<UINT>(TrackPopupMenu(
+        m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_LEFTBUTTON, pt.x, pt.y, 0, hwnd_,
+        nullptr));
+    DestroyMenu(m);
+    if (cmd == kZoomIn || cmd == kZoomOut) zoomStep(cmd == kZoomIn ? 1 : -1);
+    else if (cmd > kFactorBase) setZoom(static_cast<int>(cmd - kFactorBase));
+}
+
 // ============================================================ Actions ==
 
 void MainWindow::copySelection(bool invertHeader, bool table) {
@@ -4337,6 +4376,11 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             updateFind(true);
             return 0;
         }
+        if (w == kTimerZoomMenu) {
+            KillTimer(hwnd_, kTimerZoomMenu);
+            showZoomMenu();
+            return 0;
+        }
         if (w == kTimerFindCount) {
             KillTimer(hwnd_, kTimerFindCount);
             findCountPending_ = false;
@@ -4403,6 +4447,12 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             dragSplitter(p);
             return 0;
         }
+        if (const bool hz = PtInRect(&zoomRc_, p) != FALSE; hz != hotZoom_) {
+            hotZoom_ = hz;
+            InvalidateRect(hwnd_, &statusRc_, FALSE);
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
+            TrackMouseEvent(&tme);
+        }
         int hot = chipAt(p);
         if (hot != hotChip_) {
             hotChip_ = hot;
@@ -4416,6 +4466,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSELEAVE:
+        if (hotZoom_) {
+            hotZoom_ = false;
+            InvalidateRect(hwnd_, &statusRc_, FALSE);
+        }
         if (hotChip_ >= 0) {
             hotChip_ = -1;
             InvalidateRect(hwnd_, &headerRc_, FALSE);
@@ -4434,10 +4488,21 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         break;
+    case WM_LBUTTONDBLCLK: {
+        // Double click on the zoom field: back to 100 % instead of its menu
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (PtInRect(&zoomRc_, p)) {
+            KillTimer(hwnd_, kTimerZoomMenu);
+            setZoom(100);
+            return 0;
+        }
+        break;
+    }
     case WM_LBUTTONDOWN: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         if (PtInRect(&zoomRc_, p)) {
-            setZoom(100);
+            // The menu only once no double click follows: an open menu would swallow the second click
+            SetTimer(hwnd_, kTimerZoomMenu, GetDoubleClickTime(), nullptr);
             return 0;
         }
         // The splitters are 5 px wide; a finger gets a wider target (see also touchGrab)
@@ -4496,6 +4561,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         SetFocus(lastFocus_ && IsWindow(lastFocus_) && IsChild(hwnd_, lastFocus_) ? lastFocus_ : list_);
         return 0;
     case WM_DESTROY:
+        KillTimer(hwnd_, kTimerZoomMenu);
         dnd::revokeTarget(sidebar_.hwnd());
         updater::stop();
         saveSettings();
