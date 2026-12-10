@@ -64,7 +64,7 @@ public:
 private:
     /// Kind of a clickable chip in the header band or search bar.
     enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update,
-                          FindCase, FindWord, FindRegex, FindOnly, FindPrev, FindNext, FindSave, FindClose };
+                          FindCase, FindWord, FindRegex, FindOnly, FindPrev, FindNext, FindSave, FindClone, FindClose };
     /// A chip as laid out by layoutChips(): rectangle and what it stands for.
     struct Chip {
         RECT rc;
@@ -153,8 +153,16 @@ private:
     void markFindDirty();                ///< The view changed: count the matches again (soon).
     void countFind();                    ///< Rows of the active view with a match (#findRows_).
     void findNext(bool forward);         ///< Selects the next / previous row with a match.
-    void saveFindAsFilter();             ///< Disk button: the search as a filter rule of the active log.
-    std::wstring findStatus() const;     ///< "3 of 12", "No results", the regex error.
+    /**
+     * Disk button: the search as a filter rule of the active log. While a rule
+     * is edited in the search bar (#findTarget_) it replaces that rule; with
+     * @p asNew (clone button) it is always added as a new one.
+     */
+    void saveFindAsFilter(bool asNew = false);
+    /// Sidebar menu "Edit in search bar": loads a text rule (or the quick search text) into the search bar.
+    void editInFind(const SidebarRef& ref);
+    std::wstring findStatus() const;     ///< findStatusOfMatches(), with "Editing filter" while a rule is edited.
+    std::wstring findStatusOfMatches() const;   ///< "3 of 12", "No results", the regex error.
     void layoutFind(int width);          ///< Places the field and the chips of the search bar.
     static LRESULT CALLBACK findEditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref);
     bool levelExcluded(lv::Level l) const;
@@ -387,6 +395,14 @@ private:
     std::vector<std::uint32_t> findRows_;         ///< Rows of the active view with a match, ascending.
     bool findDirty_ = true;                       ///< #findRows_ is out of date.
     bool findCountPending_ = false;               ///< The timer for countFind() runs.
+    /// The filter being edited in the search bar ("Edit in search bar"); the disk button writes it back.
+    struct FindTarget {
+        unsigned doc = 0;
+        bool quick = false;            ///< The quick search text of the log (becomes a rule when saved).
+        lv::FilterPath path;           ///< The rule, if not #quick.
+        lv::FilterNode original;       ///< As it was loaded / last saved, to find it again if the path moved.
+    };
+    std::optional<FindTarget> findTarget_;
     HWND popup_ = nullptr;
     HWND lastFocus_ = nullptr;
     Sidebar sidebar_;

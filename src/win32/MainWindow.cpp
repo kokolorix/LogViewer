@@ -488,6 +488,7 @@ void MainWindow::bindActive() {
 void MainWindow::showActiveDoc() {
     if (popup_) DestroyWindow(popup_);
     setupColumns();            // file column only for merged logs
+    if (findTarget_ && (!doc() || doc()->id() != findTarget_->doc)) findTarget_.reset();   // edited rule belongs to another log
     if (Doc* d = doc()) {
         // A log opened while "only matches" is on gets it too
         d->setRowSearch(findVisible_ && findOnly_ ? find_ : nullptr);
@@ -704,6 +705,7 @@ void MainWindow::showFind() {
 void MainWindow::hideFind() {
     if (!findVisible_) return;
     findVisible_ = false;
+    findTarget_.reset();   // closing ends the editing; the rule stays as last saved
     KillTimer(hwnd_, kTimerFind);
     ShowWindow(findEdit_, SW_HIDE);
     applyRowSearch();   // "only matches" ends with the bar
@@ -816,7 +818,7 @@ void MainWindow::findNext(bool forward) {
     InvalidateRect(hwnd_, &findRc_, FALSE);
 }
 
-void MainWindow::saveFindAsFilter() {
+void MainWindow::saveFindAsFilter(bool asNew) {
     Doc* d = doc();
     if (!findVisible_ || !find_ || !d) {
         MessageBeep(MB_OK);   // nothing to keep: bar closed, field empty or invalid regex
@@ -827,12 +829,39 @@ void MainWindow::saveFindAsFilter() {
     rule.matchCase = findOpts_.matchCase;
     rule.wholeWord = findOpts_.wholeWord;
     lv::FilterState f = d->view().filter();
-    if (std::find(f.rules.begin(), f.rules.end(), rule) == f.rules.end()) f.rules.push_back(rule);
-    const auto index = static_cast<std::size_t>(std::find(f.rules.begin(), f.rules.end(), rule) - f.rules.begin());
+    lv::FilterPath path;
+    FindTarget* t = findTarget_ && findTarget_->doc == d->id() && !asNew ? &*findTarget_ : nullptr;
+    lv::FilterNode* old = nullptr;
+    if (t && !t->quick) {
+        // The rule loaded into the bar; drag and drop may have moved it, then look for it at the top level
+        old = lv::nodeAt(f.rules, t->path);
+        if (!old || *old != t->original) {
+            old = nullptr;
+            for (std::size_t i = 0; i < f.rules.size() && !old; ++i)
+                if (f.rules[i] == t->original) {
+                    old = &f.rules[i];
+                    t->path = {i};
+                }
+        }
+    }
+    if (old) {
+        // Write back: NOT and on/off stay as they were in the tree
+        rule.negate = old->negate;
+        rule.enabled = old->enabled;
+        *old = rule;
+        path = t->path;
+    } else {
+        if (t && t->quick && f.search == t->original.pattern) f.search.clear();   // the quick text becomes the rule
+        auto it = std::find(f.rules.begin(), f.rules.end(), rule);
+        if (it == f.rules.end()) it = f.rules.insert(f.rules.end(), rule);
+        path = {static_cast<std::size_t>(it - f.rules.begin())};
+    }
+    // From now on the bar edits the saved rule (also after cloning)
+    findTarget_ = FindTarget{d->id(), false, path, *lv::nodeAt(f.rules, path)};
     SidebarRef ref;
     ref.kind = SidebarRef::Kind::Rule;
     ref.doc = d->id();
-    ref.path = {index};
+    ref.path = path;
     if (!sidebarVisible_) setSidebarVisible(true);   // show where it went
     // Now the filter does what ≡ did: switch it off, the bar keeps marking
     if (findOnly_) {
@@ -840,10 +869,45 @@ void MainWindow::saveFindAsFilter() {
         applyRowSearch();
     }
     applyFilter(std::move(f), ref);
+    layout();   // the clone button appears
     if (findVisible_) SetFocus(findEdit_);
 }
 
+void MainWindow::editInFind(const SidebarRef& ref) {
+    activateDoc(ref.doc);
+    Doc* d = doc();
+    if (!d || d->id() != ref.doc) return;
+    const auto& f = d->view().filter();
+    FindTarget t;
+    t.doc = d->id();
+    if (ref.kind == SidebarRef::Kind::Quick && ref.quick.search) {
+        t.quick = true;
+        t.original = lv::FilterNode::text(f.search, f.regex);
+    } else if (const auto* n = ref.kind == SidebarRef::Kind::Rule ? lv::nodeAt(f.rules, ref.path) : nullptr;
+               n && n->kind == lv::FilterNode::Kind::Text) {
+        t.path = ref.path;
+        t.original = *n;
+    } else {
+        return;
+    }
+    findOpts_ = {t.original.matchCase, t.original.wholeWord, t.original.regex};
+    findOnly_ = false;
+    findTarget_ = t;
+    showFind();
+    SetWindowTextW(findEdit_, widen(t.original.pattern).c_str());   // searches via EN_CHANGE
+    KillTimer(hwnd_, kTimerFind);
+    updateFind(true);
+    SendMessageW(findEdit_, EM_SETSEL, 0, -1);
+    layout();
+}
+
 std::wstring MainWindow::findStatus() const {
+    std::wstring st = findStatusOfMatches();
+    if (!findTarget_) return st;
+    return st.empty() ? L"Editing filter" : L"Editing filter \u00B7 " + st;
+}
+
+std::wstring MainWindow::findStatusOfMatches() const {
     if (!findError_.empty()) return widen(findError_);
     if (GetWindowTextLengthW(findEdit_) == 0) return {};
     if (findRows_.empty()) return L"No results";
@@ -890,6 +954,11 @@ void MainWindow::layoutFind(int width) {
     for (ChipKind k : kinds) {
         chips_.push_back({{x, y, x + eh, y + eh}, k, 0});
         x += eh + gap;
+        if (k == ChipKind::FindSave && findTarget_) {
+            // Editing a rule: the clone button saves as a new rule instead
+            chips_.push_back({{x, y, x + eh, y + eh}, ChipKind::FindClone, 0});
+            x += eh + gap;
+        }
         if (k == ChipKind::FindSave) x += gap * 2;   // the options apart from the arrows
     }
     const int closeX = std::max(x, width - s(14) - eh);
@@ -2694,7 +2763,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     enum {
         MOpen = 1, MToggle, MNegate, MCopy, MPasteAdd, MPasteAnd, MPasteOr, MNextAnd, MNextOr, MSwitchOp, MUngroup,
         MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClearView, MShowAll, MClose, MSplit,
-        MFileSplitOff, MFileRemove,
+        MFileSplitOff, MFileRemove, MEditFind,
     };
     HMENU m = CreatePopupMenu();
     if (!ref) {
@@ -2774,6 +2843,10 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         const bool enabled = node ? node->enabled : true;
         // Column quick filters are exclusion lists, hence negated
         const bool negated = node ? node->negate : !ref->quick.search;
+        if ((node && node->kind == lv::FilterNode::Kind::Text) || (!node && ref->quick.search)) {
+            AppendMenuW(m, MF_STRING, MEditFind, L"Edit in search bar");
+            AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        }
         AppendMenuW(m, MF_STRING | (enabled ? MF_CHECKED : 0), MToggle, L"Enabled\tSpace");
         AppendMenuW(m, MF_STRING | (negated ? MF_CHECKED : 0), MNegate, L"Negate (NOT)");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -2818,6 +2891,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     };
     switch (cmd) {
     case MToggle: onSidebarToggle(r); break;
+    case MEditFind: editInFind(r); break;
     case MNegate: onNode([](lv::FilterNode& n) { n.negate = !n.negate; return true; }); break;
     case MCopy:
     case MCopyAll: copyFilter(r); break;
@@ -3216,6 +3290,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             break;
         }
         case ChipKind::FindSave: text = L"\U0001F4BE"; break;
+        case ChipKind::FindClone: text = L"\u29C9"; break;
         case ChipKind::FindPrev: text = L"\u25B2"; break;
         case ChipKind::FindNext: text = L"\u25BC"; break;
         case ChipKind::FindClose: text = L"\u00D7"; br = theme::pal().card; break;
@@ -3277,6 +3352,7 @@ void MainWindow::onChip(const Chip& c) {
         if (findVisible_) SetFocus(findEdit_);
         break;
     case ChipKind::FindSave: saveFindAsFilter(); break;
+    case ChipKind::FindClone: saveFindAsFilter(true); break;
     case ChipKind::FindClose: hideFind(); break;
     }
 }
@@ -3913,7 +3989,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 {ChipKind::FindWord, L"Whole word (Alt+W)"},
                 {ChipKind::FindRegex, L"Regular expression, ECMAScript syntax (Alt+R)"},
                 {ChipKind::FindOnly, L"Show only the rows with matches (Alt+L); ends when the search bar closes"},
-                {ChipKind::FindSave, L"Keep the search as a filter rule of this log; it appears in the sidebar (Ctrl+S)"},
+                {ChipKind::FindSave, L"Save: into the filter being edited, otherwise as a new filter rule of this log (Ctrl+S)"},
+                {ChipKind::FindClone, L"Clone: save as a new filter rule; the edited one stays as it was"},
                 {ChipKind::FindPrev, L"Previous match (Shift+Enter, Shift+F3)"},
                 {ChipKind::FindNext, L"Next match (Enter, F3)"},
                 {ChipKind::FindClose, L"Close (Esc, or the Find button)"},
