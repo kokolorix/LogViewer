@@ -31,6 +31,7 @@
 
 #include "DetailPane.h"
 #include "FilterPopup.h"
+#include "SettingsPage.h"
 #include "Sidebar.h"
 #include "Theme.h"
 #include "Toolbar.h"
@@ -375,6 +376,18 @@ private:
     void openFileDialog(Open mode = Open::Separate);
     void openLocation(const std::string& file, int line);
     void openSourceOf(std::uint32_t entry);
+    /// File and line of the caret row in the active log (its own file in a merged log), else its first file.
+    std::optional<std::pair<std::filesystem::path, int>> currentLogLocation() const;
+    /// Opens a file of a log in the editor (see Editor.h); @p line 0: the beginning.
+    void openLogInEditor(const std::filesystem::path& file, int line);
+    /// Shows the files of log @p docId (or only file @p file of it) in Explorer, selected.
+    void showLogInFolder(unsigned docId, std::optional<std::size_t> file = std::nullopt);
+    void chooseEditor();    ///< Editor settings dialog.
+
+    // --- Settings page (see SettingsPage.h) ---
+    void showSettings();
+    std::vector<settings::Group> settingsModel() const;
+    void onSettingsCard(int id, int option);
     void loadSettings();
     void saveSettings();
 
@@ -478,6 +491,7 @@ private:
     bool copyHeader_ = false;            ///< setting: copy column headers too
     RECT statusRc_{};
     Toolbar toolbar_;
+    HWND settingsPage_ = nullptr;        ///< The settings page while it is open.
     HMENU themeMenu_ = nullptr;          ///< Theme submenu of the system menu (owned by it).
     bool toolbarLabels_ = true;          ///< setting: labels next to the icons
     TouchSetting touchSetting_ = TouchSetting::Auto;
