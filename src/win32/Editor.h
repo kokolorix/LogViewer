@@ -14,7 +14,8 @@
  *  2. the environment variable @c LOGVIEWER_EDITOR (the older way, kept);
  *  3. VS Code (@c code -g "{file}:{line}").
  *
- * If the command fails (not found, exit code != 0), the file is opened with
+ * If the program of the command is not found (cmd.exe exit code 9009, 2 or 3;
+ * other exit codes count as success, devenv /Edit returns such), the file is opened with
  * the program Windows associates with it, Notepad as the last resort. Used
  * for source locations (detail pane, double-click) and for the log files
  * themselves.

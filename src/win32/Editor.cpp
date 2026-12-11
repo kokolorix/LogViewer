@@ -47,6 +47,12 @@ std::wstring envCommand() {
 
 std::wstring quoted(const std::wstring& s) { return L"\"" + s + L"\""; }
 
+/// Exit codes of cmd.exe when the program of the command does not exist.
+bool commandNotFound(DWORD code) {
+    return code == 9009            // "... is not recognized as an internal or external command"
+           || code == ERROR_PATH_NOT_FOUND || code == ERROR_FILE_NOT_FOUND;
+}
+
 /// Opens @p file with the program Windows associates with it, Notepad as the last resort.
 void openAssociated(const std::wstring& file) {
     auto r = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
@@ -269,11 +275,14 @@ void open(HWND owner, const std::filesystem::path& file, int line) {
         if (CreateProcessW(app.empty() ? nullptr : app.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
                            nullptr, nullptr, &si, &pi)) {
             // Still running after 10 s: a GUI editor that cmd waits for; it started, so no fallback.
+            // Only "program not found" counts as failure: editors such as devenv /Edit
+            // return other codes although they opened the file, and a second editor
+            // on top of the first one is worse than none.
             if (WaitForSingleObject(pi.hProcess, 10000) == WAIT_TIMEOUT) {
                 ok = true;
             } else {
-                DWORD code = 1;
-                ok = GetExitCodeProcess(pi.hProcess, &code) && code == 0;
+                DWORD code = 0;
+                ok = !GetExitCodeProcess(pi.hProcess, &code) || !commandNotFound(code);
             }
             CloseHandle(pi.hProcess);
             CloseHandle(pi.hThread);
