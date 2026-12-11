@@ -94,6 +94,27 @@ bool splitLocation(std::string_view loc, std::string& file, int& line) {
     return true;
 }
 
+std::string findInCallstack(std::string_view file, std::string_view callstack) {
+    file = trim(file);
+    if (file.empty()) return {};
+    auto same = [](char a, char b) {
+        if (a == '/') a = '\\';
+        if (b == '/') b = '\\';
+        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+    };
+    for (const auto& f : parseCallstack(callstack)) {
+        const std::string_view path = f.file;
+        if (path.size() < file.size()) continue;
+        const std::size_t start = path.size() - file.size();
+        // The match must begin at a separator (or be the whole path): "Log.cpp" is not "DialogLog.cpp"
+        if (start > 0 && path[start - 1] != '\\' && path[start - 1] != '/') continue;
+        bool match = true;
+        for (std::size_t i = 0; i < file.size() && match; ++i) match = same(path[start + i], file[i]);
+        if (match) return f.file;
+    }
+    return {};
+}
+
 std::vector<StackFrame> parseCallstack(std::string_view cs) {
     std::vector<StackFrame> out;
     cs = trim(cs);

@@ -8,6 +8,8 @@
 #include "AboutDialog.h"
 #include "CommandLine.h"
 #include "DragDrop.h"
+#include "EditorDialog.h"
+#include "core/EditorCommand.h"
 #include "FilterPopup.h"
 #include "Resource.h"
 #include "Shortcuts.h"
@@ -1767,7 +1769,7 @@ void MainWindow::syncToolbar() {
 }
 
 void MainWindow::toolbarMenu(POINT pt) {
-    enum { Labels = 1, ThemeSystem, ThemeLight, ThemeDark, TouchAuto, TouchOn, TouchOff };
+    enum { Labels = 1, ThemeSystem, ThemeLight, ThemeDark, TouchAuto, TouchOn, TouchOff, Editor };
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING | (toolbarLabels_ ? MF_CHECKED : 0), Labels, L"Show labels");
     HMENU touch = CreatePopupMenu();
@@ -1779,6 +1781,8 @@ void MainWindow::toolbarMenu(POINT pt) {
     HMENU themes = CreatePopupMenu();
     appendThemeItems(themes, ThemeSystem, 1);
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(themes), L"Theme");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING, Editor, L"Source editor\u2026");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);   // destroys the submenu too
     if (cmd == Labels) {
@@ -1790,8 +1794,11 @@ void MainWindow::toolbarMenu(POINT pt) {
     } else if (cmd == ThemeLight) {
         setTheme(theme::Mode::Light);
     } else if (cmd == ThemeDark) {
-        setTheme(theme::Mode::Dark);    } else if (cmd >= TouchAuto && cmd <= TouchOff) {
+        setTheme(theme::Mode::Dark);
+    } else if (cmd >= TouchAuto && cmd <= TouchOff) {
         setTouchSetting(static_cast<TouchSetting>(cmd - TouchAuto));
+    } else if (cmd == Editor) {
+        showEditorDialog(hwnd_);
     }
 }
 
@@ -1909,7 +1916,7 @@ void MainWindow::contextMenu(POINT pt) {
     std::wstring shown = value.empty() ? L"(empty)" : widenCell(value);
     if (shown.size() > 40) shown = shown.substr(0, 39) + L"\u2026";
 
-    enum { CopyRow = 1, CopyAlt, CopyCell, OnlyThis, HideThis, ResetFilters, ClearView, ShowAll, SelectAll, OptHeader, OptCells, OpenSource };
+    enum { CopyRow = 1, CopyAlt, CopyCell, OnlyThis, HideThis, ResetFilters, ClearView, ShowAll, SelectAll, OptHeader, OptCells, OpenSource, ChooseEditor };
     const auto st = doc()->selection.stats(*view_, displayColumns(), cellMode_);
     std::wstring copyText = cellMode_ ? (st.cells == 1 ? std::wstring(L"Copy cell") : L"Copy " + plural(st.cells, L"cell", L"cells"))
                                       : (st.rows == 1 ? std::wstring(L"Copy row") : L"Copy " + plural(st.rows, L"row", L"rows"));
@@ -1933,6 +1940,7 @@ void MainWindow::contextMenu(POINT pt) {
     AppendMenuW(m, MF_STRING | (cellMode_ ? MF_CHECKED : 0), OptCells, L"Select cells instead of rows");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, OpenSource, L"Open source in editor\tDouble-click");
+    AppendMenuW(m, MF_STRING, ChooseEditor, L"Source editor\u2026");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
 
@@ -1962,6 +1970,7 @@ void MainWindow::contextMenu(POINT pt) {
     case ClearView: setViewCleared(true); break;
     case ShowAll: setViewCleared(false); break;
     case OpenSource: openSourceOf(entry); break;
+    case ChooseEditor: showEditorDialog(hwnd_); break;
     }
 }
 
@@ -3933,18 +3942,16 @@ void MainWindow::openFileDialog(Open mode) {
 void MainWindow::openLocation(const std::string& file, int line) {
     std::wstring wf = widen(file);
     if (GetFileAttributesW(wf.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        MessageBoxW(hwnd_, (L"File not found:\n" + wf).c_str(), L"LogViewer", MB_ICONINFORMATION);
+        MessageBoxW(hwnd_,
+                    (L"File not found:\n" + wf +
+                     L"\n\nThe log has to carry the full path of the source file (LogSource column or callstack).")
+                        .c_str(),
+                    L"LogViewer", MB_ICONINFORMATION);
         return;
     }
-    // Editor configurable: LOGVIEWER_EDITOR, e.g.
-    //   code -g "{file}:{line}"      or     "C:\...\devenv.exe" /Edit "{file}"
-    wchar_t env[1024];
-    std::wstring tmpl = GetEnvironmentVariableW(L"LOGVIEWER_EDITOR", env, 1024) ? env : L"code -g \"{file}:{line}\"";
-    auto repl = [](std::wstring s, const std::wstring& k, const std::wstring& v) {
-        for (std::size_t p = s.find(k); p != std::wstring::npos; p = s.find(k, p + v.size())) s.replace(p, k.size(), v);
-        return s;
-    };
-    std::wstring cmd = L"cmd.exe /c \"" + repl(repl(tmpl, L"{file}", wf), L"{line}", std::to_wstring(line)) + L"\"";
+    // Editor configurable in "Source editor..." (registry), else LOGVIEWER_EDITOR, else VS Code;
+    // placeholders {file} {folder} {name} {line} {column}, see lv::expandEditorCommand
+    std::wstring cmd = L"cmd.exe /c \"" + widen(lv::expandEditorCommand(narrow(editorCommand()), file, line)) + L"\"";
     std::thread([cmd, wf]() mutable {
         STARTUPINFOW si{sizeof(si)};
         PROCESS_INFORMATION pi{};
@@ -3961,10 +3968,19 @@ void MainWindow::openLocation(const std::string& file, int line) {
 }
 
 void MainWindow::openSourceOf(std::uint32_t entry) {
+    const auto& e = model_->entry(entry);
     std::string file;
     int line = 0;
-    if (lv::splitLocation(model_->entry(entry).field(Field::LogSource), file, line)) openLocation(file, line);
-    else MessageBeep(MB_ICONASTERISK);
+    if (!lv::splitLocation(e.field(Field::LogSource), file, line)) {
+        MessageBeep(MB_ICONASTERISK);
+        return;
+    }
+    // Older writers put only the file name into LogSource; the callstack of the
+    // same entry usually has the full path of that file.
+    if (GetFileAttributesW(widen(file).c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (std::string full = lv::findInCallstack(file, e.field(Field::Callstack)); !full.empty()) file = std::move(full);
+    }
+    openLocation(file, line);
 }
 
 void MainWindow::loadSettings() {

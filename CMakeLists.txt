@@ -27,6 +27,7 @@ add_library(lvcore STATIC
     src/core/LogModel.cpp
     src/core/LogView.cpp
     src/core/Callstack.cpp
+    src/core/EditorCommand.cpp
     src/core/EfConnector.cpp
     src/core/Filter.cpp
     src/core/Document.cpp
@@ -69,6 +70,7 @@ if(WIN32)
         src/win32/Shortcuts.cpp
         src/win32/Toolbar.cpp
         src/win32/AboutDialog.cpp
+        src/win32/EditorDialog.cpp
         src/win32/Updater.cpp
         src/win32/Credentials.cpp
         src/win32/CommandLine.cpp

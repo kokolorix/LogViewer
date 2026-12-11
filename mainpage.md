@@ -307,8 +307,10 @@ Spaltenbreiten (getrennt für TSV- und EfConnector-Logs, in 96-DPI-Einheiten,
 damit sie auf jedem Monitor stimmen), Breite des Detailbereichs, Breite und
 Sichtbarkeit der Seitenleiste, Zoom, die Ein/Aus-Einstellungen der
 Werkzeugleiste und der Verlauf (`RecentFiles`). Der Editor für „Quelle
-öffnen“ kommt aus der Umgebungsvariablen `LOGVIEWER_EDITOR` (Standard
-`code -g "{file}:{line}"`).
+öffnen“ steht in `EditorCommand` (Dialog „Source editor…“, Platzhalter
+`{file}`, `{folder}`, `{name}`, `{line}`, `{column}`, siehe
+`src/core/EditorCommand.h`); ohne Eintrag gilt die Umgebungsvariable
+`LOGVIEWER_EDITOR`, sonst `code -g "{file}:{line}:{column}"`.
 
 ## Offene Punkte
 

@@ -133,7 +133,7 @@ eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur fü
 | Strg+C / Strg+Umschalt+C | Selektion tab-getrennt kopieren (Spalten in Anzeigereihenfolge, Felder mit Tab/Zeilenumbruch/`"` in Anführungszeichen), mit bzw. ohne Kopfzeile je nach Einstellung / umgekehrt |
 | Statuszeile | Zeile der Schreibmarke, Anzahl selektierter Zeilen/Zellen und Blöcke, Zeitspanne, Summe/Maximum der Dauer, Fehler/Warnungen; Kopfzeile mitkopieren und Zellenselektion sind Ein/Aus-Knöpfe der Werkzeugleiste |
 | Werkzeugleiste (wie in ClipWatch) | Open (Pfeil: zuletzt geöffnete Logs), Reload, Close · Sidebar, Details, Pause, **Clear**, **Show all** · **Find** (Suchleiste auf/zu), Reset filters · Copy, **With header** (Strg+Umschalt+H), Select all, **Cells** (Strg+Umschalt+X) · About; eingeschaltete Optionen erscheinen gedrückt. Rechtsklick: Beschriftungen ein/aus. Die Einstellungen stehen auch im Kontextmenü der Tabelle und werden in `HKCU\Software\LogViewer` gespeichert |
-| Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen (`LOGVIEWER_EDITOR`, Standard `code -g "{file}:{line}"`) |
+| Doppelklick auf Zeile / Callstack-Frame | Quelle im Editor öffnen. Der Editor wird unter „Source editor…“ (Kontextmenü der Tabelle oder Rechtsklick auf die Werkzeugleiste) eingestellt, siehe [Editor](#editor). Steht in LogSource nur der Dateiname, wird der volle Pfad aus dem Callstack derselben Zeile genommen |
 | Spaltenkopf / ▼ oder Rechtsklick im Spaltenkopf | sortieren / Wertefilter (Level, Prozess, Thread, Funktion bzw. Operation/Ressource, Datei, HTTP-Status, Methode) |
 | Rechtsklick | Selektion/Zelle kopieren, Einstellungen fürs Kopieren und Selektieren, „Nur X anzeigen“, „X ausblenden“, Filter zurücksetzen |
 | Level-Badges im Kopf, Quell-Chips | Level bzw. Datei ein-/ausblenden |
@@ -240,3 +240,35 @@ lvdump -x level=DEBUG --sort duration a.log          # Filter + Sortierung
 lvdump --detail 7 a.log                              # Detail + Callstack von Zeile 7
 lvdump -f server.log client.log                      # zusammenführen + live folgen
 ```
+
+## Editor
+
+„Quelle im Editor öffnen“ führt eine Befehlszeile über `cmd.exe /c` aus, also gehen Programme
+auf dem PATH, `%Variablen%` und `start` (das auch Programme unter *App Paths* findet, etwa
+`devenv.exe` und `notepad++.exe`). Eingestellt wird sie im Dialog „Source editor…“ mit einer
+Liste von Vorlagen, einem *Browse…*-Knopf für das Programm und einer Vorschau. Gespeichert
+wird sie in `HKCU\Software\LogViewer\EditorCommand`; ohne Eintrag gilt die
+Umgebungsvariable `LOGVIEWER_EDITOR`, sonst VS Code.
+
+| Platzhalter | wird ersetzt durch |
+|---|---|
+| `{file}` | vollen Pfad der Quelldatei |
+| `{folder}` | Ordner der Datei, ohne abschließenden Backslash |
+| `{name}` | nur den Dateinamen |
+| `{line}` | Zeilennummer |
+| `{column}` | Spalte (immer 1, die Logs enthalten keine) |
+
+| Editor | Befehlszeile |
+|---|---|
+| VS Code | `code -g "{file}:{line}:{column}"` |
+| VS Code, Ordner als Workspace | `code "{folder}" -g "{file}:{line}:{column}"` |
+| Visual Studio | `start "" devenv.exe /Edit "{file}" /Command "Edit.GoTo {line}"` |
+| Notepad++ | `start "" notepad++.exe -n{line} -c{column} "{file}"` |
+| Notepad++ mit Pfad | `"%ProgramFiles%\Notepad++\notepad++.exe" -n{line} "{file}"` |
+| Sublime Text | `subl "{file}:{line}:{column}"` |
+| CLion / Rider | `clion --line {line} --column {column} "{file}"` |
+| Notepad | `notepad.exe "{file}"` |
+| Explorer | `start "" explorer.exe /select,"{file}"` |
+
+Endet der Befehl mit einem Fehlercode, wird die Datei mit dem Programm geöffnet, das Windows ihr
+zuordnet.

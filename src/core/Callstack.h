@@ -46,4 +46,18 @@ std::vector<StackFrame> parseCallstack(std::string_view cs);
  */
 bool splitLocation(std::string_view loc, std::string& file, int& line);
 
+/**
+ * @brief Finds the full path of a source file in a callstack.
+ *
+ * For logs whose LogSource column holds only a file name (or a relative
+ * path): the frames of the same entry usually carry the absolute path of
+ * that file. Compared case-insensitively, at a path separator, with
+ * @c / and @c \\ treated alike.
+ *
+ * @param file      File from the LogSource column, e.g. @c "AppController.cpp".
+ * @param callstack The entry's Callstack column.
+ * @return The @c file of the first matching frame, or empty when none matches.
+ */
+std::string findInCallstack(std::string_view file, std::string_view callstack);
+
 } // namespace lv
