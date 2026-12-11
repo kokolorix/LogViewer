@@ -90,7 +90,8 @@ std::wstring templateFor(const std::wstring& exe) {
     if (name == L"code.exe" || name == L"code.cmd" || name == L"code - insiders.exe" || name == L"cursor.exe")
         return q + L" -g \"{file}:{line}\"";
     if (name == L"subl.exe" || name == L"sublime_text.exe") return q + L" \"{file}:{line}\"";
-    if (name == L"devenv.exe") return q + L" /Edit \"{file}\"";
+    // Edit.GoTo is reliable in a running instance; a fresh start may get it too early
+    if (name == L"devenv.exe") return q + L" /Edit \"{file}\" /Command \"Edit.GoTo {line}\"";
     if (name == L"notepad3.exe" || name == L"notepad2.exe") return q + L" /g {line} \"{file}\"";
     if (name == L"gvim.exe" || name == L"vim.exe") return q + L" +{line} \"{file}\"";
     return q + L" \"{file}\"";
@@ -113,10 +114,7 @@ const Preset kPresets[] = {
     {L"Visual Studio Code", [] { return std::wstring(kDefault); }},
     {L"Sublime Text",
      [] { return templateFor(findProgram(L"subl.exe", {L"%ProgramFiles%\\Sublime Text\\subl.exe"})); }},
-    {L"Visual Studio (no line)", [] {
-         auto p = appPath(L"devenv.exe");
-         return p.empty() ? std::wstring(L"devenv.exe /Edit \"{file}\"") : templateFor(p);
-     }},
+    {L"Visual Studio", [] { return templateFor(findProgram(L"devenv.exe", {L"devenv.exe"})); }},
 };
 
 std::wstring itemText(HWND dlg, int id) {
