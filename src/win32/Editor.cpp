@@ -11,6 +11,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <uxtheme.h>
 
 #include <algorithm>
 #include <cwctype>
@@ -161,6 +162,9 @@ INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
                             reinterpret_cast<LPARAM>(L"e.g. notepad.exe \"{file}\""));
         showEffective(dlg);
         theme::applyDialog(dlg);
+        // The closed drop-down list stays light with the Explorer style; the style of the
+        // common file dialog paints it dark (its list gets WM_CTLCOLORLISTBOX below)
+        if (theme::isDark()) SetWindowTheme(combo, L"DarkMode_CFD", nullptr);
         return TRUE;
     }
     case WM_CTLCOLORDLG:
