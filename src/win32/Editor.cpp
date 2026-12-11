@@ -114,7 +114,17 @@ const Preset kPresets[] = {
     {L"Visual Studio Code", [] { return std::wstring(kDefault); }},
     {L"Sublime Text",
      [] { return templateFor(findProgram(L"subl.exe", {L"%ProgramFiles%\\Sublime Text\\subl.exe"})); }},
-    {L"Visual Studio", [] { return templateFor(findProgram(L"devenv.exe", {L"devenv.exe"})); }},
+    {L"Visual Studio",
+     [] {
+         return templateFor(findProgram(
+             L"devenv.exe",
+             {L"%ProgramFiles%\\Microsoft Visual Studio\\2022\\Professional\\Common7\\IDE\\devenv.exe",
+              L"%ProgramFiles%\\Microsoft Visual Studio\\2022\\Enterprise\\Common7\\IDE\\devenv.exe",
+              L"%ProgramFiles%\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\devenv.exe",
+              L"%ProgramFiles%\\Microsoft Visual Studio\\18\\Professional\\Common7\\IDE\\devenv.exe",
+              L"%ProgramFiles%\\Microsoft Visual Studio\\18\\Enterprise\\Common7\\IDE\\devenv.exe",
+              L"%ProgramFiles%\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\devenv.exe"}));
+     }},
 };
 
 std::wstring itemText(HWND dlg, int id) {
