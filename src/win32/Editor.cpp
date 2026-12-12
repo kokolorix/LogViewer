@@ -7,6 +7,7 @@
 
 #include "Resource.h"
 #include "Theme.h"
+#include "core/EditorCommand.h"
 
 #include <commdlg.h>
 #include <shellapi.h>
@@ -31,12 +32,6 @@ std::wstring trimmed(std::wstring s) {
     auto ws = [](wchar_t c) { return std::iswspace(c) != 0; };
     s.erase(s.begin(), std::find_if_not(s.begin(), s.end(), ws));
     s.erase(std::find_if_not(s.rbegin(), s.rend(), ws).base(), s.end());
-    return s;
-}
-
-std::wstring replaceAll(std::wstring s, std::wstring_view key, const std::wstring& value) {
-    for (std::size_t p = s.find(key); p != std::wstring::npos; p = s.find(key, p + value.size()))
-        s.replace(p, key.size(), value);
     return s;
 }
 
@@ -178,12 +173,12 @@ INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
         SetWindowTextW(dlg, target == Target::Log ? L"Editor for logs" : L"Editor for source files");
         SetDlgItemTextW(dlg, IDC_EDITOR_INTRO,
                         target == Target::Log
-                            ? L"Command that opens a log file (Ctrl+E, at the row with the caret). {file} is replaced by "
-                              L"the file, {line} by the line number. It runs through cmd.exe, so programs on the PATH and "
+                            ? L"Command that opens a log file (Ctrl+E, at the row with the caret). Placeholders: {file}, "
+                              L"{folder}, {name}, {line}, {column}. It runs through cmd.exe, so programs on the PATH and "
                               L"%variables% work. If the program is not found, the file opens with the program Windows "
                               L"associates with it."
-                            : L"Command that opens a source location of a log entry (double-click, call stack). {file} is "
-                              L"replaced by the file, {line} by the line number. It runs through cmd.exe, so programs on "
+                            : L"Command that opens a source location of a log entry (double-click, call stack). Placeholders: "
+                              L"{file}, {folder}, {name}, {line}, {column}. It runs through cmd.exe, so programs on "
                               L"the PATH and %variables% work. If the program is not found, the file opens with the "
                               L"program Windows associates with it.");
         HWND combo = GetDlgItem(dlg, IDC_EDITOR_PRESET);
@@ -274,7 +269,7 @@ std::wstring command(Target t) {
 }
 
 std::wstring expand(const std::wstring& tmpl, const std::wstring& file, int line) {
-    return replaceAll(replaceAll(tmpl, L"{file}", file), L"{line}", std::to_wstring(std::max(1, line)));
+    return widen(lv::expandEditorCommand(narrow(tmpl), narrow(file), line));
 }
 
 void open(HWND owner, const std::filesystem::path& file, int line, Target t) {

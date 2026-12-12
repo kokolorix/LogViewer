@@ -1,6 +1,7 @@
 // Minimal tests without a framework (can later be ported 1:1 to GoogleTest/Catch2).
 #include "../src/core/Callstack.h"
 #include "../src/core/Document.h"
+#include "../src/core/EditorCommand.h"
 #include "../src/core/EfConnector.h"
 #include "../src/core/Filter.h"
 #include "../src/core/Json.h"
@@ -2070,6 +2071,29 @@ static void testTextSearch() {
     CHECK_EQ(v.size(), std::size_t(1));
 }
 
+static void testEditorCommand() {
+    // Placeholders, case-insensitive; forward slashes become backslashes
+    CHECK_EQ(expandEditorCommand(R"(code -g "{file}:{line}:{column}")", "D:/App/src/Main.cpp", 193),
+             std::string(R"(code -g "D:\App\src\Main.cpp:193:1")"));
+    CHECK_EQ(expandEditorCommand(R"(x "{Folder}" {NAME} -n{line} -c{column})", R"(D:\App\src\Main.cpp)", 7, 3),
+             std::string(R"(x "D:\App\src" Main.cpp -n7 -c3)"));
+    // Unknown placeholders and lone braces stay; line below 1 becomes 1
+    CHECK_EQ(expandEditorCommand("a {nope} { {line", "f.cpp", 0), std::string("a {nope} { {line"));
+    CHECK_EQ(expandEditorCommand("{line}", "f.cpp", 0), std::string("1"));
+    CHECK_EQ(expandEditorCommand("[{folder}] {name}", "f.cpp", 1), std::string("[] f.cpp"));
+
+    // LogSource with only a file name: the full path comes from the callstack
+    const std::string cs = "1  # minflyout.exe  mfly::DialogLog  D:\\App\\src\\DialogLog.cpp(10)\r"
+                           "2  # minflyout.exe  mfly::AppController::HandleMouseMove  D:/App/src/AppController.cpp(193)\r"
+                           "3  # user32.dll  DispatchMessageWorker";
+    CHECK_EQ(findInCallstack("AppController.cpp", cs), std::string("D:/App/src/AppController.cpp"));
+    CHECK_EQ(findInCallstack("appcontroller.CPP", cs), std::string("D:/App/src/AppController.cpp"));
+    CHECK_EQ(findInCallstack("src\\AppController.cpp", cs), std::string("D:/App/src/AppController.cpp"));
+    CHECK_EQ(findInCallstack("Log.cpp", cs), std::string());   // not DialogLog.cpp
+    CHECK_EQ(findInCallstack("", cs), std::string());
+    CHECK_EQ(findInCallstack("Main.cpp", ""), std::string());
+}
+
 int main(int argc, char** argv) {
     // Test data: argument, otherwise LV_TEST_DATA (CMake), otherwise "data" next to the EXE (the VS project copies it there)
     if (argc > 1) g_data = argv[1];
@@ -2112,6 +2136,7 @@ int main(int argc, char** argv) {
     testEfTailing();
     testJson();
     testSelection();
+    testEditorCommand();
     std::cout << g_ok << " ok, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

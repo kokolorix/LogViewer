@@ -2,8 +2,8 @@
  * @file Editor.h
  * @brief External editor and Explorer: open a file (at a line), show files in their folder.
  *
- * The editor is a command template with the placeholders @c {file} and
- * @c {line}, e.g. @c code -g "{file}:{line}" or
+ * The editor is a command template with the placeholders @c {file},
+ * @c {folder}, @c {name}, @c {line} and @c {column} (lv::expandEditorCommand), e.g. @c code -g "{file}:{line}" or
  * @c "C:\Program Files\Notepad++\notepad++.exe" -n{line} "{file}". It runs
  * through @c cmd.exe, so PATH, @c .cmd wrappers (VS Code) and environment
  * variables such as @c %ProgramFiles% work.
@@ -45,7 +45,7 @@ void storeCommand(Target t, const std::wstring& command);
 /// @brief The template in effect (see the file description); empty: the associated program.
 std::wstring command(Target t);
 
-/// @brief Replaces {file} and {line} in @p tmpl; a line < 1 counts as 1.
+/// @brief Replaces {file}, {folder}, {name}, {line}, {column} in @p tmpl (lv::expandEditorCommand); a line < 1 counts as 1.
 std::wstring expand(const std::wstring& tmpl, const std::wstring& file, int line);
 
 /**

@@ -4115,10 +4115,19 @@ void MainWindow::chooseEditor(bool forLogs) {
 }
 
 void MainWindow::openSourceOf(std::uint32_t entry) {
+    const auto& e = model_->entry(entry);
     std::string file;
     int line = 0;
-    if (lv::splitLocation(model_->entry(entry).field(Field::LogSource), file, line)) openLocation(file, line);
-    else MessageBeep(MB_ICONASTERISK);
+    if (!lv::splitLocation(e.field(Field::LogSource), file, line)) {
+        MessageBeep(MB_ICONASTERISK);
+        return;
+    }
+    // Older writers put only the file name into LogSource; the callstack of the
+    // same entry usually has the full path of that file.
+    if (GetFileAttributesW(widen(file).c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (std::string full = lv::findInCallstack(file, e.field(Field::Callstack)); !full.empty()) file = std::move(full);
+    }
+    openLocation(file, line);
 }
 
 void MainWindow::loadSettings() {
