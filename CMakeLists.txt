@@ -70,8 +70,9 @@ if(WIN32)
         src/win32/Shortcuts.cpp
         src/win32/Toolbar.cpp
         src/win32/AboutDialog.cpp
-        src/win32/EditorDialog.cpp
         src/win32/Updater.cpp
+        src/win32/Editor.cpp
+        src/win32/SettingsPage.cpp
         src/win32/Credentials.cpp
         src/win32/CommandLine.cpp
         src/win32/SingleInstance.cpp

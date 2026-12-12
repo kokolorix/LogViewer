@@ -306,11 +306,17 @@ Einstellungen liegen unter `HKCU\Software\LogViewer`: Fensterposition,
 Spaltenbreiten (getrennt für TSV- und EfConnector-Logs, in 96-DPI-Einheiten,
 damit sie auf jedem Monitor stimmen), Breite des Detailbereichs, Breite und
 Sichtbarkeit der Seitenleiste, Zoom, die Ein/Aus-Einstellungen der
-Werkzeugleiste und der Verlauf (`RecentFiles`). Der Editor für „Quelle
-öffnen“ steht in `EditorCommand` (Dialog „Source editor…“, Platzhalter
-`{file}`, `{folder}`, `{name}`, `{line}`, `{column}`, siehe
-`src/core/EditorCommand.h`); ohne Eintrag gilt die Umgebungsvariable
-`LOGVIEWER_EDITOR`, sonst `code -g "{file}:{line}:{column}"`.
+Werkzeugleiste und der Verlauf (`RecentFiles`). Es gibt zwei Editoren, je
+eine Befehlsvorlage mit `{file}`, `{folder}`, `{name}`, `{line}` und `{column}`, einstellbar auf der
+Einstellungsseite: `LogEditor` für die Logdateien (Standard: die verknüpfte
+Anwendung) und `Editor` für Quellstellen (Standard: `LOGVIEWER_EDITOR`, sonst
+`code -g "{file}:{line}"`). Wird das Programm nicht gefunden, öffnet die
+verknüpfte Anwendung (siehe Editor.h).
+
+Die Einstellungsseite (SettingsPage.h) übernimmt Aufbau und Aussehen aus
+ClipWatch, hält aber keinen eigenen Zustand: Das Hauptfenster beschreibt die
+Karten (MainWindow::settingsModel) und führt Klicks aus, mit denselben
+Funktionen wie Werkzeugleiste, Systemmenü und Zoom-Menü.
 
 ## Offene Punkte
 

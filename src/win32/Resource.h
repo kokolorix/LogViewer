@@ -33,8 +33,8 @@
 #define IDC_EDITOR_PRESET      1030
 #define IDC_EDITOR_COMMAND     1031
 #define IDC_EDITOR_BROWSE      1032
-#define IDC_EDITOR_NOTE        1033
-#define IDC_EDITOR_PREVIEW     1034
+#define IDC_EDITOR_EFFECTIVE   1033
+#define IDC_EDITOR_INTRO       1034
 
 #ifndef IDC_STATIC
 #define IDC_STATIC             (-1)

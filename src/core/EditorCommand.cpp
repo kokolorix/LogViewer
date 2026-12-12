@@ -1,33 +1,15 @@
 /**
  * @file EditorCommand.cpp
- * @brief Presets and placeholder expansion for the source editor.
+ * @brief Placeholder expansion for the editor command.
  */
 
 #include "EditorCommand.h"
 
-#include <array>
 #include <cctype>
 
 namespace lv {
 
 namespace {
-
-constexpr std::array kPresets{
-    EditorPreset{"Visual Studio Code", R"(code -g "{file}:{line}:{column}")",
-                 "Needs \"code\" on the PATH (the VS Code installer adds it)."},
-    EditorPreset{"Visual Studio Code, with the folder as workspace", R"(code "{folder}" -g "{file}:{line}:{column}")",
-                 "Opens the source folder as workspace, so IntelliSense and search work."},
-    EditorPreset{"Visual Studio (devenv.exe)", R"(start "" devenv.exe /Edit "{file}" /Command "Edit.GoTo {line}")",
-                 "Uses a running Visual Studio. \"start\" finds devenv.exe through App Paths; "
-                 "Edit.GoTo needs the file to be the active document."},
-    EditorPreset{"Notepad++", R"(start "" notepad++.exe -n{line} -c{column} "{file}")",
-                 "\"start\" finds notepad++.exe through App Paths, no PATH entry needed."},
-    EditorPreset{"Sublime Text", R"(subl "{file}:{line}:{column}")", "Needs \"subl\" on the PATH."},
-    EditorPreset{"JetBrains CLion / Rider", R"(clion --line {line} --column {column} "{file}")",
-                 "Needs the Toolbox shell script on the PATH; write \"rider\" for Rider."},
-    EditorPreset{"Notepad", R"(notepad.exe "{file}")", "No line jump."},
-    EditorPreset{"Explorer (show the file)", R"(start "" explorer.exe /select,"{file}")", ""},
-};
 
 bool equalsIgnoreCase(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) return false;
@@ -38,8 +20,6 @@ bool equalsIgnoreCase(std::string_view a, std::string_view b) {
 }
 
 } // namespace
-
-std::span<const EditorPreset> editorPresets() { return kPresets; }
 
 std::string expandEditorCommand(std::string_view command, std::string_view file, int line, int column) {
     std::string path(file);

@@ -2081,10 +2081,6 @@ static void testEditorCommand() {
     CHECK_EQ(expandEditorCommand("a {nope} { {line", "f.cpp", 0), std::string("a {nope} { {line"));
     CHECK_EQ(expandEditorCommand("{line}", "f.cpp", 0), std::string("1"));
     CHECK_EQ(expandEditorCommand("[{folder}] {name}", "f.cpp", 1), std::string("[] f.cpp"));
-    // Presets: the default first, every one names the file
-    CHECK(!editorPresets().empty());
-    CHECK_EQ(std::string(editorPresets()[0].command), std::string(kDefaultEditorCommand));
-    for (const auto& p : editorPresets()) CHECK(std::string_view(p.command).find("{file}") != std::string_view::npos);
 
     // LogSource with only a file name: the full path comes from the callstack
     const std::string cs = "1  # minflyout.exe  mfly::DialogLog  D:\\App\\src\\DialogLog.cpp(10)\r"

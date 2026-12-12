@@ -8,8 +8,7 @@
 #include "AboutDialog.h"
 #include "CommandLine.h"
 #include "DragDrop.h"
-#include "EditorDialog.h"
-#include "core/EditorCommand.h"
+#include "Editor.h"
 #include "FilterPopup.h"
 #include "Resource.h"
 #include "Shortcuts.h"
@@ -74,6 +73,7 @@ constexpr UINT kSysUpdates = 0x0020;
 constexpr UINT kSysThemeSystem = 0x0030;   // theme submenu: System, Light, Dark in this order
 constexpr UINT kSysThemeLight = 0x0040;
 constexpr UINT kSysThemeDark = 0x0050;
+constexpr UINT kSysSettings = 0x0060;
 
 /// System menu command of a theme choice, and back.
 constexpr UINT sysCommandOf(theme::Mode m) {
@@ -406,9 +406,14 @@ void MainWindow::clearRecent() {
 
 void MainWindow::openMenu(POINT screenPt) {
     // Click on "Open…": dialog and the recently opened logs
-    enum { MDialog = 1, MRemoveMissing, MClear, MFirst = 100 };
+    enum { MDialog = 1, MRemoveMissing, MClear, MEditor, MFolder, MChooseEditor, MFirst = 100 };
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, MDialog, L"Open log files\u2026\tCtrl+O");
+    const UINT hasLog = doc() && !doc()->files().empty() ? MF_STRING : MF_STRING | MF_GRAYED;
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, hasLog, MEditor, L"Open log in editor\tCtrl+E");
+    AppendMenuW(m, hasLog, MFolder, L"Show log in folder\tCtrl+Shift+E");
+    AppendMenuW(m, MF_STRING, MChooseEditor, L"Editor for logs\u2026");
     if (!recent_.empty()) {
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         for (std::size_t i = 0; i < recent_.size(); ++i) {
@@ -426,6 +431,9 @@ void MainWindow::openMenu(POINT screenPt) {
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
     if (cmd == MDialog) openFileDialog();
+    else if (cmd == MEditor) SendMessageW(hwnd_, WM_COMMAND, IDM_OPEN_EDITOR, 0);
+    else if (cmd == MFolder) SendMessageW(hwnd_, WM_COMMAND, IDM_OPEN_FOLDER, 0);
+    else if (cmd == MChooseEditor) chooseEditor(true);
     else if (cmd == MRemoveMissing) removeMissingRecent();
     else if (cmd == MClear) clearRecent();
     else if (cmd >= MFirst) openRecent(static_cast<std::size_t>(cmd - MFirst), Open::Merge);
@@ -1766,10 +1774,11 @@ void MainWindow::syncToolbar() {
     for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_DETAIL, IDM_PAUSE, IDM_CLEAR_VIEW, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
         toolbar_.setEnabled(cmd, has);
     toolbar_.setEnabled(IDM_SHOW_ALL, cleared());
+    settings::refresh(settingsPage_);
 }
 
 void MainWindow::toolbarMenu(POINT pt) {
-    enum { Labels = 1, ThemeSystem, ThemeLight, ThemeDark, TouchAuto, TouchOn, TouchOff, Editor };
+    enum { Labels = 1, ThemeSystem, ThemeLight, ThemeDark, TouchAuto, TouchOn, TouchOff };
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING | (toolbarLabels_ ? MF_CHECKED : 0), Labels, L"Show labels");
     HMENU touch = CreatePopupMenu();
@@ -1781,8 +1790,6 @@ void MainWindow::toolbarMenu(POINT pt) {
     HMENU themes = CreatePopupMenu();
     appendThemeItems(themes, ThemeSystem, 1);
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(themes), L"Theme");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, Editor, L"Source editor\u2026");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);   // destroys the submenu too
     if (cmd == Labels) {
@@ -1794,11 +1801,8 @@ void MainWindow::toolbarMenu(POINT pt) {
     } else if (cmd == ThemeLight) {
         setTheme(theme::Mode::Light);
     } else if (cmd == ThemeDark) {
-        setTheme(theme::Mode::Dark);
-    } else if (cmd >= TouchAuto && cmd <= TouchOff) {
+        setTheme(theme::Mode::Dark);    } else if (cmd >= TouchAuto && cmd <= TouchOff) {
         setTouchSetting(static_cast<TouchSetting>(cmd - TouchAuto));
-    } else if (cmd == Editor) {
-        showEditorDialog(hwnd_);
     }
 }
 
@@ -1916,7 +1920,7 @@ void MainWindow::contextMenu(POINT pt) {
     std::wstring shown = value.empty() ? L"(empty)" : widenCell(value);
     if (shown.size() > 40) shown = shown.substr(0, 39) + L"\u2026";
 
-    enum { CopyRow = 1, CopyAlt, CopyCell, OnlyThis, HideThis, ResetFilters, ClearView, ShowAll, SelectAll, OptHeader, OptCells, OpenSource, ChooseEditor };
+    enum { CopyRow = 1, CopyAlt, CopyCell, OnlyThis, HideThis, ResetFilters, ClearView, ShowAll, SelectAll, OptHeader, OptCells, OpenSource, OpenLog, ShowFolder };
     const auto st = doc()->selection.stats(*view_, displayColumns(), cellMode_);
     std::wstring copyText = cellMode_ ? (st.cells == 1 ? std::wstring(L"Copy cell") : L"Copy " + plural(st.cells, L"cell", L"cells"))
                                       : (st.rows == 1 ? std::wstring(L"Copy row") : L"Copy " + plural(st.rows, L"row", L"rows"));
@@ -1940,7 +1944,8 @@ void MainWindow::contextMenu(POINT pt) {
     AppendMenuW(m, MF_STRING | (cellMode_ ? MF_CHECKED : 0), OptCells, L"Select cells instead of rows");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, OpenSource, L"Open source in editor\tDouble-click");
-    AppendMenuW(m, MF_STRING, ChooseEditor, L"Source editor\u2026");
+    AppendMenuW(m, MF_STRING, OpenLog, (L"Open log in editor at line " + std::to_wstring(std::max<std::uint32_t>(1, e.line))).c_str());
+    AppendMenuW(m, MF_STRING, ShowFolder, L"Show log in folder\tCtrl+Shift+E");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
 
@@ -1970,7 +1975,15 @@ void MainWindow::contextMenu(POINT pt) {
     case ClearView: setViewCleared(true); break;
     case ShowAll: setViewCleared(false); break;
     case OpenSource: openSourceOf(entry); break;
-    case ChooseEditor: showEditorDialog(hwnd_); break;
+    case OpenLog: openLogInEditor(model_->source(e.source).path, static_cast<int>(e.line)); break;
+    case ShowFolder:
+        if (doc()) {
+            // The file of this row
+            const auto& files = doc()->files();
+            auto it = std::find(files.begin(), files.end(), model_->source(e.source).path);
+            showLogInFolder(doc()->id(), it != files.end() ? std::optional<std::size_t>(it - files.begin()) : std::nullopt);
+        }
+        break;
     }
 }
 
@@ -2823,7 +2836,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     enum {
         MOpen = 1, MToggle, MNegate, MCopy, MPasteAdd, MPasteAnd, MPasteOr, MNextAnd, MNextOr, MSwitchOp, MUngroup,
         MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClearView, MShowAll, MClose, MSplit,
-        MFileSplitOff, MFileRemove, MEditFind,
+        MFileSplitOff, MFileRemove, MEditFind, MEditor, MFolder,
     };
     HMENU m = CreatePopupMenu();
     if (!ref) {
@@ -2881,6 +2894,9 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
 
     if (ref->kind == SidebarRef::Kind::File) {
         // A file of a merged log; the same as dragging it out of the log
+        AppendMenuW(m, MF_STRING, MEditor, L"Open in editor");
+        AppendMenuW(m, MF_STRING, MFolder, L"Show in folder");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, MFileSplitOff, L"Open as a separate log");
         AppendMenuW(m, MF_STRING, MFileRemove, L"Remove from this log\tDel");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -2891,6 +2907,8 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         AppendMenuW(m, MF_STRING, MClearAll, L"Clear all filters");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, MAddFiles, L"Add files to this log…");
+        AppendMenuW(m, MF_STRING, MEditor, merged ? L"Open in editor (current row's file)\tCtrl+E" : L"Open in editor\tCtrl+E");
+        AppendMenuW(m, MF_STRING, MFolder, merged ? L"Show files in folder\tCtrl+Shift+E" : L"Show in folder\tCtrl+Shift+E");
         if (merged) AppendMenuW(m, MF_STRING, MSplit, L"Split into separate logs");
         AppendMenuW(m, MF_STRING, MReload, L"Reload\tF5");
         AppendMenuW(m, MF_STRING, MPause, paused() ? L"Resume" : L"Pause");
@@ -2986,6 +3004,16 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         if (auto i = ws_.indexOf(r.doc)) moveFile(r.doc, r.file, std::nullopt, *i + 1, false);
         break;
     case MFileRemove: removeFileFromDoc(r.doc, r.file); break;
+    case MEditor:
+        if (r.kind == SidebarRef::Kind::File) {
+            if (const auto* d = ws_.find(r.doc); d && r.file < d->files().size()) openLogInEditor(d->files()[r.file], 0);
+        } else if (auto loc = currentLogLocation()) {
+            openLogInEditor(loc->first, loc->second);   // the log was activated above
+        }
+        break;
+    case MFolder:
+        showLogInFolder(r.doc, r.kind == SidebarRef::Kind::File ? std::optional<std::size_t>(r.file) : std::nullopt);
+        break;
     }
 }
 
@@ -3462,6 +3490,123 @@ void MainWindow::applyTheme() {
     // A popup would keep its colours; it closes on any click anyway
     if (popup_) PostMessageW(popup_, WM_CLOSE, 0, 0);
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    settings::refresh(settingsPage_);
+}
+
+// ========================================================= Settings ==
+
+namespace {
+/// Cards of the settings page (ids for MainWindow::onSettingsCard).
+enum SettingsCard {
+    CardTheme = 1, CardTouch, CardLabels, CardZoom, CardSidebar, CardCopyHeader, CardCells, CardLogEditor, CardSourceEditor,
+    CardRemoveMissing, CardClearHistory, CardUpdates, CardAbout,
+};
+constexpr int kSettingsZoom[] = {50, 75, 90, 100, 110, 125, 150, 175, 200};
+} // namespace
+
+void MainWindow::showSettings() {
+    settings::Host host;
+    host.model = [this] { return settingsModel(); };
+    host.activate = [this](int id, int option) { onSettingsCard(id, option); };
+    host.closed = [this] {
+        settingsPage_ = nullptr;
+        if (IsWindow(hwnd_) && GetForegroundWindow() == nullptr) SetForegroundWindow(hwnd_);
+    };
+    settingsPage_ = settings::show(hwnd_, settingsPage_, std::move(host));
+}
+
+std::vector<settings::Group> MainWindow::settingsModel() const {
+    using settings::Card;
+    using settings::Kind;
+    std::vector<settings::Group> groups;
+
+    Card themeCard{CardTheme, Kind::Choice, L'\xE790', L"Theme", L"Light, dark, or as the app mode of Windows",
+                   {L"Like Windows", L"Light", L"Dark"}};
+    themeCard.value = theme::mode() == theme::Mode::Light ? 1 : theme::mode() == theme::Mode::Dark ? 2 : 0;
+    Card touchCard{CardTouch, Kind::Choice, L'\xE70A', L"Touch mode",
+                   L"Bigger toolbar, rows and check boxes; Like Windows: while Windows is in its touch mode",
+                   {systemTouchMode() ? L"Like Windows (on)" : L"Like Windows (off)", L"On", L"Off"}};
+    touchCard.value = static_cast<int>(touchSetting_);
+    Card labelsCard{CardLabels, Kind::Toggle, 0, L"Toolbar labels", L"Names beside the toolbar buttons"};
+    labelsCard.value = toolbarLabels_;
+    Card zoomCard{CardZoom, Kind::Choice, L'\xE71E', L"Zoom", L"Table and details (Ctrl+Mouse wheel, Ctrl++, Ctrl+-)"};
+    zoomCard.value = -1;
+    for (std::size_t i = 0; i < std::size(kSettingsZoom); ++i) {
+        zoomCard.options.push_back(std::to_wstring(kSettingsZoom[i]) + L"%");
+        if (kSettingsZoom[i] == zoom_) zoomCard.value = static_cast<int>(i);
+    }
+    if (zoomCard.value < 0) {   // a step between the choices (Ctrl+wheel): show it as an extra option
+        zoomCard.options.push_back(std::to_wstring(zoom_) + L"%");
+        zoomCard.value = static_cast<int>(zoomCard.options.size()) - 1;
+    }
+    Card sidebarCard{CardSidebar, Kind::Toggle, L'\xE8A0', L"Sidebar", L"Open logs, their filters and the history (Ctrl+B)"};
+    sidebarCard.value = sidebarVisible_;
+    groups.push_back({L"Appearance", {themeCard, touchCard, labelsCard, zoomCard, sidebarCard}});
+
+    Card headerCard{CardCopyHeader, Kind::Toggle, L'\xE8C8', L"Copy with column headers",
+                    L"Ctrl+C copies the header line too; Ctrl+Shift+C the other way round"};
+    headerCard.value = copyHeader_;
+    Card cellsCard{CardCells, Kind::Toggle, L'\xE8A9', L"Select cells", L"Select and copy cells instead of whole rows"};
+    cellsCard.value = cellMode_;
+    groups.push_back({L"Table", {headerCard, cellsCard}});
+
+    auto editorCard = [](int id, editor::Target t, const wchar_t* title, const wchar_t* description) {
+        Card c{id, Kind::Action, t == editor::Target::Log ? L'\xE8A5' : L'\xE943', title, description};
+        const std::wstring stored = editor::storedCommand(t);
+        const std::wstring effective = editor::command(t);
+        c.valueText = !stored.empty() ? stored
+                      : effective.empty() ? std::wstring(L"Default: associated program")
+                                          : L"Default: " + effective;
+        return c;
+    };
+    groups.push_back({L"Editors",
+                      {editorCard(CardLogEditor, editor::Target::Log, L"Editor for logs",
+                                  L"Open log in editor (Ctrl+E), at the row with the caret: {file}, {line}"),
+                       editorCard(CardSourceEditor, editor::Target::Source, L"Editor for source files",
+                                  L"Source location of an entry (double-click, call stack): {file}, {line}")}});
+
+    Card missingCard{CardRemoveMissing, Kind::Action, 0, L"Remove missing files from history", L""};
+    missingCard.enabled = !recent_.empty();
+    Card clearCard{CardClearHistory, Kind::Action, L'\xE74D', L"Clear history", L"Forget the recently opened logs and their filters"};
+    clearCard.enabled = !recent_.empty();
+    groups.push_back({L"History", {missingCard, clearCard}});
+
+    Card updatesCard{CardUpdates, Kind::Action, L'\xE72C',
+                     updater::updateAvailable() ? L"Update to " + updater::available().version + L" available"
+                                                : std::wstring(L"Check for updates"),
+                     L"Source of new builds, check and install"};
+    Card aboutCard{CardAbout, Kind::Action, L'\xE946', L"About LogViewer", L"Version, commit and keyboard shortcuts"};
+    groups.push_back({L"About", {updatesCard, aboutCard}});
+    return groups;
+}
+
+void MainWindow::onSettingsCard(int id, int option) {
+    switch (id) {
+    case CardTheme:
+        if (option >= 0) setTheme(option == 1 ? theme::Mode::Light : option == 2 ? theme::Mode::Dark : theme::Mode::System);
+        break;
+    case CardTouch:
+        if (option >= 0) setTouchSetting(static_cast<TouchSetting>(option));
+        break;
+    case CardLabels:
+        toolbarLabels_ = !toolbarLabels_;
+        toolbar_.setLabels(toolbarLabels_);
+        layout();
+        break;
+    case CardZoom:
+        if (option >= 0 && static_cast<std::size_t>(option) < std::size(kSettingsZoom)) setZoom(kSettingsZoom[option]);
+        break;
+    case CardSidebar: setSidebarVisible(!sidebarVisible_); break;
+    case CardCopyHeader: setCopyHeader(!copyHeader_); break;
+    case CardCells: setCellMode(!cellMode_); break;
+    case CardLogEditor: chooseEditor(true); break;
+    case CardSourceEditor: chooseEditor(false); break;
+    case CardRemoveMissing: removeMissingRecent(); break;
+    case CardClearHistory: clearRecent(); break;
+    case CardUpdates: updater::showDialog(hwnd_); break;
+    case CardAbout: showAbout(); break;
+    }
+    syncToolbar();
 }
 
 void MainWindow::showAbout() {
@@ -3940,31 +4085,33 @@ void MainWindow::openFileDialog(Open mode) {
 }
 
 void MainWindow::openLocation(const std::string& file, int line) {
-    std::wstring wf = widen(file);
-    if (GetFileAttributesW(wf.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        MessageBoxW(hwnd_,
-                    (L"File not found:\n" + wf +
-                     L"\n\nThe log has to carry the full path of the source file (LogSource column or callstack).")
-                        .c_str(),
-                    L"LogViewer", MB_ICONINFORMATION);
-        return;
+    editor::open(hwnd_, std::filesystem::path(widen(file)), line, editor::Target::Source);
+}
+
+std::optional<std::pair<std::filesystem::path, int>> MainWindow::currentLogLocation() const {
+    const Doc* d = doc();
+    if (!d || d->files().empty()) return std::nullopt;
+    if (auto e = selectedEntry(); e && model_) {
+        const lv::LogEntry& entry = model_->entry(*e);
+        return std::pair{model_->source(entry.source).path, static_cast<int>(entry.line)};
     }
-    // Editor configurable in "Source editor..." (registry), else LOGVIEWER_EDITOR, else VS Code;
-    // placeholders {file} {folder} {name} {line} {column}, see lv::expandEditorCommand
-    std::wstring cmd = L"cmd.exe /c \"" + widen(lv::expandEditorCommand(narrow(editorCommand()), file, line)) + L"\"";
-    std::thread([cmd, wf]() mutable {
-        STARTUPINFOW si{sizeof(si)};
-        PROCESS_INFORMATION pi{};
-        DWORD code = 1;
-        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si,
-                           &pi)) {
-            WaitForSingleObject(pi.hProcess, 10000);
-            GetExitCodeProcess(pi.hProcess, &code);
-            CloseHandle(pi.hProcess);
-            CloseHandle(pi.hThread);
-        }
-        if (code != 0) ShellExecuteW(nullptr, L"open", wf.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    }).detach();
+    return std::pair{d->files().front(), 0};
+}
+
+void MainWindow::openLogInEditor(const std::filesystem::path& file, int line) {
+    editor::open(hwnd_, file, line, editor::Target::Log);
+}
+
+void MainWindow::showLogInFolder(unsigned docId, std::optional<std::size_t> file) {
+    const auto* d = ws_.find(docId);
+    if (!d || d->files().empty()) return;
+    if (file && *file < d->files().size()) editor::showInFolder(hwnd_, {d->files()[*file]});
+    else editor::showInFolder(hwnd_, d->files());
+}
+
+void MainWindow::chooseEditor(bool forLogs) {
+    editor::showDialog(settingsPage_ ? settingsPage_ : hwnd_, forLogs ? editor::Target::Log : editor::Target::Source);
+    settings::refresh(settingsPage_);
 }
 
 void MainWindow::openSourceOf(std::uint32_t entry) {
@@ -4166,6 +4313,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             themeMenu_ = CreatePopupMenu();
             appendThemeItems(themeMenu_, kSysThemeSystem, kSysThemeLight - kSysThemeSystem);
             AppendMenuW(sys, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu_), L"&Theme");
+            AppendMenuW(sys, MF_STRING, kSysSettings, L"&Settings\u2026\tCtrl+,");
             AppendMenuW(sys, MF_STRING, kSysUpdates, L"Check for &updates\u2026");
             AppendMenuW(sys, MF_STRING, kSysAbout, L"&About LogViewer\tF1");
         }
@@ -4186,7 +4334,11 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_SIZE:
         layout();
+        settings::place(settingsPage_);
         return 0;
+    case WM_MOVE:
+        settings::place(settingsPage_);
+        break;
     case WM_GETMINMAXINFO:
         reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {s(700), s(400)};
         return 0;
@@ -4293,6 +4445,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             showAbout();
             return 0;
         }
+        if ((w & 0xFFF0) == kSysSettings) {
+            showSettings();
+            return 0;
+        }
         if ((w & 0xFFF0) == kSysUpdates) {
             updater::showDialog(hwnd_);
             return 0;
@@ -4358,6 +4514,25 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         case IDM_SHOW_ALL: setViewCleared(false); return 0;
         case IDM_DETAIL: detailOpen_ ? closeDetail() : openDetail(); return 0;
         case IDM_ABOUT: showAbout(); return 0;
+        case IDM_SETTINGS: showSettings(); return 0;
+        case IDM_OPEN_EDITOR:
+            if (auto loc = currentLogLocation()) openLogInEditor(loc->first, loc->second);
+            else MessageBeep(MB_ICONASTERISK);
+            return 0;
+        case IDM_OPEN_FOLDER:
+            if (doc()) {
+                // The file of the caret row in a merged log, otherwise all files
+                std::optional<std::size_t> file;
+                if (auto loc = currentLogLocation(); loc && doc()->files().size() > 1 && selectedEntry()) {
+                    const auto& files = doc()->files();
+                    if (auto it = std::find(files.begin(), files.end(), loc->first); it != files.end())
+                        file = static_cast<std::size_t>(it - files.begin());
+                }
+                showLogInFolder(doc()->id(), file);
+            } else {
+                MessageBeep(MB_ICONASTERISK);
+            }
+            return 0;
         case IDM_ZOOM_IN: zoomStep(1); return 0;
         case IDM_ZOOM_OUT: zoomStep(-1); return 0;
         case IDM_ZOOM_RESET: setZoom(100); return 0;

@@ -83,25 +83,20 @@ BEGIN
     PUSHBUTTON      "Cancel",IDCANCEL,243,140,50,14
 END
 
-// Editor for "Open source in editor" (src/win32/EditorDialog.cpp)
-IDD_EDITOR DIALOGEX 0, 0, 340, 226
+// Editor (src/win32/Editor.cpp)
+IDD_EDITOR DIALOGEX 0, 0, 340, 150
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Source editor"
+CAPTION "Editor"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT           "Double-clicking a row or a callstack frame runs this command line (through cmd.exe, so programs on the PATH, %variables% and ""start"" work).",IDC_STATIC,7,7,326,18
-    LTEXT           "&Preset:",IDC_STATIC,7,32,44,8
-    COMBOBOX        IDC_EDITOR_PRESET,54,30,279,200,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "&Command:",IDC_STATIC,7,50,44,8
-    EDITTEXT        IDC_EDITOR_COMMAND,54,48,225,13,ES_AUTOHSCROLL
-    PUSHBUTTON      "&Browse...",IDC_EDITOR_BROWSE,283,47,50,14
-    LTEXT           "",IDC_EDITOR_NOTE,54,64,279,18,SS_NOPREFIX
-    LTEXT           "Placeholders:",IDC_STATIC,7,88,326,8
-    LTEXT           "{file}\t\tfull path of the source file\n{folder}\t\tfolder of the file\n{name}\t\tfile name only\n{line}\t\tline number\n{column}\tcolumn (always 1, the logs carry none)",IDC_STATIC,14,99,319,44,SS_NOPREFIX
-    LTEXT           "Examples:",IDC_STATIC,7,147,326,8
-    LTEXT           "code -g ""{file}:{line}:{column}""\nstart """" devenv.exe /Edit ""{file}"" /Command ""Edit.GoTo {line}""\n""%ProgramFiles%\\Notepad++\\notepad++.exe"" -n{line} ""{file}""",IDC_STATIC,14,158,319,26,SS_NOPREFIX
-    LTEXT           "Preview:",IDC_STATIC,7,188,44,8
-    LTEXT           "",IDC_EDITOR_PREVIEW,54,188,279,16,SS_NOPREFIX
-    DEFPUSHBUTTON   "OK",IDOK,229,205,50,14,WS_GROUP
-    PUSHBUTTON      "Cancel",IDCANCEL,283,205,50,14
+    LTEXT           "",IDC_EDITOR_INTRO,7,7,326,44
+    LTEXT           "&Preset:",IDC_STATIC,7,58,40,8
+    COMBOBOX        IDC_EDITOR_PRESET,50,56,283,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&Command:",IDC_STATIC,7,77,40,8
+    EDITTEXT        IDC_EDITOR_COMMAND,50,75,225,13,ES_AUTOHSCROLL
+    PUSHBUTTON      "&Browse...",IDC_EDITOR_BROWSE,279,74,54,14
+    LTEXT           "",IDC_EDITOR_EFFECTIVE,50,92,283,10,SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT           "Examples:   notepad.exe ""{file}""      code -g ""{file}:{line}""",IDC_STATIC,7,108,326,10,SS_NOPREFIX
+    DEFPUSHBUTTON   "OK",IDOK,229,129,50,14,WS_GROUP
+    PUSHBUTTON      "Cancel",IDCANCEL,283,129,50,14
 END
