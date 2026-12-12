@@ -11,6 +11,7 @@
 
 #define IDD_ABOUT              101
 #define IDD_UPDATE             102
+#define IDD_EDITOR             103
 
 // About
 #define IDC_ABOUT_VERSION      1000
@@ -27,6 +28,13 @@
 #define IDC_UPDATE_STATUS      1020
 #define IDC_UPDATE_CHECK       1021
 #define IDC_UPDATE_INSTALL     1022
+
+// Editor
+#define IDC_EDITOR_PRESET      1030
+#define IDC_EDITOR_COMMAND     1031
+#define IDC_EDITOR_BROWSE      1032
+#define IDC_EDITOR_EFFECTIVE   1033
+#define IDC_EDITOR_INTRO       1034
 
 #ifndef IDC_STATIC
 #define IDC_STATIC             (-1)

@@ -15,12 +15,15 @@ constexpr Command kCommands[] = {
     {IDM_OPEN, ShortcutGroup::Logs, L"Open log"},
     {IDM_RELOAD, ShortcutGroup::Logs, L"Reload log"},
     {IDM_CLOSE, ShortcutGroup::Logs, L"Close log"},
+    {IDM_OPEN_EDITOR, ShortcutGroup::Logs, L"Open the log in the editor, at the current row"},
+    {IDM_OPEN_FOLDER, ShortcutGroup::Logs, L"Show the log file in its folder (Explorer)"},
     {IDM_NEXT, ShortcutGroup::Logs, L"Next log"},
     {IDM_PREV, ShortcutGroup::Logs, L"Previous log"},
     {IDM_PAUSE, ShortcutGroup::Logs, L"Pause / resume live updates"},
     {IDM_CLEAR_VIEW, ShortcutGroup::Logs, L"Clear view: hide all entries so far (the file stays unchanged)"},
     {IDM_SHOW_ALL, ShortcutGroup::Logs, L"Show all entries again after clearing"},
     {IDM_SIDEBAR, ShortcutGroup::Logs, L"Show / hide sidebar"},
+    {IDM_SETTINGS, ShortcutGroup::Logs, L"Settings"},
     {IDM_ABOUT, ShortcutGroup::Logs, L"About LogViewer"},
     {IDM_FIND, ShortcutGroup::Search, L"Search bar: open (the Find button closes it again)"},
     {IDM_FIND_NEXT, ShortcutGroup::Search, L"Next match"},
@@ -56,6 +59,8 @@ constexpr KeyBinding kBindings[] = {
     {FVIRTKEY | FCONTROL, '0', IDM_ZOOM_RESET},        {FVIRTKEY | FCONTROL, VK_NUMPAD0, IDM_ZOOM_RESET},
     {FVIRTKEY | FCONTROL, 'L', IDM_CLEAR_VIEW},        {FVIRTKEY | FCONTROL | FSHIFT, 'L', IDM_SHOW_ALL},
     {FVIRTKEY | FCONTROL, 'S', IDM_FIND_SAVE},
+    {FVIRTKEY | FCONTROL, 'E', IDM_OPEN_EDITOR},        {FVIRTKEY | FCONTROL | FSHIFT, 'E', IDM_OPEN_FOLDER},
+    {FVIRTKEY | FCONTROL, VK_OEM_COMMA, IDM_SETTINGS},
     {FVIRTKEY, VK_F3, IDM_FIND_NEXT},                  {FVIRTKEY | FSHIFT, VK_F3, IDM_FIND_PREV},
 };
 
@@ -139,6 +144,7 @@ std::wstring shortcutText(BYTE virt, WORD key) {
         case VK_PAUSE: t += L"Pause"; break;
         case VK_OEM_PLUS: t += L"+"; break;
         case VK_OEM_MINUS: t += L"-"; break;
+        case VK_OEM_COMMA: t += L","; break;
         case VK_ADD: t += L"Num +"; break;
         case VK_SUBTRACT: t += L"Num -"; break;
         case VK_NUMPAD0: t += L"Num 0"; break;

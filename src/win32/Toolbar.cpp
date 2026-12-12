@@ -20,7 +20,7 @@ namespace {
 /// Icons in the order of the image list.
 enum Image : int {
     ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgPause, ImgClearView, ImgShowAll, ImgFind, ImgRegex, ImgReset, ImgCopy,
-    ImgHeader, ImgSelectAll, ImgCells, ImgAbout, ImgCount
+    ImgHeader, ImgSelectAll, ImgCells, ImgSettings, ImgAbout, ImgCount
 };
 
 /// Code points in Segoe Fluent Icons / Segoe MDL2 Assets (both fonts use the same ones).
@@ -40,6 +40,7 @@ constexpr wchar_t kGlyphs[ImgCount] = {
     L'\xE8FD',  // BulletedList: copy header too
     L'\xE8B3',  // SelectAll
     L'\xE8A9',  // ViewAll (grid): select cells
+    L'\xE713',  // Setting (gear)
     L'\xE946',  // Info: About
 };
 
@@ -74,6 +75,7 @@ constexpr Button kButtons[] = {
     {IDM_SELECT_ALL, ImgSelectAll, kPush, L"Select all", L"Select all rows (cells)"},
     {IDM_CELLS, ImgCells, kCheck, L"Cells", L"Select cells instead of rows"},
     {0, 0, BTNS_SEP, nullptr, nullptr},
+    {IDM_SETTINGS, ImgSettings, kPush, L"Settings", L"Settings: theme, touch, zoom, editor, ..."},
     {IDM_ABOUT, ImgAbout, kPush, L"About", L"About LogViewer, shortcuts, updates"},
 };
 
