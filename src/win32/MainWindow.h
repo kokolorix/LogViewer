@@ -382,7 +382,7 @@ private:
     void openLogInEditor(const std::filesystem::path& file, int line);
     /// Shows the files of log @p docId (or only file @p file of it) in Explorer, selected.
     void showLogInFolder(unsigned docId, std::optional<std::size_t> file = std::nullopt);
-    void chooseEditor();    ///< Editor settings dialog.
+    void chooseEditor(bool forLogs);    ///< Editor settings dialog for logs or for source files.
 
     // --- Settings page (see SettingsPage.h) ---
     void showSettings();

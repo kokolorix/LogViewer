@@ -306,11 +306,11 @@ Einstellungen liegen unter `HKCU\Software\LogViewer`: Fensterposition,
 Spaltenbreiten (getrennt für TSV- und EfConnector-Logs, in 96-DPI-Einheiten,
 damit sie auf jedem Monitor stimmen), Breite des Detailbereichs, Breite und
 Sichtbarkeit der Seitenleiste, Zoom, die Ein/Aus-Einstellungen der
-Werkzeugleiste und der Verlauf (`RecentFiles`). Der Editor (Wert `Editor`,
+Werkzeugleiste und der Verlauf (`RecentFiles`). Es gibt zwei Editoren, je
 eine Befehlsvorlage mit `{file}` und `{line}`, einstellbar auf der
-Einstellungsseite) öffnet Quellstellen und Logdateien; ist er nicht gesetzt,
-gilt die Umgebungsvariable `LOGVIEWER_EDITOR`, sonst
-`code -g "{file}:{line}"`. Schlägt der Befehl fehl, öffnet die mit der Datei
+Einstellungsseite: `LogEditor` für die Logdateien (Standard: die verknüpfte
+Anwendung) und `Editor` für Quellstellen (Standard: `LOGVIEWER_EDITOR`, sonst
+`code -g "{file}:{line}"`). Wird das Programm nicht gefunden, öffnet die
 verknüpfte Anwendung (siehe Editor.h).
 
 Die Einstellungsseite (SettingsPage.h) übernimmt Aufbau und Aussehen aus

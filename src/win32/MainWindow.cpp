@@ -413,7 +413,7 @@ void MainWindow::openMenu(POINT screenPt) {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, hasLog, MEditor, L"Open log in editor\tCtrl+E");
     AppendMenuW(m, hasLog, MFolder, L"Show log in folder\tCtrl+Shift+E");
-    AppendMenuW(m, MF_STRING, MChooseEditor, L"Choose editor\u2026");
+    AppendMenuW(m, MF_STRING, MChooseEditor, L"Editor for logs\u2026");
     if (!recent_.empty()) {
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         for (std::size_t i = 0; i < recent_.size(); ++i) {
@@ -433,7 +433,7 @@ void MainWindow::openMenu(POINT screenPt) {
     if (cmd == MDialog) openFileDialog();
     else if (cmd == MEditor) SendMessageW(hwnd_, WM_COMMAND, IDM_OPEN_EDITOR, 0);
     else if (cmd == MFolder) SendMessageW(hwnd_, WM_COMMAND, IDM_OPEN_FOLDER, 0);
-    else if (cmd == MChooseEditor) chooseEditor();
+    else if (cmd == MChooseEditor) chooseEditor(true);
     else if (cmd == MRemoveMissing) removeMissingRecent();
     else if (cmd == MClear) clearRecent();
     else if (cmd >= MFirst) openRecent(static_cast<std::size_t>(cmd - MFirst), Open::Merge);
@@ -3498,7 +3498,7 @@ void MainWindow::applyTheme() {
 namespace {
 /// Cards of the settings page (ids for MainWindow::onSettingsCard).
 enum SettingsCard {
-    CardTheme = 1, CardTouch, CardLabels, CardZoom, CardSidebar, CardCopyHeader, CardCells, CardEditor,
+    CardTheme = 1, CardTouch, CardLabels, CardZoom, CardSidebar, CardCopyHeader, CardCells, CardLogEditor, CardSourceEditor,
     CardRemoveMissing, CardClearHistory, CardUpdates, CardAbout,
 };
 constexpr int kSettingsZoom[] = {50, 75, 90, 100, 110, 125, 150, 175, 200};
@@ -3550,11 +3550,20 @@ std::vector<settings::Group> MainWindow::settingsModel() const {
     cellsCard.value = cellMode_;
     groups.push_back({L"Table", {headerCard, cellsCard}});
 
-    Card editorCard{CardEditor, Kind::Action, L'\xE70F', L"Editor",
-                    L"Opens logs (Ctrl+E) and source locations; {file} and {line} are replaced"};
-    const std::wstring stored = editor::storedCommand();
-    editorCard.valueText = stored.empty() ? L"Default: " + editor::command() : stored;
-    groups.push_back({L"Editor", {editorCard}});
+    auto editorCard = [](int id, editor::Target t, const wchar_t* title, const wchar_t* description) {
+        Card c{id, Kind::Action, t == editor::Target::Log ? L'\xE8A5' : L'\xE943', title, description};
+        const std::wstring stored = editor::storedCommand(t);
+        const std::wstring effective = editor::command(t);
+        c.valueText = !stored.empty() ? stored
+                      : effective.empty() ? std::wstring(L"Default: associated program")
+                                          : L"Default: " + effective;
+        return c;
+    };
+    groups.push_back({L"Editors",
+                      {editorCard(CardLogEditor, editor::Target::Log, L"Editor for logs",
+                                  L"Open log in editor (Ctrl+E), at the row with the caret: {file}, {line}"),
+                       editorCard(CardSourceEditor, editor::Target::Source, L"Editor for source files",
+                                  L"Source location of an entry (double-click, call stack): {file}, {line}")}});
 
     Card missingCard{CardRemoveMissing, Kind::Action, 0, L"Remove missing files from history", L""};
     missingCard.enabled = !recent_.empty();
@@ -3590,7 +3599,8 @@ void MainWindow::onSettingsCard(int id, int option) {
     case CardSidebar: setSidebarVisible(!sidebarVisible_); break;
     case CardCopyHeader: setCopyHeader(!copyHeader_); break;
     case CardCells: setCellMode(!cellMode_); break;
-    case CardEditor: chooseEditor(); break;
+    case CardLogEditor: chooseEditor(true); break;
+    case CardSourceEditor: chooseEditor(false); break;
     case CardRemoveMissing: removeMissingRecent(); break;
     case CardClearHistory: clearRecent(); break;
     case CardUpdates: updater::showDialog(hwnd_); break;
@@ -4075,7 +4085,7 @@ void MainWindow::openFileDialog(Open mode) {
 }
 
 void MainWindow::openLocation(const std::string& file, int line) {
-    editor::open(hwnd_, std::filesystem::path(widen(file)), line);
+    editor::open(hwnd_, std::filesystem::path(widen(file)), line, editor::Target::Source);
 }
 
 std::optional<std::pair<std::filesystem::path, int>> MainWindow::currentLogLocation() const {
@@ -4088,7 +4098,9 @@ std::optional<std::pair<std::filesystem::path, int>> MainWindow::currentLogLocat
     return std::pair{d->files().front(), 0};
 }
 
-void MainWindow::openLogInEditor(const std::filesystem::path& file, int line) { editor::open(hwnd_, file, line); }
+void MainWindow::openLogInEditor(const std::filesystem::path& file, int line) {
+    editor::open(hwnd_, file, line, editor::Target::Log);
+}
 
 void MainWindow::showLogInFolder(unsigned docId, std::optional<std::size_t> file) {
     const auto* d = ws_.find(docId);
@@ -4097,8 +4109,8 @@ void MainWindow::showLogInFolder(unsigned docId, std::optional<std::size_t> file
     else editor::showInFolder(hwnd_, d->files());
 }
 
-void MainWindow::chooseEditor() {
-    editor::showDialog(settingsPage_ ? settingsPage_ : hwnd_);
+void MainWindow::chooseEditor(bool forLogs) {
+    editor::showDialog(settingsPage_ ? settingsPage_ : hwnd_, forLogs ? editor::Target::Log : editor::Target::Source);
     settings::refresh(settingsPage_);
 }
 

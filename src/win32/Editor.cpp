@@ -22,7 +22,8 @@ namespace lvw::editor {
 namespace {
 
 constexpr wchar_t kRegKey[] = L"Software\\LogViewer";
-constexpr wchar_t kRegValue[] = L"Editor";
+/// Registry value per target: "Editor" (as before: source locations), "LogEditor".
+const wchar_t* regValue(Target t) { return t == Target::Log ? L"LogEditor" : L"Editor"; }
 constexpr wchar_t kEnvVar[] = L"LOGVIEWER_EDITOR";
 constexpr wchar_t kDefault[] = L"code -g \"{file}:{line}\"";
 
@@ -110,7 +111,7 @@ struct Preset {
 };
 
 const Preset kPresets[] = {
-    {L"Default (LOGVIEWER_EDITOR, else VS Code)", [] { return std::wstring{}; }},
+    {L"Default (see below)", [] { return std::wstring{}; }},
     {L"Notepad", [] { return std::wstring(L"notepad.exe \"{file}\""); }},
     {L"Notepad++",
      [] {
@@ -141,14 +142,18 @@ std::wstring itemText(HWND dlg, int id) {
 }
 
 /// Under the field: what runs when the field is empty.
+Target targetOf(HWND dlg) { return static_cast<Target>(GetWindowLongPtrW(dlg, DWLP_USER)); }
+
+/// What runs when the field is empty.
+std::wstring defaultText(Target t) {
+    if (t == Target::Log) return L"Empty: the program Windows associates with the file (no line)";
+    const std::wstring env = envCommand();
+    return env.empty() ? L"Empty: VS Code (" + std::wstring(kDefault) + L")" : L"Empty: LOGVIEWER_EDITOR (" + env + L")";
+}
+
 void showEffective(HWND dlg) {
-    std::wstring text;
-    if (trimmed(itemText(dlg, IDC_EDITOR_COMMAND)).empty()) {
-        const std::wstring env = envCommand();
-        text = env.empty() ? L"Empty: VS Code (" + std::wstring(kDefault) + L")"
-                           : L"Empty: LOGVIEWER_EDITOR (" + env + L")";
-    }
-    SetDlgItemTextW(dlg, IDC_EDITOR_EFFECTIVE, text.c_str());
+    const bool empty = trimmed(itemText(dlg, IDC_EDITOR_COMMAND)).empty();
+    SetDlgItemTextW(dlg, IDC_EDITOR_EFFECTIVE, empty ? defaultText(targetOf(dlg)).c_str() : L"");
 }
 
 void browse(HWND dlg) {
@@ -168,10 +173,23 @@ void browse(HWND dlg) {
 INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
     case WM_INITDIALOG: {
+        const auto target = static_cast<Target>(l);
+        SetWindowLongPtrW(dlg, DWLP_USER, static_cast<LONG_PTR>(target));
+        SetWindowTextW(dlg, target == Target::Log ? L"Editor for logs" : L"Editor for source files");
+        SetDlgItemTextW(dlg, IDC_EDITOR_INTRO,
+                        target == Target::Log
+                            ? L"Command that opens a log file (Ctrl+E, at the row with the caret). {file} is replaced by "
+                              L"the file, {line} by the line number. It runs through cmd.exe, so programs on the PATH and "
+                              L"%variables% work. If the program is not found, the file opens with the program Windows "
+                              L"associates with it."
+                            : L"Command that opens a source location of a log entry (double-click, call stack). {file} is "
+                              L"replaced by the file, {line} by the line number. It runs through cmd.exe, so programs on "
+                              L"the PATH and %variables% work. If the program is not found, the file opens with the "
+                              L"program Windows associates with it.");
         HWND combo = GetDlgItem(dlg, IDC_EDITOR_PRESET);
         for (const Preset& p : kPresets) SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(p.label));
         SendMessageW(combo, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"Choose to fill in the command"));
-        SetDlgItemTextW(dlg, IDC_EDITOR_COMMAND, storedCommand().c_str());
+        SetDlgItemTextW(dlg, IDC_EDITOR_COMMAND, storedCommand(target).c_str());
         SendDlgItemMessageW(dlg, IDC_EDITOR_COMMAND, EM_SETCUEBANNER, TRUE,
                             reinterpret_cast<LPARAM>(L"e.g. notepad.exe \"{file}\""));
         showEffective(dlg);
@@ -209,7 +227,7 @@ INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
                                 L"LogViewer", MB_ICONQUESTION | MB_YESNO) != IDYES)
                     return TRUE;
             }
-            storeCommand(cmd);
+            storeCommand(targetOf(dlg), cmd);
             EndDialog(dlg, IDOK);
             return TRUE;
         }
@@ -222,32 +240,35 @@ INT_PTR CALLBACK dialogProc(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
 
 } // namespace
 
-std::wstring storedCommand() {
+std::wstring storedCommand(Target t) {
+    const wchar_t* value = regValue(t);
     DWORD bytes = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, kRegValue, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS ||
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, value, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS ||
         bytes < sizeof(wchar_t))
         return {};
     std::wstring s(bytes / sizeof(wchar_t), L'\0');
-    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, kRegValue, RRF_RT_REG_SZ, nullptr, s.data(), &bytes) != ERROR_SUCCESS)
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, value, RRF_RT_REG_SZ, nullptr, s.data(), &bytes) != ERROR_SUCCESS)
         return {};
     s.resize(wcslen(s.c_str()));
     return trimmed(s);
 }
 
-void storeCommand(const std::wstring& command) {
+void storeCommand(Target t, const std::wstring& command) {
+    const wchar_t* value = regValue(t);
     HKEY key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegKey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
     const std::wstring c = trimmed(command);
-    if (c.empty()) RegDeleteValueW(key, kRegValue);
+    if (c.empty()) RegDeleteValueW(key, value);
     else
-        RegSetValueExW(key, kRegValue, 0, REG_SZ, reinterpret_cast<const BYTE*>(c.c_str()),
+        RegSetValueExW(key, value, 0, REG_SZ, reinterpret_cast<const BYTE*>(c.c_str()),
                        static_cast<DWORD>((c.size() + 1) * sizeof(wchar_t)));
     RegCloseKey(key);
 }
 
-std::wstring command() {
-    if (auto s = storedCommand(); !s.empty()) return s;
+std::wstring command(Target t) {
+    if (auto s = storedCommand(t); !s.empty()) return s;
+    if (t == Target::Log) return {};
     if (auto e = envCommand(); !e.empty()) return e;
     return kDefault;
 }
@@ -256,7 +277,7 @@ std::wstring expand(const std::wstring& tmpl, const std::wstring& file, int line
     return replaceAll(replaceAll(tmpl, L"{file}", file), L"{line}", std::to_wstring(std::max(1, line)));
 }
 
-void open(HWND owner, const std::filesystem::path& file, int line) {
+void open(HWND owner, const std::filesystem::path& file, int line, Target t) {
     const std::wstring wf = file.wstring();
     if (GetFileAttributesW(wf.c_str()) == INVALID_FILE_ATTRIBUTES) {
         MessageBoxW(owner, (L"File not found:\n" + wf).c_str(), L"LogViewer", MB_ICONINFORMATION);
@@ -267,7 +288,12 @@ void open(HWND owner, const std::filesystem::path& file, int line) {
     wchar_t sys[MAX_PATH];
     const UINT n = GetSystemDirectoryW(sys, MAX_PATH);
     std::wstring app = n && n < MAX_PATH ? std::wstring(sys) + L"\\cmd.exe" : std::wstring{};
-    std::wstring cmd = L"cmd.exe /c \"" + expand(command(), wf, line) + L"\"";
+    const std::wstring tmpl = command(t);
+    if (tmpl.empty()) {
+        openAssociated(wf);
+        return;
+    }
+    std::wstring cmd = L"cmd.exe /c \"" + expand(tmpl, wf, line) + L"\"";
     std::thread([app, cmd, wf]() mutable {
         STARTUPINFOW si{sizeof(si)};
         PROCESS_INFORMATION pi{};
@@ -328,8 +354,9 @@ void showInFolder(HWND owner, const std::vector<std::filesystem::path>& files) {
     }
 }
 
-bool showDialog(HWND parent) {
-    return DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_EDITOR), parent, dialogProc, 0) == IDOK;
+bool showDialog(HWND parent, Target t) {
+    return DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_EDITOR), parent, dialogProc,
+                           static_cast<LPARAM>(t)) == IDOK;
 }
 
 } // namespace lvw::editor
