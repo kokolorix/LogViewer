@@ -4049,6 +4049,8 @@ void MainWindow::copySelection(bool invertHeader, bool table) {
         if (auto r = sidebar_.selected()) copyFilter(*r);
         return;
     }
+    // Text selected in the details; nothing selected there: the rows of the table as before
+    if (focus && focus == detail_.body() && detail_.copySelection()) return;
     auto* sel = selection();
     if (!sel || !view_) return;
     // Tab-separated in display order of the columns, e.g. for Excel or a database
@@ -4153,6 +4155,9 @@ void MainWindow::loadSettings() {
         dw > 200 && dw < 5000)
         detailWidth96_ = static_cast<int>(dw);
     sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"DetailWrap", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
+        detailWrap_ = static_cast<unsigned>(dw);
+    sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"SidebarWidth", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
         dw >= 100 && dw < 3000)
         sidebarWidth96_ = static_cast<int>(dw);
@@ -4200,6 +4205,8 @@ void MainWindow::saveSettings() {
                    sizeof(txtColWidth96_));
     DWORD dw = static_cast<DWORD>(detailWidth96_);
     RegSetValueExW(key, L"DetailWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = static_cast<DWORD>(detail_.wrapMask());
+    RegSetValueExW(key, L"DetailWrap", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(sidebarWidth96_);
     RegSetValueExW(key, L"SidebarWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = sidebarVisible_ ? 1 : 0;
@@ -4326,6 +4333,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 layout();
             });
         detail_.setZoom(zoom_);
+        if (detailWrap_) detail_.setWrapMask(*detailWrap_);
         attachTouch();
         updateTouchMode();
         applyTheme();
@@ -4489,6 +4497,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             HWND focus = GetFocus();
             if (isEdit(focus)) SendMessageW(focus, EM_SETSEL, 0, -1);
             else if (focus == list_) selectAll();
+            else if (focus == detail_.body()) detail_.selectAll();
             return 0;
         }
         case IDM_CELLS: setCellMode(!cellMode_); return 0;
@@ -4555,7 +4564,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case IDM_ESCAPE:
-            if (GetFocus() == findEdit_ || (findVisible_ && !detailOpen_ && GetFocus() == list_)) hideFind();
+            if (GetFocus() == detail_.body() && detail_.hasSelection()) detail_.clearSelection();
+            else if (GetFocus() == findEdit_ || (findVisible_ && !detailOpen_ && GetFocus() == list_)) hideFind();
             else if (detailOpen_) closeDetail();
             else SetFocus(list_);
             return 0;

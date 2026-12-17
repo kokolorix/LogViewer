@@ -11,6 +11,12 @@
  * callstack rows then scroll as one surface, follow the zoom of the table
  * and use the same colours. Double-clicking a callstack frame opens
  * file:line in the editor, right-click offers copying.
+ *
+ * The texts (overview values, message, detail, callstack frames and the EfConnector sections)
+ * are laid out line by line by the pane itself, so parts of them can be
+ * selected with the mouse like in an edit control: drag, Shift+click,
+ * double-click selects a word, Ctrl+C copies, Ctrl+A selects everything.
+ * A selection may span several sections; copying joins them with line breaks.
  */
 
 #pragma once
@@ -21,8 +27,10 @@
 #include "core/LogModel.h"
 
 #include <array>
+#include <compare>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace lvw {
@@ -88,6 +96,18 @@ public:
     void scrollBy(int dy) { scrollTo(scrollY_ + dy); }   ///< Touch pan.
     /// @brief All sections as text, for "copy all".
     std::wstring allText() const;
+    /// @brief Whether a part of the texts is selected.
+    bool hasSelection() const { return anchor_ != caret_; }
+    /// @brief Copies the selected text to the clipboard; false if nothing is selected.
+    bool copySelection();
+    /// @brief Selects all visible texts (Ctrl+A in the pane).
+    void selectAll();
+    /// @brief Removes the selection (Esc in the pane).
+    void clearSelection();
+    /// @brief Word wrap per section as bit mask (bit = Section), for saving in the settings.
+    unsigned wrapMask() const;
+    /// @brief Restores the word wrap saved with wrapMask().
+    void setWrapMask(unsigned mask);
 
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
 
@@ -122,6 +142,44 @@ private:
     void paintTitle(HDC dc);
     void paintBody(HDC dc, const RECT& client);
     const Item* hit(POINT clientPt) const;
+
+    // Selectable text
+    /// Text colour of a part of a block (resolved at paint time, so a theme switch needs no rebuild).
+    enum class Ink { Text1, Text2, Accent, Link };
+    /// A selectable text: an overview value, a text section or a callstack frame, in display order.
+    struct TextBlock {
+        std::wstring text;   ///< As displayed: tabs expanded to spaces.
+        bool visible = false; ///< Laid out (its section is not collapsed).
+        std::vector<std::pair<int, Ink>> spans;   ///< Colour runs: (end, ink), ascending; empty = all Text1.
+    };
+    /// A laid-out line of a block.
+    struct TextLine {
+        int block;
+        int start, len;   ///< Characters of the block's text (without the line break).
+        int x, y, width;  ///< Content coordinates; width = available width.
+        bool brk;         ///< A hard line break follows (shown as selected when the selection goes past it).
+        bool clip = false; ///< Not wrapped: may be wider than width, cut off at the right edge when painted.
+    };
+    /// A position in the texts: character index in a block.
+    struct TextPos {
+        int block = 0, pos = 0;
+        auto operator<=>(const TextPos&) const = default;
+    };
+    void buildBlocks();
+    /// Lays out block @p b at x/y with the given width; returns the height. Without @p wrap only hard breaks split lines.
+    int layoutText(HDC dc, int b, int x, int y, int width, bool wrap);
+    /// The "Wrap" toggle in a section header (client coordinates of the header rectangle).
+    RECT wrapRect(const RECT& header) const;
+    void toggleWrap(int sec);
+    void paintLines(HDC dc, int b, int dy, const RECT& client);
+    /// Text position nearest to a point in client coordinates (nullopt: no texts).
+    std::optional<TextPos> textPosAt(POINT clientPt) const;
+    /// Whether the point lies on a text (I-beam cursor).
+    bool onText(POINT clientPt) const;
+    std::wstring selectedText() const;
+    void selectWordAt(TextPos p);
+    void autoScroll();
+
     RECT closeRect() const;
     RECT maxRect() const;
 
@@ -145,6 +203,9 @@ private:
     /// Kept when the row changes (who closed Callstack wants it closed for the next row too);
     /// EfConnector details collapsed at first, as in the HTML viewer.
     std::array<bool, SectionCount> collapsed_{false, false, false, false, false, true, false};
+    /// Word wrap per section, toggled in the section header; kept when the row changes like collapsed_.
+    /// Overview and callstack are tables of short rows: not wrapped, long values are cut at the right edge.
+    std::array<bool, SectionCount> wrap_{false, true, true, false, true, true, true};
 
     std::vector<Item> items_;
     int contentHeight_ = 0;
@@ -152,6 +213,17 @@ private:
     int hotItem_ = -1;
     int hotButton_ = 0;      ///< 1 = maximise, 2 = close.
     bool maximized_ = false;
+
+    std::vector<TextBlock> blocks_;
+    std::vector<int> overviewBlock_;                 ///< Per overview field: block index or -1 (badge).
+    std::array<int, SectionCount> sectionBlock_{};   ///< Per section: block index or -1 (Callstack: first frame).
+    std::vector<int> overviewRowY_;                  ///< Per overview field: top of its row (content coordinates).
+    std::vector<TextLine> lines_;                    ///< Sorted by block, then y.
+    int lineH_ = 1;
+    TextPos anchor_, caret_;                         ///< Selection; equal = nothing selected.
+    bool selecting_ = false;                         ///< Mouse drag in progress.
+    POINT lastMouse_{};                              ///< For auto scrolling while dragging.
+    HWND focusBefore_ = nullptr;                     ///< Gets the focus back after a click that selected nothing.
 };
 
 } // namespace lvw

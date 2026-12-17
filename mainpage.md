@@ -29,6 +29,10 @@ beschreibt den Aufbau des Codes und vor allem, **warum** er so gebaut ist.
   Auswertung der Selektion in der Statuszeile.
 - Detailbereich mit Callstack (Doppelklick öffnet Datei:Zeile im Editor) bzw.
   formatierten SOAP-/JSON-Nutzlasten.
+  Die Texte darin (auch der Callstack) lassen sich teilweise mit der Maus markieren (Ziehen, Shift+Klick,
+  Doppelklick = Wort, Ctrl+A) und mit Ctrl+C oder dem Kontextmenü kopieren.
+  Zeilenumbruch pro Abschnitt umschaltbar (Schalter „Wrap“ im Abschnittskopf oder Kontextmenü);
+  Overview und Callstack brechen standardmässig nicht um, lange Zeilen werden am Rand abgeschnitten.
 - Ein einziges EXE ohne Installer, das sich selbst aktualisieren kann.
 
 ## Schichten
@@ -303,6 +307,7 @@ startet ein eigenes Fenster.
 ## Persistenz
 
 Einstellungen liegen unter `HKCU\Software\LogViewer`: Fensterposition,
+Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske),
 Spaltenbreiten (getrennt für TSV- und EfConnector-Logs, in 96-DPI-Einheiten,
 damit sie auf jedem Monitor stimmen), Breite des Detailbereichs, Breite und
 Sichtbarkeit der Seitenleiste, Zoom, die Ein/Aus-Einstellungen der
