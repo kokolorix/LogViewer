@@ -29,6 +29,8 @@ beschreibt den Aufbau des Codes und vor allem, **warum** er so gebaut ist.
   Auswertung der Selektion in der Statuszeile.
 - Detailbereich mit Callstack (Doppelklick öffnet Datei:Zeile im Editor) bzw.
   formatierten SOAP-/JSON-Nutzlasten.
+  Die Texte darin lassen sich teilweise mit der Maus markieren (Ziehen, Shift+Klick,
+  Doppelklick = Wort, Ctrl+A) und mit Ctrl+C oder dem Kontextmenü kopieren.
 - Ein einziges EXE ohne Installer, das sich selbst aktualisieren kann.
 
 ## Schichten

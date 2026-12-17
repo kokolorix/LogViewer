@@ -8,6 +8,7 @@
 #include "core/EfConnector.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstring>
 #include <cwctype>
 
@@ -30,6 +31,41 @@ std::wstring multilineClipped(const std::string& s) {
     return multiline(std::string_view(s).substr(0, n)) + L"\r\n\r\n\u2026 (" + std::to_wstring(s.size() - n) +
            L" more bytes not shown)";
 }
+
+/// Tabs -> spaces up to the next multiple of 8 (as DT_EXPANDTABS did), so lines can be measured and hit tested.
+std::wstring expandTabs(const std::wstring& s) {
+    if (s.find(L'\t') == std::wstring::npos) return s;
+    std::wstring out;
+    out.reserve(s.size() + 64);
+    std::size_t col = 0;
+    for (wchar_t c : s) {
+        if (c == L'\t') {
+            std::size_t n = 8 - col % 8;
+            out.append(n, L' ');
+            col += n;
+        } else {
+            out += c;
+            col = (c == L'\r' || c == L'\n') ? 0 : col + 1;
+        }
+    }
+    return out;
+}
+
+void copyToClipboard(HWND owner, const std::wstring& text) {
+    if (!OpenClipboard(owner)) return;
+    EmptyClipboard();
+    std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        memcpy(GlobalLock(mem), text.c_str(), bytes);
+        GlobalUnlock(mem);
+        if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+    }
+    CloseClipboard();
+}
+
+constexpr UINT_PTR kTimerAutoScroll = 1;
+
+bool isWordChar(wchar_t c) { return iswalnum(c) || c == L'_'; }
 } // namespace
 
 // ================================================================ Body ==
@@ -109,6 +145,7 @@ void DetailPane::clear() {
     frames_.clear();
     scrollY_ = 0;
     hotItem_ = -1;
+    buildBlocks();
     relayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -160,6 +197,7 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
         results_ = multilineClipped(lv::efResultsText(e));
         scrollY_ = 0;
         hotItem_ = -1;
+        buildBlocks();
         relayout();
         InvalidateRect(hwnd_, nullptr, FALSE);
         InvalidateRect(body(), nullptr, FALSE);
@@ -189,6 +227,7 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
     frames_ = lv::parseCallstack(e.field(Field::Callstack));
     scrollY_ = 0;
     hotItem_ = -1;
+    buildBlocks();
     relayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
     InvalidateRect(body(), nullptr, FALSE);
@@ -198,9 +237,22 @@ void DetailPane::refresh(const lv::LogModel& model) {
     if (!entry_) return;
     const std::uint32_t idx = *entry_;
     const int y = scrollY_;
+    const TextPos a = anchor_, c = caret_;
+    const std::size_t blocks = blocks_.size();
     entry_.reset();
     show(model, idx);
+    // Same entry (response arrived, theme changed): keep the selection where it still fits
+    if (blocks_.size() == blocks) {
+        auto clampPos = [this](TextPos p) {
+            if (p.block >= 0 && p.block < static_cast<int>(blocks_.size()))
+                p.pos = std::min(p.pos, static_cast<int>(blocks_[static_cast<std::size_t>(p.block)].text.size()));
+            return p;
+        };
+        anchor_ = clampPos(a);
+        caret_ = clampPos(c);
+    }
     scrollTo(y);
+    InvalidateRect(body(), nullptr, FALSE);
 }
 
 bool DetailPane::hasSection(int sec) const {
@@ -279,6 +331,9 @@ std::wstring DetailPane::allText() const {
 
 void DetailPane::relayout() {
     items_.clear();
+    lines_.clear();
+    overviewRowY_.assign(overview_.size(), 0);
+    for (auto& bl : blocks_) bl.visible = false;
     contentHeight_ = 0;
     HWND b = body();
     if (!b || !bodyFonts_) return;
@@ -288,14 +343,10 @@ void DetailPane::relayout() {
     const int pad = zs(14), headerH = zs(26), rowH = zs(19), labelW = zs(110);
 
     HDC dc = GetDC(b);
-    auto measure = [&](HFONT f, const std::wstring& text, int w) {
-        auto of = SelectObject(dc, f);
-        RECT r{0, 0, std::max(w, 10), 0};
-        DrawTextW(dc, text.empty() ? L" " : text.c_str(), -1, &r,
-                  DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_EXPANDTABS | DT_NOPREFIX);
-        SelectObject(dc, of);
-        return static_cast<int>(r.bottom);
-    };
+    auto of = SelectObject(dc, bodyFonts_->mono);
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    lineH_ = std::max<int>(1, tm.tmHeight);
 
     int y = 0;
     for (int sec = 0; sec < SectionCount; ++sec) {
@@ -307,8 +358,11 @@ void DetailPane::relayout() {
         y += zs(8);
         switch (sec) {
         case Overview:
-            for (auto& f : overview_) {
-                int h = f.badge ? rowH : std::max(rowH, measure(bodyFonts_->mono, f.value, width - pad * 2 - labelW) + zs(3));
+            for (std::size_t i = 0; i < overview_.size(); ++i) {
+                overviewRowY_[i] = y;
+                const int blk = overviewBlock_[i];
+                int h = blk < 0 ? rowH
+                                : std::max(rowH, layoutText(dc, blk, pad + labelW, y + zs(2), width - pad * 2 - labelW) + zs(3));
                 y += h;
             }
             break;
@@ -317,7 +371,7 @@ void DetailPane::relayout() {
         case Arguments:
         case EfDetails:
         case Results:
-            y += measure(bodyFonts_->mono, *textOf(sec), width - pad * 2);
+            y += layoutText(dc, sectionBlock_[static_cast<std::size_t>(sec)], pad, y, width - pad * 2);
             break;
         case Callstack:
             for (std::size_t i = 0; i < frames_.size(); ++i) {
@@ -330,6 +384,7 @@ void DetailPane::relayout() {
         items_.push_back({Item::Body, sec, {0, top, width, y}});
         y += 1; // separator line
     }
+    SelectObject(dc, of);
     ReleaseDC(b, dc);
     contentHeight_ = y;
     updateScroll();
@@ -361,6 +416,246 @@ const DetailPane::Item* DetailPane::hit(POINT p) const {
     for (const auto& it : items_)
         if (it.kind != Item::Body && PtInRect(&it.rc, p)) return &it;
     return nullptr;
+}
+
+// -------------------------------------------------------- Selectable text --
+
+void DetailPane::buildBlocks() {
+    blocks_.clear();
+    overviewBlock_.assign(overview_.size(), -1);
+    sectionBlock_.fill(-1);
+    for (std::size_t i = 0; i < overview_.size(); ++i) {
+        if (overview_[i].badge) continue;
+        overviewBlock_[i] = static_cast<int>(blocks_.size());
+        blocks_.push_back({overview_[i].value});
+    }
+    for (int sec = 0; sec < SectionCount; ++sec) {
+        const std::wstring* t = textOf(sec);
+        if (!t || !hasSection(sec)) continue;
+        sectionBlock_[static_cast<std::size_t>(sec)] = static_cast<int>(blocks_.size());
+        blocks_.push_back({expandTabs(*t)});
+    }
+    anchor_ = caret_ = {};
+    if (selecting_) {
+        selecting_ = false;
+        if (GetCapture() == body()) ReleaseCapture();
+    }
+}
+
+int DetailPane::layoutText(HDC dc, int b, int x, int y, int width) {
+    if (b < 0) return 0;
+    TextBlock& blk = blocks_[static_cast<std::size_t>(b)];
+    blk.visible = true;
+    const std::wstring& t = blk.text;
+    width = std::max(width, 10);
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    const int initialChunk = width / std::max<int>(1, tm.tmAveCharWidth) * 2 + 8;
+    const int n = static_cast<int>(t.size());
+    const int y0 = y;
+    int i = 0;
+    do {
+        int e = i;   // end of the paragraph
+        while (e < n && t[e] != L'\r' && t[e] != L'\n') ++e;
+        int p = i;
+        do {
+            const int rem = e - p;
+            int fit = rem;
+            if (rem > 0) {
+                // Measure only a bit more than fits (long paragraphs would make this quadratic)
+                int chunk = std::min(rem, initialChunk);
+                for (;;) {
+                    int f = 0;
+                    SIZE sz{};
+                    GetTextExtentExPointW(dc, t.data() + p, chunk, width, &f, nullptr, &sz);
+                    if (f < chunk || chunk == rem) {
+                        fit = f;
+                        break;
+                    }
+                    chunk = std::min(rem, chunk * 2);
+                }
+            }
+            int end = p + fit;
+            if (fit < rem) {
+                if (t[end] == L' ') {
+                    while (end < e && t[end] == L' ') ++end;   // spaces hang over the right edge, like DT_WORDBREAK
+                } else {
+                    int k = end;
+                    while (k > p && t[k - 1] != L' ') --k;
+                    if (k > p) end = k;   // break after the last space
+                    else {                // one long word: break inside it
+                        end = std::max(end, p + 1);
+                        if (end < e && IS_LOW_SURROGATE(t[end])) end = end > p + 1 ? end - 1 : end + 1;
+                    }
+                }
+            }
+            lines_.push_back({b, p, end - p, x, y, width, false});
+            y += lineH_;
+            p = end;
+        } while (p < e);
+        if (e < n) {
+            lines_.back().brk = true;
+            i = e + (t[e] == L'\r' && e + 1 < n && t[e + 1] == L'\n' ? 2 : 1);
+            if (i == n) {   // ends with a line break: an empty last line
+                lines_.push_back({b, n, 0, x, y, width, false});
+                y += lineH_;
+            }
+        } else {
+            i = n;
+        }
+    } while (i < n);
+    return y - y0;
+}
+
+void DetailPane::paintLines(HDC dc, int b, int dy, const RECT& client) {
+    if (b < 0) return;
+    SelectObject(dc, bodyFonts_->mono);
+    SetTextColor(dc, theme::pal().text1);
+    const std::wstring& t = blocks_[static_cast<std::size_t>(b)].text;
+    const auto [lo, hi] = std::minmax(anchor_, caret_);
+    const bool any = lo != hi;
+    auto extent = [&](int start, int count) {
+        if (count <= 0) return 0;
+        SIZE sz{};
+        GetTextExtentPoint32W(dc, t.data() + start, count, &sz);
+        return static_cast<int>(sz.cx);
+    };
+    auto it = std::lower_bound(lines_.begin(), lines_.end(), b, [](const TextLine& l, int blk) { return l.block < blk; });
+    for (; it != lines_.end() && it->block == b; ++it) {
+        const int top = it->y + dy;
+        if (top + lineH_ <= client.top) continue;
+        if (top >= client.bottom) break;
+        if (any) {
+            const int ls = it->start, le = it->start + it->len;
+            const int s0 = lo.block < b ? ls : lo.block > b ? INT_MAX : std::max(lo.pos, ls);
+            const int s1 = hi.block > b ? le : hi.block < b ? INT_MIN : std::min(hi.pos, le);
+            const bool brkSel = it->brk && lo <= TextPos{b, le} && TextPos{b, le} < hi;
+            if (s1 > s0 || (brkSel && s0 <= le)) {
+                int x0 = it->x + extent(ls, std::max(s0, ls) - ls);
+                int x1 = it->x + extent(ls, std::max(s1, ls) - ls);
+                if (brkSel) x1 += std::max(2, lineH_ / 2);   // the selected line break
+                x1 = std::min(x1, it->x + it->width + zs(6));
+                theme::fillRect(dc, RECT{x0, top, x1, top + lineH_}, theme::pal().rowSel);
+            }
+        }
+        if (it->len > 0) ExtTextOutW(dc, it->x, top, 0, nullptr, t.data() + it->start, static_cast<UINT>(it->len), nullptr);
+    }
+}
+
+std::optional<DetailPane::TextPos> DetailPane::textPosAt(POINT client) const {
+    if (lines_.empty()) return std::nullopt;
+    const POINT p{client.x, client.y + scrollY_};
+    auto it = std::partition_point(lines_.begin(), lines_.end(), [&](const TextLine& l) { return l.y + lineH_ <= p.y; });
+    if (it == lines_.end()) {
+        const TextLine& l = lines_.back();
+        return TextPos{l.block, l.start + l.len};
+    }
+    if (p.y < it->y || p.x <= it->x || it->len == 0) return TextPos{it->block, it->start};   // gap above or left of the line
+    const std::wstring& t = blocks_[static_cast<std::size_t>(it->block)].text;
+    HDC dc = GetDC(body());
+    auto of = SelectObject(dc, bodyFonts_->mono);
+    std::vector<int> dx(static_cast<std::size_t>(it->len));
+    int fit = 0;
+    SIZE sz{};
+    GetTextExtentExPointW(dc, t.data() + it->start, it->len, INT_MAX, &fit, dx.data(), &sz);
+    SelectObject(dc, of);
+    ReleaseDC(body(), dc);
+    const int rel = p.x - it->x;
+    int prev = 0;
+    for (int k = 0; k < it->len; ++k) {
+        const int next = dx[static_cast<std::size_t>(k)];
+        if (rel < (prev + next) / 2) {
+            int pos = it->start + k;
+            if (pos > 0 && IS_LOW_SURROGATE(t[static_cast<std::size_t>(pos)])) --pos;
+            return TextPos{it->block, pos};
+        }
+        prev = next;
+    }
+    return TextPos{it->block, it->start + it->len};
+}
+
+bool DetailPane::onText(POINT client) const {
+    const POINT p{client.x, client.y + scrollY_};
+    auto it = std::partition_point(lines_.begin(), lines_.end(), [&](const TextLine& l) { return l.y + lineH_ <= p.y; });
+    return it != lines_.end() && p.y >= it->y && p.x >= it->x && p.x < it->x + it->width;
+}
+
+std::wstring DetailPane::selectedText() const {
+    const auto [lo, hi] = std::minmax(anchor_, caret_);
+    std::wstring r;
+    bool first = true;
+    for (int b = lo.block; b <= hi.block && b < static_cast<int>(blocks_.size()); ++b) {
+        const TextBlock& blk = blocks_[static_cast<std::size_t>(b)];
+        if (!blk.visible) continue;   // collapsed section
+        const int size = static_cast<int>(blk.text.size());
+        const int s = b == lo.block ? std::min(lo.pos, size) : 0;
+        const int e = b == hi.block ? std::min(hi.pos, size) : size;
+        if (!first) r += L"\r\n";
+        first = false;
+        if (e > s) r.append(blk.text, static_cast<std::size_t>(s), static_cast<std::size_t>(e - s));
+    }
+    return r;
+}
+
+bool DetailPane::copySelection() {
+    if (!hasSelection()) return false;
+    std::wstring t = selectedText();
+    if (t.empty()) return false;
+    copyToClipboard(body(), t);
+    return true;
+}
+
+void DetailPane::selectAll() {
+    int first = -1, last = -1;
+    for (int b = 0; b < static_cast<int>(blocks_.size()); ++b)
+        if (blocks_[static_cast<std::size_t>(b)].visible) {
+            if (first < 0) first = b;
+            last = b;
+        }
+    if (first < 0) return;
+    anchor_ = {first, 0};
+    caret_ = {last, static_cast<int>(blocks_[static_cast<std::size_t>(last)].text.size())};
+    InvalidateRect(body(), nullptr, FALSE);
+}
+
+void DetailPane::clearSelection() {
+    anchor_ = caret_;
+    InvalidateRect(body(), nullptr, FALSE);
+}
+
+void DetailPane::selectWordAt(TextPos p) {
+    const std::wstring& t = blocks_[static_cast<std::size_t>(p.block)].text;
+    const int n = static_cast<int>(t.size());
+    if (n == 0) return;
+    int i = std::min(p.pos, n - 1);
+    if (t[static_cast<std::size_t>(i)] == L'\r' || t[static_cast<std::size_t>(i)] == L'\n') {
+        if (i == 0 || !isWordChar(t[static_cast<std::size_t>(i - 1)])) return;
+        --i;   // double-click right of the last word of a line
+    }
+    int s = i, e = i + 1;
+    if (isWordChar(t[static_cast<std::size_t>(i)])) {
+        while (s > 0 && isWordChar(t[static_cast<std::size_t>(s - 1)])) --s;
+        while (e < n && isWordChar(t[static_cast<std::size_t>(e)])) ++e;
+    }
+    anchor_ = {p.block, s};
+    caret_ = {p.block, e};
+    InvalidateRect(body(), nullptr, FALSE);
+}
+
+void DetailPane::autoScroll() {
+    if (!selecting_) {
+        KillTimer(body(), kTimerAutoScroll);
+        return;
+    }
+    RECT rc;
+    GetClientRect(body(), &rc);
+    int step = 0;
+    if (lastMouse_.y < 0) step = std::clamp(static_cast<int>(-lastMouse_.y), lineH_, lineH_ * 8);
+    else if (lastMouse_.y >= rc.bottom) step = -std::clamp(static_cast<int>(lastMouse_.y - rc.bottom + 1), lineH_, lineH_ * 8);
+    if (step == 0) return;
+    scrollTo(scrollY_ - step);
+    if (auto pos = textPosAt(lastMouse_)) caret_ = *pos;
+    InvalidateRect(body(), nullptr, FALSE);
 }
 
 // ---------------------------------------------------------------- Paint --
@@ -418,9 +713,11 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
             theme::fillRect(dc, line, theme::pal().sectionLine);
             RECT tr{r.left + pad, r.top + zs(8), r.right - pad, r.bottom - zs(8)};
             if (it.index == Overview) {
-                int y = tr.top;
                 const int rowH = zs(19);
-                for (auto& f : overview_) {
+                for (std::size_t fi = 0; fi < overview_.size(); ++fi) {
+                    const Field& f = overview_[fi];
+                    const int y = overviewRowY_[fi] + dy;
+                    if (y > client.bottom) break;
                     RECT lr{tr.left, y, tr.left + labelW, y + rowH};
                     SelectObject(dc, bodyFonts_->uiSmallBold);
                     SetTextColor(dc, theme::pal().text2);
@@ -433,23 +730,12 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
                         theme::fillRound(dc, b, f.colors.bg, f.colors.bg, zs(6));
                         SetTextColor(dc, f.colors.fg);
                         DrawTextW(dc, f.value.c_str(), -1, &b, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
-                        y += rowH;
                     } else {
-                        SelectObject(dc, bodyFonts_->mono);
-                        SetTextColor(dc, theme::pal().text1);
-                        RECT vr{tr.left + labelW, y + zs(2), tr.right, tr.bottom};
-                        RECT calc = vr;
-                        DrawTextW(dc, f.value.c_str(), -1, &calc,
-                                  DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
-                        DrawTextW(dc, f.value.c_str(), -1, &vr, DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
-                        y += std::max<int>(rowH, calc.bottom - calc.top + zs(3));
+                        paintLines(dc, overviewBlock_[fi], dy, client);
                     }
                 }
-            } else if (const std::wstring* text = textOf(it.index)) {
-                SelectObject(dc, bodyFonts_->mono);
-                SetTextColor(dc, theme::pal().text1);
-                const std::wstring& t = *text;
-                DrawTextW(dc, t.c_str(), -1, &tr, DT_WORDBREAK | DT_EDITCONTROL | DT_EXPANDTABS | DT_NOPREFIX);
+            } else if (textOf(it.index)) {
+                paintLines(dc, sectionBlock_[static_cast<std::size_t>(it.index)], dy, client);
             }
             break;
         }
@@ -608,12 +894,20 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
             const Item* it = hit(p);
             bool hand = it && (it->kind == Item::Header ||
                                (it->kind == Item::StackRow && !frames_[static_cast<std::size_t>(it->index)].file.empty()));
-            SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : !it && onText(p) ? IDC_IBEAM : IDC_ARROW));
             return TRUE;
         }
         break;
     case WM_MOUSEMOVE: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (selecting_) {
+            lastMouse_ = p;
+            if (auto pos = textPosAt(p); pos && *pos != caret_) {
+                caret_ = *pos;
+                InvalidateRect(b, nullptr, FALSE);
+            }
+            return 0;
+        }
         const Item* it = hit(p);
         int hot = it ? static_cast<int>(it - items_.data()) : -1;
         if (hot != hotItem_) {
@@ -637,8 +931,52 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
             hotItem_ = -1;
             relayout();
             InvalidateRect(b, nullptr, FALSE);
+        } else if (it && it->kind == Item::StackRow) {
+            // Callstack rows are not selectable text: keep the focus where it is (double-click opens the file)
+        } else if (auto pos = textPosAt(p)) {
+            HWND f = GetFocus();
+            focusBefore_ = f != b ? f : nullptr;
+            SetFocus(b);
+            if (!(w & MK_SHIFT)) anchor_ = *pos;
+            caret_ = *pos;
+            selecting_ = true;
+            lastMouse_ = p;
+            SetCapture(b);
+            SetTimer(b, kTimerAutoScroll, 50, nullptr);
+            InvalidateRect(b, nullptr, FALSE);
         }
         return 0;
+    }
+    case WM_LBUTTONUP:
+        if (selecting_) {
+            selecting_ = false;
+            KillTimer(b, kTimerAutoScroll);
+            ReleaseCapture();
+            // A plain click selected nothing: the table keeps the keyboard (arrow keys move the row as before)
+            if (!hasSelection() && focusBefore_ && IsWindow(focusBefore_) && IsWindowVisible(focusBefore_))
+                SetFocus(focusBefore_);
+            focusBefore_ = nullptr;
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        selecting_ = false;
+        KillTimer(b, kTimerAutoScroll);
+        return 0;
+    case WM_TIMER:
+        if (w == kTimerAutoScroll) autoScroll();
+        return 0;
+    case WM_KEYDOWN: {
+        // Ctrl+C, Ctrl+A and Esc arrive as commands of the main window (accelerators)
+        const int page = [&] { RECT rc; GetClientRect(b, &rc); return std::max<int>(lineH_, rc.bottom - lineH_); }();
+        switch (w) {
+        case VK_UP: scrollTo(scrollY_ - lineH_); return 0;
+        case VK_DOWN: scrollTo(scrollY_ + lineH_); return 0;
+        case VK_PRIOR: scrollTo(scrollY_ - page); return 0;
+        case VK_NEXT: scrollTo(scrollY_ + page); return 0;
+        case VK_HOME: scrollTo(0); return 0;
+        case VK_END: scrollTo(contentHeight_); return 0;
+        }
+        break;
     }
     case WM_LBUTTONDBLCLK: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
@@ -650,6 +988,11 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
             collapsed_[static_cast<std::size_t>(it->index)] = !collapsed_[static_cast<std::size_t>(it->index)];
             relayout();
             InvalidateRect(b, nullptr, FALSE);
+        } else if (!it && onText(p)) {
+            if (auto pos = textPosAt(p)) {
+                SetFocus(b);
+                selectWordAt(*pos);
+            }
         }
         return 0;
     }
@@ -676,8 +1019,12 @@ void DetailPane::bodyContextMenu(POINT screen) {
         else if (section < 0) section = it.index;
     }
 
-    enum { CopySection = 1, CopyAll, ExpandAll, CollapseAll, OpenFile };
+    enum { CopySection = 1, CopyAll, ExpandAll, CollapseAll, OpenFile, CopySel, SelectAll };
     HMENU m = CreatePopupMenu();
+    if (hasSelection()) {
+        AppendMenuW(m, MF_STRING, CopySel, L"Copy\tCtrl+C");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    }
     if (frame >= 0 && !frames_[static_cast<std::size_t>(frame)].file.empty()) {
         AppendMenuW(m, MF_STRING, OpenFile, L"Open in editor\tDouble-click");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -689,24 +1036,20 @@ void DetailPane::bodyContextMenu(POINT screen) {
         AppendMenuW(m, MF_STRING, CopySection, (L"Copy " + t).c_str());
     }
     AppendMenuW(m, MF_STRING, CopyAll, L"Copy all details");
+    AppendMenuW(m, MF_STRING, SelectAll, L"Select all text\tCtrl+A");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, ExpandAll, L"Expand all sections");
     AppendMenuW(m, MF_STRING, CollapseAll, L"Collapse all sections");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, body(), nullptr);
     DestroyMenu(m);
 
-    auto copy = [this](const std::wstring& text) {
-        if (!OpenClipboard(body())) return;
-        EmptyClipboard();
-        std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-        if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-            memcpy(GlobalLock(mem), text.c_str(), bytes);
-            GlobalUnlock(mem);
-            if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
-        }
-        CloseClipboard();
-    };
+    auto copy = [this](const std::wstring& text) { copyToClipboard(body(), text); };
     switch (cmd) {
+    case CopySel: copySelection(); break;
+    case SelectAll:
+        SetFocus(body());
+        selectAll();
+        break;
     case CopySection: copy(sectionText(section)); break;
     case CopyAll: copy(allText()); break;
     case ExpandAll:

@@ -4049,6 +4049,8 @@ void MainWindow::copySelection(bool invertHeader, bool table) {
         if (auto r = sidebar_.selected()) copyFilter(*r);
         return;
     }
+    // Text selected in the details; nothing selected there: the rows of the table as before
+    if (focus && focus == detail_.body() && detail_.copySelection()) return;
     auto* sel = selection();
     if (!sel || !view_) return;
     // Tab-separated in display order of the columns, e.g. for Excel or a database
@@ -4489,6 +4491,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             HWND focus = GetFocus();
             if (isEdit(focus)) SendMessageW(focus, EM_SETSEL, 0, -1);
             else if (focus == list_) selectAll();
+            else if (focus == detail_.body()) detail_.selectAll();
             return 0;
         }
         case IDM_CELLS: setCellMode(!cellMode_); return 0;
@@ -4555,7 +4558,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         case IDM_ESCAPE:
-            if (GetFocus() == findEdit_ || (findVisible_ && !detailOpen_ && GetFocus() == list_)) hideFind();
+            if (GetFocus() == detail_.body() && detail_.hasSelection()) detail_.clearSelection();
+            else if (GetFocus() == findEdit_ || (findVisible_ && !detailOpen_ && GetFocus() == list_)) hideFind();
             else if (detailOpen_) closeDetail();
             else SetFocus(list_);
             return 0;
