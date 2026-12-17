@@ -244,7 +244,9 @@ bool MainWindow::preTranslate(MSG& m) {
     // In-place edit of a text rule: Enter/Esc/Ctrl+C/Ctrl+V/Ctrl+A belong to the edit control
     if (HWND edit = sidebar_.hwnd() ? TreeView_GetEditControl(sidebar_.hwnd()) : nullptr; edit && m.hwnd == edit)
         return false;
-    if (hwnd_ && (m.hwnd == hwnd_ || IsChild(hwnd_, m.hwnd)))
+    // The undocked details use the shortcuts of the main window too (Ctrl+C, Ctrl+A, Esc, Ctrl+D, ...)
+    HWND frame = detailFrame_.hwnd();
+    if (hwnd_ && (m.hwnd == hwnd_ || IsChild(hwnd_, m.hwnd) || (frame && (m.hwnd == frame || IsChild(frame, m.hwnd)))))
         return TranslateAcceleratorW(hwnd_, accel_, &m) != 0;
     return false;
 }
@@ -3025,7 +3027,7 @@ void MainWindow::openDetail() {
     detail_.show(*model_, *e);
     if (!detailOpen_) {
         detailOpen_ = true;
-        ShowWindow(detail_.hwnd(), SW_SHOW);
+        showDetailWindow(true);
         layout();
         int row = ListView_GetNextItem(list_, -1, LVNI_SELECTED);
         if (row >= 0) ListView_EnsureVisible(list_, row, FALSE);
@@ -3037,10 +3039,70 @@ void MainWindow::closeDetail() {
     detailOpen_ = false;
     detailMax_ = false;
     detail_.setMaximized(false);
-    ShowWindow(detail_.hwnd(), SW_HIDE);
+    showDetailWindow(false);
     detail_.clear();
     layout();
     SetFocus(list_);
+}
+
+void MainWindow::showDetailWindow(bool show) {
+    if (detailFloat_) {
+        ShowWindow(detail_.hwnd(), SW_SHOW);   // always visible inside the frame
+        if (show) {
+            detailFrame_.show(detailPlacement_ ? &*detailPlacement_ : nullptr);
+            detailPlacement_.reset();   // applied; from now on the frame keeps its own position
+        } else {
+            detailFrame_.hide();
+        }
+    } else {
+        ShowWindow(detail_.hwnd(), show ? SW_SHOW : SW_HIDE);
+    }
+}
+
+void MainWindow::setDetailFloating(bool f) {
+    if (f == detailFloat_ || !detail_.hwnd()) return;
+    HWND pane = detail_.hwnd();
+    if (f) {
+        if (!detailFrame_.hwnd()) {
+            if (!detailFrame_.create(hwnd_, [this] { closeDetail(); })) return;
+            theme::applyTitleBar(detailFrame_.hwnd());
+        }
+        // No saved position: where the docked pane is (or would be), so it comes out in place
+        if (!detailPlacement_ && !detailFrame_.placement()) {
+            RECT r;
+            if (detailDocked() && !detailMax_) {
+                GetWindowRect(pane, &r);
+            } else {
+                GetWindowRect(hwnd_, &r);
+                r.left = std::max(r.left, r.right - s(detailWidth96_));
+            }
+            const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(detailFrame_.hwnd(), GWL_STYLE));
+            RECT fr = r;
+            AdjustWindowRectExForDpi(&fr, style, FALSE, 0, dpi_);
+            // Client area where the pane was; title bar and border around it
+            SetWindowPos(detailFrame_.hwnd(), nullptr, fr.left, fr.top, fr.right - fr.left, fr.bottom - fr.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        const bool open = detailOpen_;
+        detailMax_ = false;
+        detail_.setMaximized(false);
+        ShowWindow(pane, SW_HIDE);
+        SetParent(pane, detailFrame_.hwnd());
+        detail_.setFloating(true);
+        detailFrame_.setContent(pane, detail_.body());
+        detailFloat_ = true;
+        showDetailWindow(open);
+    } else {
+        detailFrame_.hide();
+        ShowWindow(pane, SW_HIDE);
+        detailFrame_.setContent(nullptr, nullptr);
+        SetParent(pane, hwnd_);
+        detail_.setFloating(false);
+        detailFloat_ = false;
+        showDetailWindow(detailOpen_);
+        if (GetActiveWindow() != hwnd_) SetActiveWindow(hwnd_);
+    }
+    layout();
 }
 
 // ============================================================= Layout ==
@@ -3090,11 +3152,11 @@ void MainWindow::layout() {
     }
     const int width = std::max(0, static_cast<int>(rc.right) - x0);
 
-    if (detailOpen_ && detailMax_) {
+    if (detailDocked() && detailMax_) {
         MoveWindow(list_, x0, top, 0, h, TRUE);
         splitRc_ = {};
         MoveWindow(detail_.hwnd(), x0, top, width, h, TRUE);
-    } else if (detailOpen_) {
+    } else if (detailDocked()) {
         int pw = std::clamp(s(detailWidth96_), s(280), std::max(s(280), width - s(300)));
         int split = s(5);
         int lw = std::max(0, width - pw - split);
@@ -3417,7 +3479,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
     }
 
     // Splitter
-    if (detailOpen_) theme::fillRect(dc, splitRc_, theme::pal().border);
+    if (detailDocked()) theme::fillRect(dc, splitRc_, theme::pal().border);
 }
 
 int MainWindow::chipAt(POINT p) const {
@@ -3487,6 +3549,7 @@ void MainWindow::applyTheme() {
     toolbar_.applyTheme();
     if (model_) detail_.refresh(*model_);   // the overview keeps badge colours of the old theme
     detail_.applyTheme();
+    if (detailFrame_.hwnd()) theme::applyTitleBar(detailFrame_.hwnd());
     // A popup would keep its colours; it closes on any click anyway
     if (popup_) PostMessageW(popup_, WM_CLOSE, 0, 0);
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
@@ -3850,7 +3913,7 @@ bool MainWindow::touchGrab(POINT screen) {
         InflateRect(&r, pad, 0);
         return PtInRect(&r, p) != FALSE;
     };
-    if (detailOpen_ && nearSplit(splitRc_)) {
+    if (detailDocked() && nearSplit(splitRc_)) {
         drag_ = Drag::Detail;
         dragOffset_ = p.x - splitRc_.left;
         return true;
@@ -4158,6 +4221,17 @@ void MainWindow::loadSettings() {
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"DetailWrap", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         detailWrap_ = static_cast<unsigned>(dw);
     sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"DetailFloating", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
+        detailFloat_ = dw != 0;
+    {
+        WINDOWPLACEMENT wp{};
+        DWORD wsz = sizeof(wp);
+        if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"DetailWindow", RRF_RT_REG_BINARY, nullptr, &wp, &wsz) ==
+                ERROR_SUCCESS &&
+            wsz == sizeof(wp) && wp.length == sizeof(wp))
+            detailPlacement_ = wp;
+    }
+    sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"SidebarWidth", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
         dw >= 100 && dw < 3000)
         sidebarWidth96_ = static_cast<int>(dw);
@@ -4207,6 +4281,13 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"DetailWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(detail_.wrapMask());
     RegSetValueExW(key, L"DetailWrap", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = detailFloat_ ? 1 : 0;
+    RegSetValueExW(key, L"DetailFloating", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    // Last position of the undocked details; unchanged if they were not shown in this session
+    if (const auto& wp = detailFrame_.placement(); wp || detailPlacement_) {
+        const WINDOWPLACEMENT& p = wp ? *wp : *detailPlacement_;
+        RegSetValueExW(key, L"DetailWindow", 0, REG_BINARY, reinterpret_cast<const BYTE*>(&p), sizeof(p));
+    }
     dw = static_cast<DWORD>(sidebarWidth96_);
     RegSetValueExW(key, L"SidebarWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = sidebarVisible_ ? 1 : 0;
@@ -4331,9 +4412,14 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 detailMax_ = !detailMax_;
                 detail_.setMaximized(detailMax_);
                 layout();
-            });
+            },
+            [this] { PostMessageW(hwnd_, WM_COMMAND, IDM_DETAIL_FLOAT, 0); });   // not while the pane handles the click
         detail_.setZoom(zoom_);
         if (detailWrap_) detail_.setWrapMask(*detailWrap_);
+        if (detailFloat_) {   // saved: undocked; shown at the next openDetail()
+            detailFloat_ = false;
+            setDetailFloating(true);
+        }
         attachTouch();
         updateTouchMode();
         applyTheme();
@@ -4370,7 +4456,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         SelectObject(mem, ob);
         DeleteObject(bmp);
         DeleteDC(mem);
-        if (detailOpen_) theme::fillRect(dc, splitRc_, theme::pal().border);
+        if (detailDocked()) theme::fillRect(dc, splitRc_, theme::pal().border);
         if (!list_ || !IsWindowVisible(list_)) {
             RECT rest{0, h, rc.right, rc.bottom};
             theme::fillRect(dc, rest, theme::pal().card);
@@ -4522,6 +4608,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         case IDM_CLEAR_VIEW: setViewCleared(true); return 0;
         case IDM_SHOW_ALL: setViewCleared(false); return 0;
         case IDM_DETAIL: detailOpen_ ? closeDetail() : openDetail(); return 0;
+        case IDM_DETAIL_FLOAT:
+            setDetailFloating(!detailFloat_);
+            if (!detailOpen_) openDetail();   // undocking or docking wants to see them
+            return 0;
         case IDM_ABOUT: showAbout(); return 0;
         case IDM_SETTINGS: showSettings(); return 0;
         case IDM_OPEN_EDITOR:
@@ -4566,7 +4656,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         case IDM_ESCAPE:
             if (GetFocus() == detail_.body() && detail_.hasSelection()) detail_.clearSelection();
             else if (GetFocus() == findEdit_ || (findVisible_ && !detailOpen_ && GetFocus() == list_)) hideFind();
-            else if (detailOpen_) closeDetail();
+            // Undocked details (e.g. on the second screen) stay open on Esc in the table; Esc in them closes them
+            else if (detailDocked() || (detailOpen_ && GetFocus() == detail_.body())) closeDetail();
             else SetFocus(list_);
             return 0;
         }
@@ -4635,7 +4726,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             POINT p;
             GetCursorPos(&p);
             ScreenToClient(hwnd_, &p);
-            if ((detailOpen_ && PtInRect(&splitRc_, p)) || (sidebarVisible_ && PtInRect(&sideSplitRc_, p))) {
+            if ((detailDocked() && PtInRect(&splitRc_, p)) || (sidebarVisible_ && PtInRect(&sideSplitRc_, p))) {
                 SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
                 return TRUE;
             }
@@ -4709,7 +4800,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         // The splitters are 5 px wide; a finger gets a wider target (see also touchGrab)
         POINT sp = p;
         ClientToScreen(hwnd_, &sp);
-        if ((mouseFromTouch() && touchGrab(sp)) || (detailOpen_ && PtInRect(&splitRc_, p))) {
+        if ((mouseFromTouch() && touchGrab(sp)) || (detailDocked() && PtInRect(&splitRc_, p))) {
             if (drag_ == Drag::None) {
                 drag_ = Drag::Detail;
                 dragOffset_ = p.x - splitRc_.left;

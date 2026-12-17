@@ -33,6 +33,8 @@ beschreibt den Aufbau des Codes und vor allem, **warum** er so gebaut ist.
   Doppelklick = Wort, Ctrl+A) und mit Ctrl+C oder dem Kontextmenü kopieren.
   Zeilenumbruch pro Abschnitt umschaltbar (Schalter „Wrap“ im Abschnittskopf oder Kontextmenü);
   Overview und Callstack brechen standardmässig nicht um, lange Zeilen werden am Rand abgeschnitten.
+  Lässt sich als eigenes Fenster abdocken (Knopf ⇗ im Kopf oder Ctrl+Shift+D), z. B. auf einen
+  zweiten Bildschirm, und mit ⇙ wieder andocken; die Fensterposition bleibt gespeichert.
 - Ein einziges EXE ohne Installer, das sich selbst aktualisieren kann.
 
 ## Schichten
@@ -308,6 +310,8 @@ startet ein eigenes Fenster.
 
 Einstellungen liegen unter `HKCU\Software\LogViewer`: Fensterposition,
 Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske),
+abgedockter Detailbereich (`DetailFloating`) und die Position seines Fensters
+(`DetailWindow`, `WINDOWPLACEMENT`, auch maximiert und auf dem zweiten Bildschirm),
 Spaltenbreiten (getrennt für TSV- und EfConnector-Logs, in 96-DPI-Einheiten,
 damit sie auf jedem Monitor stimmen), Breite des Detailbereichs, Breite und
 Sichtbarkeit der Seitenleiste, Zoom, die Ein/Aus-Einstellungen der

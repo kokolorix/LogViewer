@@ -17,6 +17,7 @@ namespace lvw {
 namespace {
 constexpr wchar_t kPaneClass[] = L"LvDetailPane";
 constexpr wchar_t kBodyClass[] = L"LvDetailBody";
+constexpr wchar_t kFrameClass[] = L"LvDetailFrame";
 
 /// Display texts: CR, LF, CRLF -> CRLF (DrawText then wraps correctly).
 std::wstring multiline(std::string_view s) { return widenMultiline(s); }
@@ -86,13 +87,14 @@ LRESULT DetailBody::handle(UINT m, WPARAM w, LPARAM l) {
 // ================================================================ Pane ==
 
 HWND DetailPane::create(HWND parent, const theme::Fonts* fonts, const theme::Fonts* bodyFonts, OpenLocation open,
-                        Action onClose, Action onMaximize) {
+                        Action onClose, Action onMaximize, Action onFloat) {
     registerClass(kPaneClass, CS_HREDRAW | CS_VREDRAW, nullptr);
     fonts_ = fonts;
     bodyFonts_ = bodyFonts;
     open_ = std::move(open);
     onClose_ = std::move(onClose);
     onMaximize_ = std::move(onMaximize);
+    onFloat_ = std::move(onFloat);
     CreateWindowExW(0, kPaneClass, L"", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0, parent, nullptr,
                     GetModuleHandleW(nullptr), this);
     return hwnd_;
@@ -128,9 +130,27 @@ RECT DetailPane::closeRect() const {
 }
 
 RECT DetailPane::maxRect() const {
+    if (floating_) return {};   // the frame has a maximise button of its own
     RECT c = closeRect();
     int h = c.bottom;
     return {c.left - h, 0, c.left, h};
+}
+
+RECT DetailPane::floatRect() const {
+    RECT c = floating_ ? closeRect() : maxRect();
+    int h = c.bottom;
+    return {c.left - h, 0, c.left, h};
+}
+
+int DetailPane::buttonAt(POINT p) const {
+    RECT mr = maxRect(), cr = closeRect(), fr = floatRect();
+    return PtInRect(&mr, p) ? 1 : PtInRect(&cr, p) ? 2 : PtInRect(&fr, p) ? 3 : 0;
+}
+
+void DetailPane::setFloating(bool f) {
+    floating_ = f;
+    hotButton_ = 0;
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void DetailPane::clear() {
@@ -757,13 +777,16 @@ void DetailPane::paintTitle(HDC dc) {
     auto of = SelectObject(dc, fonts_->uiBold);
     RECT tr = hdr;
     tr.left += s(12);
-    tr.right = maxRect().left;
+    tr.right = floatRect().left;
     DrawTextW(dc, title_.empty() ? L"Details" : title_.c_str(), -1, &tr,
               DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-    RECT mr = maxRect(), cr = closeRect();
+    RECT mr = maxRect(), cr = closeRect(), fr = floatRect();
     if (hotButton_ == 1) theme::fillRect(dc, mr, theme::pal().headerHotMax);
     if (hotButton_ == 2) theme::fillRect(dc, cr, theme::pal().headerHotClose);
-    DrawTextW(dc, maximized_ ? L"⧉" : L"⊞", -1, &mr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    if (hotButton_ == 3) theme::fillRect(dc, fr, theme::pal().headerHotMax);
+    if (!floating_) DrawTextW(dc, maximized_ ? L"⧉" : L"⊞", -1, &mr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    // Float: arrow out to the upper right; dock: back in to the lower left
+    DrawTextW(dc, floating_ ? L"⇙" : L"⇗", -1, &fr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     DrawTextW(dc, L"✕", -1, &cr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     SelectObject(dc, of);
 }
@@ -866,8 +889,7 @@ LRESULT DetailPane::handle(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_MOUSEMOVE: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        RECT mr = maxRect(), cr = closeRect();
-        int hot = PtInRect(&mr, p) ? 1 : PtInRect(&cr, p) ? 2 : 0;
+        int hot = buttonAt(p);
         if (hot != hotButton_) {
             hotButton_ = hot;
             InvalidateRect(hwnd_, nullptr, FALSE);
@@ -882,15 +904,26 @@ LRESULT DetailPane::handle(UINT m, WPARAM w, LPARAM l) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
         return 0;
+    case WM_LBUTTONDOWN:
+        // Floating: the caption moves the frame (the system's move loop, as on a title bar)
+        if (POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; floating_ && buttonAt(p) == 0) {
+            HWND frame = GetAncestor(hwnd_, GA_ROOT);
+            ClientToScreen(hwnd_, &p);
+            ReleaseCapture();
+            SendMessageW(frame, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(p.x, p.y));
+        }
+        return 0;
     case WM_LBUTTONUP: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        RECT mr = maxRect(), cr = closeRect();
-        if (PtInRect(&cr, p) && onClose_) onClose_();
-        else if (PtInRect(&mr, p) && onMaximize_) onMaximize_();
+        switch (buttonAt(p)) {
+        case 1: if (onMaximize_) onMaximize_(); break;
+        case 2: if (onClose_) onClose_(); break;
+        case 3: if (onFloat_) onFloat_(); break;
+        }
         return 0;
     }
     case WM_LBUTTONDBLCLK: // double-click on the caption = maximise (as in the HTML viewer)
-        if (onMaximize_) onMaximize_();
+        if (!floating_ && onMaximize_) onMaximize_();
         return 0;
     }
     return DefWindowProcW(hwnd_, m, w, l);
@@ -945,7 +978,8 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_MOUSEWHEEL: {
         // Ctrl+mouse wheel: zoom, handled by the main window
-        if (GET_KEYSTATE_WPARAM(w) & MK_CONTROL) return SendMessageW(GetAncestor(b, GA_ROOT), m, w, l);
+        // (GA_ROOTOWNER: when floating the root is the frame, its owner the main window)
+        if (GET_KEYSTATE_WPARAM(w) & MK_CONTROL) return SendMessageW(GetAncestor(b, GA_ROOTOWNER), m, w, l);
         UINT lines = 3;
         SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
         int delta = GET_WHEEL_DELTA_WPARAM(w);
@@ -1142,6 +1176,87 @@ void DetailPane::bodyContextMenu(POINT screen) {
         break;
     }
     }
+}
+
+// =============================================================== Frame ==
+
+HWND DetailFrame::create(HWND owner, std::function<void()> onClose) {
+    registerClass(kFrameClass, CS_HREDRAW | CS_VREDRAW, nullptr);
+    onClose_ = std::move(onClose);
+    // No minimise box: an owned window would minimise to a stub above the taskbar
+    CreateWindowExW(0, kFrameClass, L"Details - LogViewer", WS_OVERLAPPEDWINDOW & ~WS_MINIMIZEBOX,
+                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, owner, nullptr,
+                    GetModuleHandleW(nullptr), this);
+    return hwnd_;
+}
+
+void DetailFrame::setContent(HWND content, HWND focus) {
+    content_ = content;
+    focus_ = focus;
+    RECT rc;
+    GetClientRect(hwnd_, &rc);
+    if (content_) MoveWindow(content_, 0, 0, rc.right, rc.bottom, TRUE);
+}
+
+void DetailFrame::show(const WINDOWPLACEMENT* placement) {
+    if (!hwnd_ || IsWindowVisible(hwnd_)) return;
+    if (!shown_ && placement) {
+        WINDOWPLACEMENT wp = *placement;
+        bool max = wp.showCmd == SW_SHOWMAXIMIZED;
+        wp.showCmd = SW_HIDE;    // only the position; shown below without activating
+        wp.flags = 0;
+        SetWindowPlacement(hwnd_, &wp);   // moves it onto a screen if that one is gone
+        if (max) {
+            // Maximised on the screen of its normal position; SW_SHOWMAXIMIZED activates, give the focus back
+            HWND active = GetActiveWindow();
+            ShowWindow(hwnd_, SW_SHOWMAXIMIZED);
+            if (active && active != hwnd_) SetActiveWindow(active);
+            shown_ = true;
+            return;
+        }
+    }
+    ShowWindow(hwnd_, shown_ ? SW_SHOWNA : SW_SHOWNOACTIVATE);
+    shown_ = true;
+}
+
+void DetailFrame::hide() {
+    if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+}
+
+LRESULT DetailFrame::handle(UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_SIZE:
+        if (content_) MoveWindow(content_, 0, 0, LOWORD(l), HIWORD(l), TRUE);
+        return 0;
+    case WM_WINDOWPOSCHANGED: {
+        if (IsWindowVisible(hwnd_)) {
+            WINDOWPLACEMENT wp{sizeof(wp)};
+            if (GetWindowPlacement(hwnd_, &wp)) placement_ = wp;
+        }
+        break;   // DefWindowProc sends WM_SIZE / WM_MOVE
+    }
+    case WM_GETMINMAXINFO: {
+        auto* mmi = reinterpret_cast<MINMAXINFO*>(l);
+        int dpi = static_cast<int>(dpiOf(hwnd_));
+        mmi->ptMinTrackSize = {MulDiv(240, dpi, 96), MulDiv(160, dpi, 96)};
+        return 0;
+    }
+    case WM_DPICHANGED: {   // moved to a screen with another scale: take the size Windows suggests
+        const RECT* r = reinterpret_cast<const RECT*>(l);
+        SetWindowPos(hwnd_, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_SETFOCUS:
+        if (focus_ && IsWindow(focus_)) SetFocus(focus_);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_CLOSE:   // hides the details; the frame is kept for the next time
+        if (onClose_) onClose_();
+        return 0;
+    }
+    return DefWindowProcW(hwnd_, m, w, l);
 }
 
 } // namespace lvw
