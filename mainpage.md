@@ -39,6 +39,9 @@ beschreibt den Aufbau des Codes und vor allem, **warum** er so gebaut ist.
   beim Andocken gilt wieder die vorherige Einstellung.
   Das abgedockte Fenster hat einen eigenen Taskleisten-Knopf und lässt sich unabhängig vom
   Hauptfenster minimieren.
+  Ob die Details offen sind, bleibt gespeichert; ohne ausgewählte Zeile ist der Bereich leer.
+  Bei Mehrfachauswahl zeigt die Übersicht zusätzlich Anzahl, Zeitspanne, Duration (Σ, Ø, max)
+  und Fehler/Warnungen der Auswahl, wie die Statuszeile.
 - Ein einziges EXE ohne Installer, das sich selbst aktualisieren kann.
 
 ## Schichten
@@ -315,7 +318,7 @@ startet ein eigenes Fenster.
 Einstellungen liegen unter `HKCU\Software\LogViewer`: Fensterposition,
 <<<<<<< HEAD
 Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske),
-abgedockter Detailbereich (`DetailFloating`) und die Position seines Fensters
+offener (`DetailOpen`) und abgedockter Detailbereich (`DetailFloating`) und die Position seines Fensters
 (`DetailWindow`, `WINDOWPLACEMENT`, auch maximiert und auf dem zweiten Bildschirm),
 =======
 Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske), Details per Klick öffnen (`AutoDetail`),

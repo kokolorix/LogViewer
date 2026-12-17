@@ -467,7 +467,7 @@ void MainWindow::startWatcher(Doc& d) {
 void MainWindow::reloadDoc(Doc& d) {
     const bool active = &d == doc();
     d.watcher.reset();
-    if (active) closeDetail();
+    if (active && detailOpen_) detail_.clear();
     d.reset();
     d.selection.clear();
     startWatcher(d);
@@ -480,7 +480,7 @@ void MainWindow::reloadDoc(Doc& d) {
 
 void MainWindow::closeDoc(unsigned id) {
     const bool wasActive = doc() && doc()->id() == id;
-    if (wasActive) closeDetail();
+    if (wasActive && detailOpen_) detail_.clear();
     if (Doc* d = static_cast<Doc*>(ws_.find(id))) d->watcher.reset();
     ws_.close(id);
     if (wasActive) {
@@ -526,10 +526,10 @@ void MainWindow::showActiveDoc() {
         restore(d->anchor, Keep::Anchor);
         if (detailOpen_) {
             if (auto e = selectedEntry()) detail_.show(*model_, *e);
-            else closeDetail();
+            else detail_.clear();
         }
     } else {
-        closeDetail();
+        if (detailOpen_) detail_.clear();
         ListView_SetItemCountEx(list_, 0, 0);
     }
     updateHeaderMarkers();
@@ -664,7 +664,7 @@ void MainWindow::setViewCleared(bool clear) {
     if (!clear && !d->cleared()) return;
     Snapshot snap = snapshot();
     if (clear) {
-        closeDetail();   // its entry is hidden now
+        if (detailOpen_) detail_.clear();   // its entry is hidden now
         d->clearView();
         // Nothing left to anchor to: stick to the edge where new entries arrive
         snap = {};
@@ -1785,7 +1785,7 @@ void MainWindow::syncToolbar() {
     toolbar_.setChecked(IDM_CELLS, cellMode_);
     toolbar_.setChecked(IDM_AUTO_DETAIL, autoDetail_);
     const bool has = doc() != nullptr;
-    for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_DETAIL, IDM_PAUSE, IDM_CLEAR_VIEW, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
+    for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_PAUSE, IDM_CLEAR_VIEW, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
         toolbar_.setEnabled(cmd, has);
     toolbar_.setEnabled(IDM_SHOW_ALL, cleared());
     settings::refresh(settingsPage_);
@@ -1821,51 +1821,75 @@ void MainWindow::toolbarMenu(POINT pt) {
 }
 
 void MainWindow::selectionChanged() {
+    updateDetailSelection();
     InvalidateRect(list_, nullptr, FALSE);
     InvalidateRect(hwnd_, &statusRc_, FALSE);
     InvalidateRect(hwnd_, &findRc_, FALSE);   // "3 of 12" follows the caret
 }
 
-std::wstring MainWindow::statusText() const {
-    if (!view_ || !doc()) return L"No log open";
+MainWindow::SelectionSummary MainWindow::selectionSummary() const {
+    SelectionSummary r;
+    if (!view_ || !doc()) return r;
     const std::size_t n = view_->size();
-    std::wstring t;
     const int caret = caretRow();
-    if (caret >= 0 && static_cast<std::size_t>(caret) < n) t = L"Row " + grouped(static_cast<std::size_t>(caret) + 1) + L" of " + grouped(n);
-    else t = plural(n, L"row", L"rows");
+    if (caret >= 0 && static_cast<std::size_t>(caret) < n) r.position = L"Row " + grouped(static_cast<std::size_t>(caret) + 1) + L" of " + grouped(n);
+    else r.position = plural(n, L"row", L"rows");
 
     const auto cols = displayColumns();
     const auto st = doc()->selection.stats(*view_, cols, cellMode_);
-    const std::wstring sep = L"     ";
-    if (st.rows == 0) return t + sep + L"No selection";
-    t += sep;
+    r.rows = st.rows;
+    if (st.rows == 0) return r;
     if (cellMode_)
-        t += plural(st.cells, L"cell", L"cells") + L" selected (" + plural(st.rows, L"row", L"rows") + L" × " +
-             plural(static_cast<std::size_t>(std::popcount(st.columns)), L"column", L"columns") + L")";
+        r.selected = plural(st.cells, L"cell", L"cells") + L" selected (" + plural(st.rows, L"row", L"rows") + L" × " +
+                     plural(static_cast<std::size_t>(std::popcount(st.columns)), L"column", L"columns") + L")";
     else
-        t += plural(st.rows, L"row", L"rows") + L" selected";
-    if (st.blocks > 1) t += L" in " + grouped(st.blocks) + L" blocks";
-    else if (st.rows > 1) t += L", rows " + grouped(st.firstRow + 1) + L"–" + grouped(st.lastRow + 1);
+        r.selected = plural(st.rows, L"row", L"rows") + L" selected";
+    if (st.blocks > 1) r.selected += L" in " + grouped(st.blocks) + L" blocks";
+    else if (st.rows > 1) r.selected += L", rows " + grouped(st.firstRow + 1) + L"–" + grouped(st.lastRow + 1);
 
     if (st.rows > 1 && st.earliest && st.latest) {
         const auto& a = model_->entry(*st.earliest);
         const auto& b = model_->entry(*st.latest);
-        t += sep + widenCell(a.field(Field::Time)) + L" – " + widenCell(b.field(Field::Time)) + L"  (" +
-             timeSpan(st.span) + L")";
+        r.span = widenCell(a.field(Field::Time)) + L" – " + widenCell(b.field(Field::Time)) + L"  (" + timeSpan(st.span) + L")";
     }
     if (st.durations) {
         const wchar_t* unit = lv::isEfConnector(model_->format()) ? L" s" : L" ms";
-        t += sep + L"Duration: ";
-        if (st.durations == 1) t += number(st.durationSum) + unit;
-        else t += L"Σ " + number(st.durationSum) + unit + L", max " + number(st.durationMax) + unit;
+        if (st.durations == 1) r.duration = number(st.durationSum) + unit;
+        else
+            r.duration = L"Σ " + number(st.durationSum) + unit + L", Ø " +
+                         number(st.durationSum / static_cast<double>(st.durations)) + unit + L", max " +
+                         number(st.durationMax) + unit;
     }
-    if (st.errors || st.warnings) {
-        t += sep;
-        if (st.errors) t += plural(st.errors, L"error", L"errors");
-        if (st.errors && st.warnings) t += L", ";
-        if (st.warnings) t += plural(st.warnings, L"warning", L"warnings");
-    }
+    if (st.errors) r.issues = plural(st.errors, L"error", L"errors");
+    if (st.errors && st.warnings) r.issues += L", ";
+    if (st.warnings) r.issues += plural(st.warnings, L"warning", L"warnings");
+    return r;
+}
+
+std::wstring MainWindow::statusText() const {
+    if (!view_ || !doc()) return L"No log open";
+    const auto r = selectionSummary();
+    const std::wstring sep = L"     ";
+    std::wstring t = r.position;
+    if (r.rows == 0) return t + sep + L"No selection";
+    t += sep + r.selected;
+    if (!r.span.empty()) t += sep + r.span;
+    if (!r.duration.empty()) t += sep + L"Duration: " + r.duration;
+    if (!r.issues.empty()) t += sep + r.issues;
     return t;
+}
+
+void MainWindow::updateDetailSelection() {
+    if (!detailOpen_) return;
+    std::vector<DetailPane::InfoRow> rows;
+    const auto r = selectionSummary();
+    if (r.rows > 1) {
+        rows.emplace_back(L"SELECTION", r.selected);
+        if (!r.span.empty()) rows.emplace_back(L"TIME SPAN", r.span);
+        if (!r.duration.empty()) rows.emplace_back(L"DURATION", r.duration);
+        if (!r.issues.empty()) rows.emplace_back(L"ISSUES", r.issues);
+    }
+    detail_.setSelectionInfo(std::move(rows));
 }
 
 void MainWindow::paintStatus(HDC target) {
@@ -3047,9 +3071,10 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
 // ============================================================= Detail ==
 
 void MainWindow::openDetail() {
-    auto e = selectedEntry();
-    if (!e) return;
-    detail_.show(*model_, *e);
+    // Without a selected row the pane opens empty: the details stay available (e.g. undocked on a second screen)
+    updateDetailSelection();
+    if (auto e = selectedEntry(); e && model_) detail_.show(*model_, *e);
+    else detail_.clear();
     if (!detailOpen_) {
         detailOpen_ = true;
         showDetailWindow(true);
@@ -4252,6 +4277,9 @@ void MainWindow::loadSettings() {
     sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"DetailFloating", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         detailFloat_ = dw != 0;
+    sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"DetailOpen", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
+        detailOpenSaved_ = dw != 0;
     {
         WINDOWPLACEMENT wp{};
         DWORD wsz = sizeof(wp);
@@ -4313,6 +4341,8 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"DetailWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(detail_.wrapMask());
     RegSetValueExW(key, L"DetailWrap", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = detailOpen_ ? 1 : 0;
+    RegSetValueExW(key, L"DetailOpen", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = detailFloat_ ? 1 : 0;
     RegSetValueExW(key, L"DetailFloating", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     // Last position of the undocked details; unchanged if they were not shown in this session
@@ -4450,10 +4480,11 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             [this] { PostMessageW(hwnd_, WM_COMMAND, IDM_DETAIL_FLOAT, 0); });   // not while the pane handles the click
         detail_.setZoom(zoom_);
         if (detailWrap_) detail_.setWrapMask(*detailWrap_);
-        if (detailFloat_) {   // saved: undocked; shown at the next openDetail()
+        if (detailFloat_) {   // saved: undocked
             detailFloat_ = false;
             setDetailFloating(true);
         }
+        if (detailOpenSaved_) openDetail();   // saved: open (empty until a row is selected)
         attachTouch();
         updateTouchMode();
         applyTheme();

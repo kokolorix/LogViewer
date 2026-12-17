@@ -157,6 +157,7 @@ void DetailPane::clear() {
     entry_.reset();
     title_.clear();
     overview_.clear();
+    overviewBase_ = 0;
     message_.clear();
     detail_.clear();
     arguments_.clear();
@@ -215,6 +216,7 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
         arguments_ = multilineClipped(lv::efArgumentsText(e));
         efDetails_ = multiline(e.field(Field::Detail));
         results_ = multilineClipped(lv::efResultsText(e));
+        appendSelectionInfo();
         scrollY_ = 0;
         hotItem_ = -1;
         buildBlocks();
@@ -245,11 +247,30 @@ void DetailPane::show(const lv::LogModel& model, std::uint32_t idx) {
     message_ = multiline(e.field(Field::Message));
     if (!br) detail_ = multiline(e.field(Field::Detail));
     frames_ = lv::parseCallstack(e.field(Field::Callstack));
+    appendSelectionInfo();
     scrollY_ = 0;
     hotItem_ = -1;
     buildBlocks();
     relayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
+    InvalidateRect(body(), nullptr, FALSE);
+}
+
+void DetailPane::appendSelectionInfo() {
+    overviewBase_ = overview_.size();
+    for (const auto& [label, value] : selInfo_)
+        overview_.push_back({label, value, false, {}});
+}
+
+void DetailPane::setSelectionInfo(std::vector<InfoRow> rows) {
+    if (rows == selInfo_) return;
+    selInfo_ = std::move(rows);
+    if (!entry_) return;   // shown with the next entry
+    overview_.resize(overviewBase_);
+    appendSelectionInfo();
+    anchor_ = caret_ = {};   // block indices may shift
+    buildBlocks();
+    relayout();
     InvalidateRect(body(), nullptr, FALSE);
 }
 

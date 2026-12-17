@@ -85,8 +85,15 @@ public:
     void show(const lv::LogModel& model, std::uint32_t entry);
     /// @brief Rereads the shown entry (it was replaced: the response of an EfConnector call arrived).
     void refresh(const lv::LogModel& model);
-    /// @brief Shows nothing.
+    /// @brief Shows nothing (an empty pane: the details stay open without a selected row).
     void clear();
+    /// A label/value row for setSelectionInfo().
+    using InfoRow = std::pair<std::wstring, std::wstring>;
+    /**
+     * @brief Summary of a multiple selection (rows, time span, durations, errors),
+     * shown at the end of the overview; empty: a single row, nothing extra.
+     */
+    void setSelectionInfo(std::vector<InfoRow> rows);
     /// @brief Fonts changed (DPI or zoom): re-layout.
     void applyFonts();
     /// @brief Scroll bar of the body in the current theme; repaints. Call refresh() before for the badge colours.
@@ -208,6 +215,9 @@ private:
     std::optional<std::uint32_t> entry_;
     std::wstring title_;
     std::vector<Field> overview_;
+    std::size_t overviewBase_ = 0;          ///< Fields of the entry itself; the selection info follows.
+    std::vector<InfoRow> selInfo_;
+    void appendSelectionInfo();             ///< Appends #selInfo_ to the overview (after the entry's fields).
     std::wstring message_, detail_;
     std::wstring arguments_, efDetails_, results_;   ///< EfConnector: formatted XML/JSON.
     std::vector<lv::StackFrame> frames_;

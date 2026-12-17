@@ -228,6 +228,14 @@ private:
     void setCopyHeader(bool on);
     void selectionChanged();
     std::wstring statusText() const;
+    /// Parts of the selection summary (status bar, overview of the details); empty strings: not applicable.
+    struct SelectionSummary {
+        std::wstring position, selected, span, duration, issues;
+        std::size_t rows = 0;
+    };
+    SelectionSummary selectionSummary() const;
+    /// Shows the selection summary in the details if several rows are selected.
+    void updateDetailSelection();
     void paintStatus(HDC dc);
     void syncToolbar();                  ///< On/off and enabled state of the toolbar buttons.
     void toolbarMenu(POINT screenPt);    ///< Right-click: labels on/off.
@@ -454,11 +462,12 @@ private:
     std::vector<std::vector<std::wstring>> openRequests_;          ///< Command lines of second starts, opened via a posted message.
     std::vector<char> recentMissing_;
     DetailPane detail_;
-    bool detailOpen_ = false;
+    bool detailOpen_ = false;             ///< Toolbar button "Details"; saved as DetailOpen (shown empty without a row).
     bool detailMax_ = false;                      ///< detail pane over the full width
     int detailWidth96_ = 620;
     std::optional<unsigned> detailWrap_;   ///< Saved word wrap of the detail sections (DetailPane::wrapMask()), if any.
     DetailFrame detailFrame_;             ///< Window of the undocked details; created at the first undock.
+    bool detailOpenSaved_ = false;        ///< DetailOpen from the settings, applied once the pane exists.
     bool detailFloat_ = false;            ///< Details undocked (HKCU\\Software\\LogViewer\\DetailFloating).
     std::optional<WINDOWPLACEMENT> detailPlacement_;   ///< Saved position of the frame (DetailWindow), until it is shown.
     HACCEL accel_ = nullptr;
