@@ -104,6 +104,10 @@ public:
     void selectAll();
     /// @brief Removes the selection (Esc in the pane).
     void clearSelection();
+    /// @brief Word wrap per section as bit mask (bit = Section), for saving in the settings.
+    unsigned wrapMask() const;
+    /// @brief Restores the word wrap saved with wrapMask().
+    void setWrapMask(unsigned mask);
 
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
 

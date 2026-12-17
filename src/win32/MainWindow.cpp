@@ -4155,6 +4155,9 @@ void MainWindow::loadSettings() {
         dw > 200 && dw < 5000)
         detailWidth96_ = static_cast<int>(dw);
     sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"DetailWrap", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
+        detailWrap_ = static_cast<unsigned>(dw);
+    sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"SidebarWidth", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
         dw >= 100 && dw < 3000)
         sidebarWidth96_ = static_cast<int>(dw);
@@ -4202,6 +4205,8 @@ void MainWindow::saveSettings() {
                    sizeof(txtColWidth96_));
     DWORD dw = static_cast<DWORD>(detailWidth96_);
     RegSetValueExW(key, L"DetailWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = static_cast<DWORD>(detail_.wrapMask());
+    RegSetValueExW(key, L"DetailWrap", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(sidebarWidth96_);
     RegSetValueExW(key, L"SidebarWidth", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = sidebarVisible_ ? 1 : 0;
@@ -4328,6 +4333,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 layout();
             });
         detail_.setZoom(zoom_);
+        if (detailWrap_) detail_.setWrapMask(*detailWrap_);
         attachTouch();
         updateTouchMode();
         applyTheme();

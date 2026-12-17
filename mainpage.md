@@ -307,6 +307,7 @@ startet ein eigenes Fenster.
 ## Persistenz
 
 Einstellungen liegen unter `HKCU\Software\LogViewer`: Fensterposition,
+Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske),
 Spaltenbreiten (getrennt für TSV- und EfConnector-Logs, in 96-DPI-Einheiten,
 damit sie auf jedem Monitor stimmen), Breite des Detailbereichs, Breite und
 Sichtbarkeit der Seitenleiste, Zoom, die Ein/Aus-Einstellungen der

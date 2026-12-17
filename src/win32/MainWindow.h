@@ -449,6 +449,7 @@ private:
     bool detailOpen_ = false;
     bool detailMax_ = false;                      ///< detail pane over the full width
     int detailWidth96_ = 620;
+    std::optional<unsigned> detailWrap_;   ///< Saved word wrap of the detail sections (DetailPane::wrapMask()), if any.
     HACCEL accel_ = nullptr;
     std::vector<lv::Column> listColumns_;                  ///< ListView column -> Column
     lv::LogFormat listFormat_ = lv::LogFormat::Tsv;        ///< format the columns were created for

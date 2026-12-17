@@ -428,6 +428,19 @@ RECT DetailPane::wrapRect(const RECT& h) const {
     return {h.right - zs(10) - w, top, h.right - zs(10), top + hh};
 }
 
+unsigned DetailPane::wrapMask() const {
+    unsigned m = 0;
+    for (int sec = 0; sec < SectionCount; ++sec)
+        if (wrap_[static_cast<std::size_t>(sec)]) m |= 1u << sec;
+    return m;
+}
+
+void DetailPane::setWrapMask(unsigned mask) {
+    for (int sec = 0; sec < SectionCount; ++sec) wrap_[static_cast<std::size_t>(sec)] = (mask >> sec) & 1u;
+    relayout();
+    if (body()) InvalidateRect(body(), nullptr, FALSE);
+}
+
 void DetailPane::toggleWrap(int sec) {
     if (sec < 0 || sec >= SectionCount) return;
     wrap_[static_cast<std::size_t>(sec)] = !wrap_[static_cast<std::size_t>(sec)];
