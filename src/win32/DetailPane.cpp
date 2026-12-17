@@ -362,7 +362,7 @@ void DetailPane::relayout() {
                 overviewRowY_[i] = y;
                 const int blk = overviewBlock_[i];
                 int h = blk < 0 ? rowH
-                                : std::max(rowH, layoutText(dc, blk, pad + labelW, y + zs(2), width - pad * 2 - labelW) + zs(3));
+                                : std::max(rowH, layoutText(dc, blk, pad + labelW, y + zs(2), width - pad * 2 - labelW, wrap_[Overview]) + zs(3));
                 y += h;
             }
             break;
@@ -371,13 +371,13 @@ void DetailPane::relayout() {
         case Arguments:
         case EfDetails:
         case Results:
-            y += layoutText(dc, sectionBlock_[static_cast<std::size_t>(sec)], pad, y, width - pad * 2);
+            y += layoutText(dc, sectionBlock_[static_cast<std::size_t>(sec)], pad, y, width - pad * 2, wrap_[static_cast<std::size_t>(sec)]);
             break;
         case Callstack:
             for (std::size_t i = 0; i < frames_.size(); ++i) {
-                // Long frames wrap instead of being cut, so everything can be selected
                 const int off = std::max(0, (rowH - lineH_) / 2);
-                const int h = layoutText(dc, sectionBlock_[Callstack] + static_cast<int>(i), pad, y + off, width - pad * 2);
+                const int h = layoutText(dc, sectionBlock_[Callstack] + static_cast<int>(i), pad, y + off, width - pad * 2,
+                                         wrap_[Callstack]);
                 const int rh = std::max(rowH, h + off * 2);
                 items_.push_back({Item::StackRow, static_cast<int>(i), {0, y, width, y + rh}});
                 y += rh;
@@ -420,6 +420,19 @@ const DetailPane::Item* DetailPane::hit(POINT p) const {
     for (const auto& it : items_)
         if (it.kind != Item::Body && PtInRect(&it.rc, p)) return &it;
     return nullptr;
+}
+
+RECT DetailPane::wrapRect(const RECT& h) const {
+    const int w = zs(40), hh = zs(16);
+    const int top = h.top + (h.bottom - h.top - hh) / 2;
+    return {h.right - zs(10) - w, top, h.right - zs(10), top + hh};
+}
+
+void DetailPane::toggleWrap(int sec) {
+    if (sec < 0 || sec >= SectionCount) return;
+    wrap_[static_cast<std::size_t>(sec)] = !wrap_[static_cast<std::size_t>(sec)];
+    relayout();
+    InvalidateRect(body(), nullptr, FALSE);
 }
 
 // -------------------------------------------------------- Selectable text --
@@ -480,7 +493,7 @@ void DetailPane::buildBlocks() {
     }
 }
 
-int DetailPane::layoutText(HDC dc, int b, int x, int y, int width) {
+int DetailPane::layoutText(HDC dc, int b, int x, int y, int width, bool wrap) {
     if (b < 0) return 0;
     TextBlock& blk = blocks_[static_cast<std::size_t>(b)];
     blk.visible = true;
@@ -499,7 +512,7 @@ int DetailPane::layoutText(HDC dc, int b, int x, int y, int width) {
         do {
             const int rem = e - p;
             int fit = rem;
-            if (rem > 0) {
+            if (rem > 0 && wrap) {
                 // Measure only a bit more than fits (long paragraphs would make this quadratic)
                 int chunk = std::min(rem, initialChunk);
                 for (;;) {
@@ -527,7 +540,7 @@ int DetailPane::layoutText(HDC dc, int b, int x, int y, int width) {
                     }
                 }
             }
-            lines_.push_back({b, p, end - p, x, y, width, false});
+            lines_.push_back({b, p, end - p, x, y, width, false, !wrap});
             y += lineH_;
             p = end;
         } while (p < e);
@@ -577,9 +590,12 @@ void DetailPane::paintLines(HDC dc, int b, int dy, const RECT& client) {
             }
         }
         if (it->len <= 0) continue;
+        const RECT clipRc{it->x, top, it->x + it->width, top + lineH_};
+        const UINT eto = it->clip ? ETO_CLIPPED : 0;
+        const RECT* clipP = it->clip ? &clipRc : nullptr;
         const auto& spans = blocks_[static_cast<std::size_t>(b)].spans;
         if (spans.empty()) {
-            ExtTextOutW(dc, it->x, top, 0, nullptr, t.data() + it->start, static_cast<UINT>(it->len), nullptr);
+            ExtTextOutW(dc, it->x, top, eto, clipP, t.data() + it->start, static_cast<UINT>(it->len), nullptr);
             continue;
         }
         const int ls = it->start, le = it->start + it->len;
@@ -590,12 +606,12 @@ void DetailPane::paintLines(HDC dc, int b, int dy, const RECT& client) {
             if (z <= a) continue;
             const theme::Palette& pal = theme::pal();
             SetTextColor(dc, ink == Ink::Text2 ? pal.text2 : ink == Ink::Accent ? pal.accent : ink == Ink::Link ? pal.link : pal.text1);
-            ExtTextOutW(dc, it->x + extent(ls, a - ls), top, 0, nullptr, t.data() + a, static_cast<UINT>(z - a), nullptr);
+            ExtTextOutW(dc, it->x + extent(ls, a - ls), top, eto, clipP, t.data() + a, static_cast<UINT>(z - a), nullptr);
         }
         if (from < le) {   // text after the last run
             SetTextColor(dc, theme::pal().text1);
             const int a = std::max(from, ls);
-            ExtTextOutW(dc, it->x + extent(ls, a - ls), top, 0, nullptr, t.data() + a, static_cast<UINT>(le - a), nullptr);
+            ExtTextOutW(dc, it->x + extent(ls, a - ls), top, eto, clipP, t.data() + a, static_cast<UINT>(le - a), nullptr);
         }
     }
 }
@@ -762,8 +778,16 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
             tr.left += zs(10);
             DrawTextW(dc, collapsed_[it.index] ? L"▶" : L"▼", -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
             tr.left += zs(16);
+            const RECT wr = wrapRect(r);
+            tr.right = wr.left - zs(6);
             std::wstring t = sectionTitle(it.index);
             DrawTextW(dc, t.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            // Word wrap toggle: filled = on
+            const bool on = wrap_[static_cast<std::size_t>(it.index)];
+            theme::fillRound(dc, wr, on ? theme::pal().accent : theme::pal().accentLight, theme::pal().accent, zs(6));
+            SetTextColor(dc, on ? theme::pal().onSolid : theme::pal().accent);
+            RECT wt = wr;
+            DrawTextW(dc, L"Wrap", -1, &wt, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
             break;
         }
         case Item::Body: {
@@ -955,6 +979,12 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONDOWN: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         if (const Item* it = hit(p); it && it->kind == Item::Header) {
+            RECT hr = it->rc;
+            OffsetRect(&hr, 0, -scrollY_);
+            if (RECT wr = wrapRect(hr); PtInRect(&wr, p)) {
+                toggleWrap(it->index);
+                return 0;
+            }
             collapsed_[static_cast<std::size_t>(it->index)] = !collapsed_[static_cast<std::size_t>(it->index)];
             hotItem_ = -1;
             relayout();
@@ -1011,6 +1041,12 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
             const auto& f = frames_[static_cast<std::size_t>(it->index)];
             if (open_) open_(f.file, f.line);
         } else if (it && it->kind == Item::Header) { // double-click = toggled twice -> toggle again
+            RECT hr = it->rc;
+            OffsetRect(&hr, 0, -scrollY_);
+            if (RECT wr = wrapRect(hr); PtInRect(&wr, p)) {
+                toggleWrap(it->index);
+                return 0;
+            }
             collapsed_[static_cast<std::size_t>(it->index)] = !collapsed_[static_cast<std::size_t>(it->index)];
             relayout();
             InvalidateRect(b, nullptr, FALSE);
@@ -1045,7 +1081,7 @@ void DetailPane::bodyContextMenu(POINT screen) {
         else if (section < 0) section = it.index;
     }
 
-    enum { CopySection = 1, CopyAll, ExpandAll, CollapseAll, OpenFile, CopySel, SelectAll };
+    enum { CopySection = 1, CopyAll, ExpandAll, CollapseAll, OpenFile, CopySel, SelectAll, WrapSection };
     HMENU m = CreatePopupMenu();
     if (hasSelection()) {
         AppendMenuW(m, MF_STRING, CopySel, L"Copy\tCtrl+C");
@@ -1064,6 +1100,8 @@ void DetailPane::bodyContextMenu(POINT screen) {
     AppendMenuW(m, MF_STRING, CopyAll, L"Copy all details");
     AppendMenuW(m, MF_STRING, SelectAll, L"Select all text\tCtrl+A");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    if (section >= 0)
+        AppendMenuW(m, MF_STRING | (wrap_[static_cast<std::size_t>(section)] ? MF_CHECKED : 0), WrapSection, L"Word wrap");
     AppendMenuW(m, MF_STRING, ExpandAll, L"Expand all sections");
     AppendMenuW(m, MF_STRING, CollapseAll, L"Collapse all sections");
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, body(), nullptr);
@@ -1072,6 +1110,7 @@ void DetailPane::bodyContextMenu(POINT screen) {
     auto copy = [this](const std::wstring& text) { copyToClipboard(body(), text); };
     switch (cmd) {
     case CopySel: copySelection(); break;
+    case WrapSection: toggleWrap(section); break;
     case SelectAll:
         SetFocus(body());
         selectAll();

@@ -154,6 +154,7 @@ private:
         int start, len;   ///< Characters of the block's text (without the line break).
         int x, y, width;  ///< Content coordinates; width = available width.
         bool brk;         ///< A hard line break follows (shown as selected when the selection goes past it).
+        bool clip = false; ///< Not wrapped: may be wider than width, cut off at the right edge when painted.
     };
     /// A position in the texts: character index in a block.
     struct TextPos {
@@ -161,8 +162,11 @@ private:
         auto operator<=>(const TextPos&) const = default;
     };
     void buildBlocks();
-    /// Lays out block @p b at x/y with the given width; returns the height.
-    int layoutText(HDC dc, int b, int x, int y, int width);
+    /// Lays out block @p b at x/y with the given width; returns the height. Without @p wrap only hard breaks split lines.
+    int layoutText(HDC dc, int b, int x, int y, int width, bool wrap);
+    /// The "Wrap" toggle in a section header (client coordinates of the header rectangle).
+    RECT wrapRect(const RECT& header) const;
+    void toggleWrap(int sec);
     void paintLines(HDC dc, int b, int dy, const RECT& client);
     /// Text position nearest to a point in client coordinates (nullopt: no texts).
     std::optional<TextPos> textPosAt(POINT clientPt) const;
@@ -195,6 +199,9 @@ private:
     /// Kept when the row changes (who closed Callstack wants it closed for the next row too);
     /// EfConnector details collapsed at first, as in the HTML viewer.
     std::array<bool, SectionCount> collapsed_{false, false, false, false, false, true, false};
+    /// Word wrap per section, toggled in the section header; kept when the row changes like collapsed_.
+    /// Overview and callstack are tables of short rows: not wrapped, long values are cut at the right edge.
+    std::array<bool, SectionCount> wrap_{false, true, true, false, true, true, true};
 
     std::vector<Item> items_;
     int contentHeight_ = 0;
