@@ -490,6 +490,7 @@ private:
     lv::Column caretCol_ = lv::Column::Line;
     bool cellMode_ = false;              ///< setting: select cells instead of rows
     bool copyHeader_ = false;            ///< setting: copy column headers too
+    bool autoDetail_ = true;             ///< setting: a click on a row opens / closes the details
     RECT statusRc_{};
     Toolbar toolbar_;
     HWND settingsPage_ = nullptr;        ///< The settings page while it is open.
