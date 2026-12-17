@@ -120,6 +120,16 @@ bool setClipboard(HWND owner, const std::wstring& text) {
     return mem != nullptr;
 }
 
+/// Puts file paths on the clipboard, one per line.
+void copyPaths(HWND owner, const std::vector<std::filesystem::path>& files) {
+    std::wstring text;
+    for (const auto& f : files) {
+        if (!text.empty()) text += L"\r\n";
+        text += f.wstring();
+    }
+    if (!text.empty()) setClipboard(owner, text);
+}
+
 /// 12345678 -> "12,345,678"
 std::wstring grouped(std::size_t n) {
     std::wstring t = std::to_wstring(n);
@@ -2838,7 +2848,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     enum {
         MOpen = 1, MToggle, MNegate, MCopy, MPasteAdd, MPasteAnd, MPasteOr, MNextAnd, MNextOr, MSwitchOp, MUngroup,
         MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClearView, MShowAll, MClose, MSplit,
-        MFileSplitOff, MFileRemove, MEditFind, MEditor, MFolder,
+        MFileSplitOff, MFileRemove, MEditFind, MEditor, MFolder, MCopyPath,
     };
     HMENU m = CreatePopupMenu();
     if (!ref) {
@@ -2850,11 +2860,13 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     }
     TreeView_SelectItem(tree, item); // activates the log
     if (!isLogNode(*ref)) {
-        enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear, RCopyFilter, RAddFilter };
+        enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear, RCopyFilter, RAddFilter, RCopyPath };
         if (ref->kind == SidebarRef::Kind::Recent) {
             const bool missing = ref->recent < recentMissing_.size() && recentMissing_[ref->recent];
             AppendMenuW(m, MF_STRING | (missing ? MF_GRAYED : 0), ROpen, L"Open\tEnter");
             AppendMenuW(m, MF_STRING | (missing || !doc() ? MF_GRAYED : 0), RAdd, L"Add to the current log");
+            AppendMenuW(m, MF_STRING, RCopyPath, ref->recent < recent_.size() && recent_[ref->recent].size() > 1
+                                                     ? L"Copy file paths" : L"Copy file path");
             AppendMenuW(m, MF_STRING, RRemove, L"Remove from history\tDel");
             if (!recent_.filter(ref->recent).empty())
                 AppendMenuW(m, MF_STRING, RCopyFilter, L"Copy remembered filters\tCtrl+C");
@@ -2875,6 +2887,9 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         case RRemoveMissing: removeMissingRecent(); break;
         case RClear: clearRecent(); break;
         case RCopyFilter: copyFilter(*ref); break;
+        case RCopyPath:
+            if (ref->recent < recent_.size()) copyPaths(hwnd_, recent_[ref->recent]);
+            break;
         case RAddFilter:
             if (auto n = filterNodeOf(*ref); n && doc()) {
                 editFilter(SidebarRef{SidebarRef::Kind::Doc, doc()->id()}, [&](lv::FilterState& f) {
@@ -2898,6 +2913,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         // A file of a merged log; the same as dragging it out of the log
         AppendMenuW(m, MF_STRING, MEditor, L"Open in editor");
         AppendMenuW(m, MF_STRING, MFolder, L"Show in folder");
+        AppendMenuW(m, MF_STRING, MCopyPath, L"Copy file path");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, MFileSplitOff, L"Open as a separate log");
         AppendMenuW(m, MF_STRING, MFileRemove, L"Remove from this log\tDel");
@@ -2911,6 +2927,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         AppendMenuW(m, MF_STRING, MAddFiles, L"Add files to this log…");
         AppendMenuW(m, MF_STRING, MEditor, merged ? L"Open in editor (current row's file)\tCtrl+E" : L"Open in editor\tCtrl+E");
         AppendMenuW(m, MF_STRING, MFolder, merged ? L"Show files in folder\tCtrl+Shift+E" : L"Show in folder\tCtrl+Shift+E");
+        AppendMenuW(m, MF_STRING, MCopyPath, merged ? L"Copy file paths" : L"Copy file path");
         if (merged) AppendMenuW(m, MF_STRING, MSplit, L"Split into separate logs");
         AppendMenuW(m, MF_STRING, MReload, L"Reload\tF5");
         AppendMenuW(m, MF_STRING, MPause, paused() ? L"Resume" : L"Pause");
@@ -3015,6 +3032,12 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         break;
     case MFolder:
         showLogInFolder(r.doc, r.kind == SidebarRef::Kind::File ? std::optional<std::size_t>(r.file) : std::nullopt);
+        break;
+    case MCopyPath:
+        if (const auto* d = ws_.find(r.doc)) {
+            if (r.kind != SidebarRef::Kind::File) copyPaths(hwnd_, d->files());
+            else if (r.file < d->files().size()) copyPaths(hwnd_, {d->files()[r.file]});
+        }
         break;
     }
 }
