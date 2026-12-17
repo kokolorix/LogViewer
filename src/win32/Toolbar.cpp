@@ -19,7 +19,7 @@ namespace {
 
 /// Icons in the order of the image list.
 enum Image : int {
-    ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgPause, ImgClearView, ImgShowAll, ImgFind, ImgRegex, ImgReset, ImgCopy,
+    ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgAutoDetail, ImgPause, ImgClearView, ImgShowAll, ImgFind, ImgRegex, ImgReset, ImgCopy,
     ImgHeader, ImgSelectAll, ImgCells, ImgSettings, ImgAbout, ImgCount
 };
 
@@ -30,6 +30,7 @@ constexpr wchar_t kGlyphs[ImgCount] = {
     L'\xE711',  // Cancel: close log
     L'\xE8A0',  // OpenPane: sidebar
     L'\xE90D',  // DockRight: detail pane
+    L'\xE7C9',  // TouchPointer: a click opens the details
     L'\xE769',  // Pause
     L'\xE74D',  // Delete (trash can): clear view
     L'\xE7B3',  // RedEye: show all again
@@ -63,6 +64,8 @@ constexpr Button kButtons[] = {
     {0, 0, BTNS_SEP, nullptr, nullptr},
     {IDM_SIDEBAR, ImgSidebar, kCheck, L"Sidebar", L"Show / hide the sidebar"},
     {IDM_DETAIL, ImgDetail, kCheck, L"Details", L"Show / hide the details of the current row"},
+    {IDM_AUTO_DETAIL, ImgAutoDetail, kCheck, L"Auto details",
+     L"A click on a row opens the details (and a second click closes them); off: only the Details button does"},
     {IDM_PAUSE, ImgPause, kCheck, L"Pause", L"Pause live updates (new entries are collected)"},
     {IDM_CLEAR_VIEW, ImgClearView, kPush, L"Clear", L"Clear the view: hide all entries so far, show only new ones (the file stays unchanged)"},
     {IDM_SHOW_ALL, ImgShowAll, kPush, L"Show all", L"Show the cleared entries again"},

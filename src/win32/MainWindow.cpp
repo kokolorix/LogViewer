@@ -1450,7 +1450,8 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
             if (click) {
                 // A click opens the details; another click on the row (cell) that already was
                 // the only selection closes them again.
-                if (detailOpen_ && clickOnSole_) closeDetail();
+                if (!autoDetail_) {}   // switched off in the toolbar: open details follow the row anyway
+                else if (detailOpen_ && clickOnSole_) closeDetail();
                 else openDetail();
             }
         }
@@ -1770,6 +1771,7 @@ void MainWindow::syncToolbar() {
     toolbar_.setChecked(IDM_FIND, findVisible_);
     toolbar_.setChecked(IDM_COPY_HEADER, copyHeader_);
     toolbar_.setChecked(IDM_CELLS, cellMode_);
+    toolbar_.setChecked(IDM_AUTO_DETAIL, autoDetail_);
     const bool has = doc() != nullptr;
     for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_DETAIL, IDM_PAUSE, IDM_CLEAR_VIEW, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
         toolbar_.setEnabled(cmd, has);
@@ -4168,6 +4170,9 @@ void MainWindow::loadSettings() {
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"CopyHeader", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         copyHeader_ = dw != 0;
     sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"AutoDetail", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
+        autoDetail_ = dw != 0;
+    sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"CellSelection", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         cellMode_ = dw != 0;
     sz = sizeof(dw);
@@ -4213,6 +4218,8 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"SidebarVisible", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = copyHeader_ ? 1 : 0;
     RegSetValueExW(key, L"CopyHeader", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = autoDetail_ ? 1 : 0;
+    RegSetValueExW(key, L"AutoDetail", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = cellMode_ ? 1 : 0;
     RegSetValueExW(key, L"CellSelection", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = toolbarLabels_ ? 1 : 0;
@@ -4501,6 +4508,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         case IDM_CELLS: setCellMode(!cellMode_); return 0;
+        case IDM_AUTO_DETAIL:
+            autoDetail_ = !autoDetail_;
+            syncToolbar();
+            return 0;
         case IDM_COPY_HEADER: setCopyHeader(!copyHeader_); return 0;
         case IDM_RESET_FILTERS:
             if (view_) {
