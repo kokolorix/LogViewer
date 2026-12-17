@@ -120,6 +120,16 @@ bool setClipboard(HWND owner, const std::wstring& text) {
     return mem != nullptr;
 }
 
+/// Puts file paths on the clipboard, one per line.
+void copyPaths(HWND owner, const std::vector<std::filesystem::path>& files) {
+    std::wstring text;
+    for (const auto& f : files) {
+        if (!text.empty()) text += L"\r\n";
+        text += f.wstring();
+    }
+    if (!text.empty()) setClipboard(owner, text);
+}
+
 /// 12345678 -> "12,345,678"
 std::wstring grouped(std::size_t n) {
     std::wstring t = std::to_wstring(n);
@@ -1452,7 +1462,8 @@ LRESULT MainWindow::onListMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
             if (click) {
                 // A click opens the details; another click on the row (cell) that already was
                 // the only selection closes them again.
-                if (detailOpen_ && clickOnSole_) closeDetail();
+                if (!autoDetail_) {}   // switched off in the toolbar: open details follow the row anyway
+                else if (detailOpen_ && clickOnSole_) closeDetail();
                 else openDetail();
             }
         }
@@ -1772,6 +1783,7 @@ void MainWindow::syncToolbar() {
     toolbar_.setChecked(IDM_FIND, findVisible_);
     toolbar_.setChecked(IDM_COPY_HEADER, copyHeader_);
     toolbar_.setChecked(IDM_CELLS, cellMode_);
+    toolbar_.setChecked(IDM_AUTO_DETAIL, autoDetail_);
     const bool has = doc() != nullptr;
     for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_DETAIL, IDM_PAUSE, IDM_CLEAR_VIEW, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
         toolbar_.setEnabled(cmd, has);
@@ -2838,7 +2850,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     enum {
         MOpen = 1, MToggle, MNegate, MCopy, MPasteAdd, MPasteAnd, MPasteOr, MNextAnd, MNextOr, MSwitchOp, MUngroup,
         MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClearView, MShowAll, MClose, MSplit,
-        MFileSplitOff, MFileRemove, MEditFind, MEditor, MFolder,
+        MFileSplitOff, MFileRemove, MEditFind, MEditor, MFolder, MCopyPath,
     };
     HMENU m = CreatePopupMenu();
     if (!ref) {
@@ -2850,11 +2862,13 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     }
     TreeView_SelectItem(tree, item); // activates the log
     if (!isLogNode(*ref)) {
-        enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear, RCopyFilter, RAddFilter };
+        enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear, RCopyFilter, RAddFilter, RCopyPath };
         if (ref->kind == SidebarRef::Kind::Recent) {
             const bool missing = ref->recent < recentMissing_.size() && recentMissing_[ref->recent];
             AppendMenuW(m, MF_STRING | (missing ? MF_GRAYED : 0), ROpen, L"Open\tEnter");
             AppendMenuW(m, MF_STRING | (missing || !doc() ? MF_GRAYED : 0), RAdd, L"Add to the current log");
+            AppendMenuW(m, MF_STRING, RCopyPath, ref->recent < recent_.size() && recent_[ref->recent].size() > 1
+                                                     ? L"Copy file paths" : L"Copy file path");
             AppendMenuW(m, MF_STRING, RRemove, L"Remove from history\tDel");
             if (!recent_.filter(ref->recent).empty())
                 AppendMenuW(m, MF_STRING, RCopyFilter, L"Copy remembered filters\tCtrl+C");
@@ -2875,6 +2889,9 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         case RRemoveMissing: removeMissingRecent(); break;
         case RClear: clearRecent(); break;
         case RCopyFilter: copyFilter(*ref); break;
+        case RCopyPath:
+            if (ref->recent < recent_.size()) copyPaths(hwnd_, recent_[ref->recent]);
+            break;
         case RAddFilter:
             if (auto n = filterNodeOf(*ref); n && doc()) {
                 editFilter(SidebarRef{SidebarRef::Kind::Doc, doc()->id()}, [&](lv::FilterState& f) {
@@ -2898,6 +2915,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         // A file of a merged log; the same as dragging it out of the log
         AppendMenuW(m, MF_STRING, MEditor, L"Open in editor");
         AppendMenuW(m, MF_STRING, MFolder, L"Show in folder");
+        AppendMenuW(m, MF_STRING, MCopyPath, L"Copy file path");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, MFileSplitOff, L"Open as a separate log");
         AppendMenuW(m, MF_STRING, MFileRemove, L"Remove from this log\tDel");
@@ -2911,6 +2929,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         AppendMenuW(m, MF_STRING, MAddFiles, L"Add files to this log…");
         AppendMenuW(m, MF_STRING, MEditor, merged ? L"Open in editor (current row's file)\tCtrl+E" : L"Open in editor\tCtrl+E");
         AppendMenuW(m, MF_STRING, MFolder, merged ? L"Show files in folder\tCtrl+Shift+E" : L"Show in folder\tCtrl+Shift+E");
+        AppendMenuW(m, MF_STRING, MCopyPath, merged ? L"Copy file paths" : L"Copy file path");
         if (merged) AppendMenuW(m, MF_STRING, MSplit, L"Split into separate logs");
         AppendMenuW(m, MF_STRING, MReload, L"Reload\tF5");
         AppendMenuW(m, MF_STRING, MPause, paused() ? L"Resume" : L"Pause");
@@ -3016,6 +3035,12 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     case MFolder:
         showLogInFolder(r.doc, r.kind == SidebarRef::Kind::File ? std::optional<std::size_t>(r.file) : std::nullopt);
         break;
+    case MCopyPath:
+        if (const auto* d = ws_.find(r.doc)) {
+            if (r.kind != SidebarRef::Kind::File) copyPaths(hwnd_, d->files());
+            else if (r.file < d->files().size()) copyPaths(hwnd_, {d->files()[r.file]});
+        }
+        break;
     }
 }
 
@@ -3091,6 +3116,9 @@ void MainWindow::setDetailFloating(bool f) {
         detail_.setFloating(true);
         detailFrame_.setContent(pane, detail_.body());
         detailFloat_ = true;
+        // Undocked (e.g. on the second screen) the window stays open: a click on a row should not close it
+        autoDetailDocked_ = autoDetail_;
+        autoDetail_ = false;
         showDetailWindow(open);
     } else {
         detailFrame_.hide();
@@ -3099,6 +3127,7 @@ void MainWindow::setDetailFloating(bool f) {
         SetParent(pane, hwnd_);
         detail_.setFloating(false);
         detailFloat_ = false;
+        autoDetail_ = autoDetailDocked_;
         showDetailWindow(detailOpen_);
         if (GetActiveWindow() != hwnd_) SetActiveWindow(hwnd_);
     }
@@ -4242,6 +4271,9 @@ void MainWindow::loadSettings() {
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"CopyHeader", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         copyHeader_ = dw != 0;
     sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"AutoDetail", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
+        autoDetail_ = dw != 0;
+    sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"CellSelection", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         cellMode_ = dw != 0;
     sz = sizeof(dw);
@@ -4294,6 +4326,8 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"SidebarVisible", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = copyHeader_ ? 1 : 0;
     RegSetValueExW(key, L"CopyHeader", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = (detailFloat_ ? autoDetailDocked_ : autoDetail_) ? 1 : 0;   // the docked setting; undocked it is off anyway
+    RegSetValueExW(key, L"AutoDetail", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = cellMode_ ? 1 : 0;
     RegSetValueExW(key, L"CellSelection", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = toolbarLabels_ ? 1 : 0;
@@ -4587,6 +4621,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         case IDM_CELLS: setCellMode(!cellMode_); return 0;
+        case IDM_AUTO_DETAIL:
+            autoDetail_ = !autoDetail_;
+            syncToolbar();
+            return 0;
         case IDM_COPY_HEADER: setCopyHeader(!copyHeader_); return 0;
         case IDM_RESET_FILTERS:
             if (view_) {
