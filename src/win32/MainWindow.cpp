@@ -3089,7 +3089,7 @@ void MainWindow::setDetailFloating(bool f) {
     HWND pane = detail_.hwnd();
     if (f) {
         if (!detailFrame_.hwnd()) {
-            if (!detailFrame_.create(hwnd_, [this] { closeDetail(); })) return;
+            if (!detailFrame_.create([this] { closeDetail(); })) return;
             theme::applyTitleBar(detailFrame_.hwnd());
         }
         // No saved position: where the docked pane is (or would be), so it comes out in place
@@ -4645,7 +4645,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         case IDM_PAUSE: setPaused(!paused()); return 0;
         case IDM_CLEAR_VIEW: setViewCleared(true); return 0;
         case IDM_SHOW_ALL: setViewCleared(false); return 0;
-        case IDM_DETAIL: detailOpen_ ? closeDetail() : openDetail(); return 0;
+        case IDM_DETAIL:
+            if (detailFloat_ && detailOpen_ && detailFrame_.minimized()) detailFrame_.restore();   // minimised: bring back
+            else detailOpen_ ? closeDetail() : openDetail();
+            return 0;
         case IDM_DETAIL_FLOAT:
             setDetailFloating(!detailFloat_);
             if (!detailOpen_) openDetail();   // undocking or docking wants to see them
@@ -4894,6 +4897,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         KillTimer(hwnd_, kTimerZoomMenu);
         dnd::revokeTarget(sidebar_.hwnd());
         updater::stop();
+        // Not owned, so not destroyed with us; its last position stays in detailFrame_.placement()
+        if (detailFrame_.hwnd()) DestroyWindow(detailFrame_.hwnd());
         saveSettings();
         for (std::size_t i = 0; i < ws_.size(); ++i) static_cast<Doc&>(ws_.at(i)).watcher.reset();
         drainBatches(hwnd_);

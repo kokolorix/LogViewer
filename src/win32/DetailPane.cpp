@@ -1180,12 +1180,12 @@ void DetailPane::bodyContextMenu(POINT screen) {
 
 // =============================================================== Frame ==
 
-HWND DetailFrame::create(HWND owner, std::function<void()> onClose) {
+HWND DetailFrame::create(std::function<void()> onClose) {
     registerClass(kFrameClass, CS_HREDRAW | CS_VREDRAW, nullptr);
     onClose_ = std::move(onClose);
-    // No minimise box: an owned window would minimise to a stub above the taskbar
-    CreateWindowExW(0, kFrameClass, L"Details - LogViewer", WS_OVERLAPPEDWINDOW & ~WS_MINIMIZEBOX,
-                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, owner, nullptr,
+    // Not owned by the main window: each can be minimised on its own, each has its taskbar button
+    CreateWindowExW(WS_EX_APPWINDOW, kFrameClass, L"Details - LogViewer", WS_OVERLAPPEDWINDOW,
+                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr,
                     GetModuleHandleW(nullptr), this);
     return hwnd_;
 }
@@ -1215,8 +1215,12 @@ void DetailFrame::show(const WINDOWPLACEMENT* placement) {
             return;
         }
     }
-    ShowWindow(hwnd_, shown_ ? SW_SHOWNA : SW_SHOWNOACTIVATE);
+    ShowWindow(hwnd_, shown_ && !IsIconic(hwnd_) ? SW_SHOWNA : SW_SHOWNOACTIVATE);
     shown_ = true;
+}
+
+void DetailFrame::restore() {
+    if (hwnd_ && IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
 }
 
 void DetailFrame::hide() {
@@ -1229,7 +1233,7 @@ LRESULT DetailFrame::handle(UINT m, WPARAM w, LPARAM l) {
         if (content_) MoveWindow(content_, 0, 0, LOWORD(l), HIWORD(l), TRUE);
         return 0;
     case WM_WINDOWPOSCHANGED: {
-        if (IsWindowVisible(hwnd_)) {
+        if (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) {   // minimised: keep the last restored position
             WINDOWPLACEMENT wp{sizeof(wp)};
             if (GetWindowPlacement(hwnd_, &wp)) placement_ = wp;
         }

@@ -241,8 +241,8 @@ private:
 /**
  * @brief Top-level window that holds the undocked DetailPane.
  *
- * Owned by the main window (stays above it, is hidden with it when it is
- * minimised, no taskbar button of its own). Closing it hides the details
+ * Not owned by the main window: it has a taskbar button of its own and both
+ * can be minimised independently (the main window destroys it on exit). Closing it hides the details
  * (like the ✕ of the pane), it is not destroyed; the pane goes back into the
  * main window when docking. Its last position is kept in placement(), also
  * after the window is gone, so the main window can save it on exit.
@@ -250,7 +250,7 @@ private:
 class DetailFrame : public Window<DetailFrame> {
 public:
     /// @brief Creates the frame hidden; @p onClose: close button of the frame (Alt+F4).
-    HWND create(HWND owner, std::function<void()> onClose);
+    HWND create(std::function<void()> onClose);
     /// @brief The window it holds: fills the client area, gets the focus.
     void setContent(HWND content, HWND focus);
     /**
@@ -261,6 +261,9 @@ public:
      */
     void show(const WINDOWPLACEMENT* placement);
     void hide();
+    /// @brief Brings it back if minimised.
+    void restore();
+    bool minimized() const { return hwnd_ && IsIconic(hwnd_); }
     /// @brief Position at the last move or resize while shown, if any.
     const std::optional<WINDOWPLACEMENT>& placement() const { return placement_; }
     LRESULT handle(UINT m, WPARAM w, LPARAM l);

@@ -37,6 +37,8 @@ beschreibt den Aufbau des Codes und vor allem, **warum** er so gebaut ist.
   zweiten Bildschirm, und mit ⇙ wieder andocken; die Fensterposition bleibt gespeichert.
   Abgedockt ist „Auto details“ aus (ein Klick auf eine Zeile schliesst das Fenster nicht),
   beim Andocken gilt wieder die vorherige Einstellung.
+  Das abgedockte Fenster hat einen eigenen Taskleisten-Knopf und lässt sich unabhängig vom
+  Hauptfenster minimieren.
 - Ein einziges EXE ohne Installer, das sich selbst aktualisieren kann.
 
 ## Schichten
