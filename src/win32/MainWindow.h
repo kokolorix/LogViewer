@@ -228,6 +228,14 @@ private:
     void setCopyHeader(bool on);
     void selectionChanged();
     std::wstring statusText() const;
+    /// Parts of the selection summary (status bar, overview of the details); empty strings: not applicable.
+    struct SelectionSummary {
+        std::wstring position, selected, span, duration, issues;
+        std::size_t rows = 0;
+    };
+    SelectionSummary selectionSummary() const;
+    /// Shows the selection summary in the details if several rows are selected.
+    void updateDetailSelection();
     void paintStatus(HDC dc);
     void syncToolbar();                  ///< On/off and enabled state of the toolbar buttons.
     void toolbarMenu(POINT screenPt);    ///< Right-click: labels on/off.
@@ -326,6 +334,14 @@ private:
     // --- Detail ---
     void openDetail();
     void closeDetail();
+    /**
+     * Undocks the details into a window of their own (DetailFrame) or docks them
+     * back. The pane window itself moves, so content, scroll position and text
+     * selection stay. Saved as DetailFloating; the frame's position as DetailWindow.
+     */
+    void setDetailFloating(bool f);
+    void showDetailWindow(bool show);   ///< The pane (docked) or the frame (floating).
+    bool detailDocked() const { return detailOpen_ && !detailFloat_; }   ///< Takes space in the main window.
 
     // --- Layout / painting ---
     /// Scales a value at 96 DPI to the current DPI.
@@ -446,10 +462,14 @@ private:
     std::vector<std::vector<std::wstring>> openRequests_;          ///< Command lines of second starts, opened via a posted message.
     std::vector<char> recentMissing_;
     DetailPane detail_;
-    bool detailOpen_ = false;
+    bool detailOpen_ = false;             ///< Toolbar button "Details"; saved as DetailOpen (shown empty without a row).
     bool detailMax_ = false;                      ///< detail pane over the full width
     int detailWidth96_ = 620;
     std::optional<unsigned> detailWrap_;   ///< Saved word wrap of the detail sections (DetailPane::wrapMask()), if any.
+    DetailFrame detailFrame_;             ///< Window of the undocked details; created at the first undock.
+    bool detailOpenSaved_ = false;        ///< DetailOpen from the settings, applied once the pane exists.
+    bool detailFloat_ = false;            ///< Details undocked (HKCU\\Software\\LogViewer\\DetailFloating).
+    std::optional<WINDOWPLACEMENT> detailPlacement_;   ///< Saved position of the frame (DetailWindow), until it is shown.
     HACCEL accel_ = nullptr;
     std::vector<lv::Column> listColumns_;                  ///< ListView column -> Column
     lv::LogFormat listFormat_ = lv::LogFormat::Tsv;        ///< format the columns were created for
@@ -491,6 +511,8 @@ private:
     bool cellMode_ = false;              ///< setting: select cells instead of rows
     bool copyHeader_ = false;            ///< setting: copy column headers too
     bool autoDetail_ = true;             ///< setting: a click on a row opens / closes the details
+    /// #autoDetail_ while docked: undocking switches auto details off, docking brings this back (and it is what is saved).
+    bool autoDetailDocked_ = true;
     RECT statusRc_{};
     Toolbar toolbar_;
     HWND settingsPage_ = nullptr;        ///< The settings page while it is open.

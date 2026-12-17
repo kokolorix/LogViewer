@@ -17,6 +17,11 @@
  * selected with the mouse like in an edit control: drag, Shift+click,
  * double-click selects a word, Ctrl+C copies, Ctrl+A selects everything.
  * A selection may span several sections; copying joins them with line breaks.
+ *
+ * The pane can be undocked into a window of its own (DetailFrame), e.g. to put
+ * it on a second screen: the same window is re-parented, so content, scroll
+ * position and selection stay. The caption then shows "dock" instead of
+ * "float" and "maximise", and dragging it moves the floating window.
  */
 
 #pragma once
@@ -67,9 +72,10 @@ public:
      * @param open       Opens file:line (double-click on a callstack frame).
      * @param onClose    Close button.
      * @param onMaximize Maximise button and double-click on the caption.
+     * @param onFloat    Float / dock button.
      */
     HWND create(HWND parent, const theme::Fonts* fonts, const theme::Fonts* bodyFonts, OpenLocation open,
-                Action onClose, Action onMaximize);
+                Action onClose, Action onMaximize, Action onFloat);
     /**
      * @brief Shows an entry.
      *
@@ -79,8 +85,15 @@ public:
     void show(const lv::LogModel& model, std::uint32_t entry);
     /// @brief Rereads the shown entry (it was replaced: the response of an EfConnector call arrived).
     void refresh(const lv::LogModel& model);
-    /// @brief Shows nothing.
+    /// @brief Shows nothing (an empty pane: the details stay open without a selected row).
     void clear();
+    /// A label/value row for setSelectionInfo().
+    using InfoRow = std::pair<std::wstring, std::wstring>;
+    /**
+     * @brief Summary of a multiple selection (rows, time span, durations, errors),
+     * shown at the end of the overview; empty: a single row, nothing extra.
+     */
+    void setSelectionInfo(std::vector<InfoRow> rows);
     /// @brief Fonts changed (DPI or zoom): re-layout.
     void applyFonts();
     /// @brief Scroll bar of the body in the current theme; repaints. Call refresh() before for the badge colours.
@@ -89,6 +102,9 @@ public:
     void setZoom(int percent);
     /// @brief Shows the maximise button as active or not.
     void setMaximized(bool m);
+    /// @brief In a DetailFrame of its own: caption shows "dock" instead of "float" and "maximise", and moves the frame.
+    void setFloating(bool f);
+    bool floating() const { return floating_; }
     /// @brief Entry shown, if any.
     std::optional<std::uint32_t> current() const { return entry_; }
     /// @brief The content window (for focus and zoom by mouse wheel).
@@ -181,7 +197,9 @@ private:
     void autoScroll();
 
     RECT closeRect() const;
-    RECT maxRect() const;
+    RECT maxRect() const;    ///< Empty while floating.
+    RECT floatRect() const;  ///< Float / dock button.
+    int buttonAt(POINT p) const;   ///< 0 = none, 1 = maximise, 2 = close, 3 = float / dock.
 
     // Body events
     LRESULT bodyMessage(UINT m, WPARAM w, LPARAM l);
@@ -192,11 +210,14 @@ private:
     int zoom_ = 100;
     DetailBody body_;
     OpenLocation open_;
-    Action onClose_, onMaximize_;
+    Action onClose_, onMaximize_, onFloat_;
 
     std::optional<std::uint32_t> entry_;
     std::wstring title_;
     std::vector<Field> overview_;
+    std::size_t overviewBase_ = 0;          ///< Fields of the entry itself; the selection info follows.
+    std::vector<InfoRow> selInfo_;
+    void appendSelectionInfo();             ///< Appends #selInfo_ to the overview (after the entry's fields).
     std::wstring message_, detail_;
     std::wstring arguments_, efDetails_, results_;   ///< EfConnector: formatted XML/JSON.
     std::vector<lv::StackFrame> frames_;
@@ -211,8 +232,9 @@ private:
     int contentHeight_ = 0;
     int scrollY_ = 0;
     int hotItem_ = -1;
-    int hotButton_ = 0;      ///< 1 = maximise, 2 = close.
+    int hotButton_ = 0;      ///< 1 = maximise, 2 = close, 3 = float / dock.
     bool maximized_ = false;
+    bool floating_ = false;
 
     std::vector<TextBlock> blocks_;
     std::vector<int> overviewBlock_;                 ///< Per overview field: block index or -1 (badge).
@@ -224,6 +246,44 @@ private:
     bool selecting_ = false;                         ///< Mouse drag in progress.
     POINT lastMouse_{};                              ///< For auto scrolling while dragging.
     HWND focusBefore_ = nullptr;                     ///< Gets the focus back after a click that selected nothing.
+};
+
+/**
+ * @brief Top-level window that holds the undocked DetailPane.
+ *
+ * Not owned by the main window: it has a taskbar button of its own and both
+ * can be minimised independently (the main window destroys it on exit). Closing it hides the details
+ * (like the ✕ of the pane), it is not destroyed; the pane goes back into the
+ * main window when docking. Its last position is kept in placement(), also
+ * after the window is gone, so the main window can save it on exit.
+ */
+class DetailFrame : public Window<DetailFrame> {
+public:
+    /// @brief Creates the frame hidden; @p onClose: close button of the frame (Alt+F4).
+    HWND create(std::function<void()> onClose);
+    /// @brief The window it holds: fills the client area, gets the focus.
+    void setContent(HWND content, HWND focus);
+    /**
+     * @brief Shows the frame without taking the focus from the table.
+     *
+     * The first time at @p placement (if given, saved from the last session;
+     * maximised again if it was), otherwise as it was.
+     */
+    void show(const WINDOWPLACEMENT* placement);
+    void hide();
+    /// @brief Brings it back if minimised.
+    void restore();
+    bool minimized() const { return hwnd_ && IsIconic(hwnd_); }
+    /// @brief Position at the last move or resize while shown, if any.
+    const std::optional<WINDOWPLACEMENT>& placement() const { return placement_; }
+    LRESULT handle(UINT m, WPARAM w, LPARAM l);
+
+private:
+    friend class Window<DetailFrame>;
+    std::function<void()> onClose_;
+    HWND content_ = nullptr, focus_ = nullptr;
+    std::optional<WINDOWPLACEMENT> placement_;
+    bool shown_ = false;   ///< Shown at least once (the saved placement is applied only then).
 };
 
 } // namespace lvw

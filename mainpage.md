@@ -33,6 +33,15 @@ beschreibt den Aufbau des Codes und vor allem, **warum** er so gebaut ist.
   Doppelklick = Wort, Ctrl+A) und mit Ctrl+C oder dem Kontextmenü kopieren.
   Zeilenumbruch pro Abschnitt umschaltbar (Schalter „Wrap“ im Abschnittskopf oder Kontextmenü);
   Overview und Callstack brechen standardmässig nicht um, lange Zeilen werden am Rand abgeschnitten.
+  Lässt sich als eigenes Fenster abdocken (Knopf ⇗ im Kopf oder Ctrl+Shift+D), z. B. auf einen
+  zweiten Bildschirm, und mit ⇙ wieder andocken; die Fensterposition bleibt gespeichert.
+  Abgedockt ist „Auto details“ aus (ein Klick auf eine Zeile schliesst das Fenster nicht),
+  beim Andocken gilt wieder die vorherige Einstellung.
+  Das abgedockte Fenster hat einen eigenen Taskleisten-Knopf und lässt sich unabhängig vom
+  Hauptfenster minimieren.
+  Ob die Details offen sind, bleibt gespeichert; ohne ausgewählte Zeile ist der Bereich leer.
+  Bei Mehrfachauswahl zeigt die Übersicht zusätzlich Anzahl, Zeitspanne, Duration (Σ, Ø, max)
+  und Fehler/Warnungen der Auswahl, wie die Statuszeile.
 - Ein einziges EXE ohne Installer, das sich selbst aktualisieren kann.
 
 ## Schichten
@@ -307,7 +316,13 @@ startet ein eigenes Fenster.
 ## Persistenz
 
 Einstellungen liegen unter `HKCU\Software\LogViewer`: Fensterposition,
+<<<<<<< HEAD
+Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske),
+offener (`DetailOpen`) und abgedockter Detailbereich (`DetailFloating`) und die Position seines Fensters
+(`DetailWindow`, `WINDOWPLACEMENT`, auch maximiert und auf dem zweiten Bildschirm),
+=======
 Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske), Details per Klick öffnen (`AutoDetail`),
+>>>>>>> origin/master
 Spaltenbreiten (getrennt für TSV- und EfConnector-Logs, in 96-DPI-Einheiten,
 damit sie auf jedem Monitor stimmen), Breite des Detailbereichs, Breite und
 Sichtbarkeit der Seitenleiste, Zoom, die Ein/Aus-Einstellungen der
