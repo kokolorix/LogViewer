@@ -12,7 +12,7 @@
  * and use the same colours. Double-clicking a callstack frame opens
  * file:line in the editor, right-click offers copying.
  *
- * The texts (overview values, message, detail and the EfConnector sections)
+ * The texts (overview values, message, detail, callstack frames and the EfConnector sections)
  * are laid out line by line by the pane itself, so parts of them can be
  * selected with the mouse like in an edit control: drag, Shift+click,
  * double-click selects a word, Ctrl+C copies, Ctrl+A selects everything.
@@ -30,6 +30,7 @@
 #include <compare>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace lvw {
@@ -139,10 +140,13 @@ private:
     const Item* hit(POINT clientPt) const;
 
     // Selectable text
-    /// A selectable text: an overview value or a text section, in display order.
+    /// Text colour of a part of a block (resolved at paint time, so a theme switch needs no rebuild).
+    enum class Ink { Text1, Text2, Accent, Link };
+    /// A selectable text: an overview value, a text section or a callstack frame, in display order.
     struct TextBlock {
         std::wstring text;   ///< As displayed: tabs expanded to spaces.
         bool visible = false; ///< Laid out (its section is not collapsed).
+        std::vector<std::pair<int, Ink>> spans;   ///< Colour runs: (end, ink), ascending; empty = all Text1.
     };
     /// A laid-out line of a block.
     struct TextLine {
@@ -201,7 +205,7 @@ private:
 
     std::vector<TextBlock> blocks_;
     std::vector<int> overviewBlock_;                 ///< Per overview field: block index or -1 (badge).
-    std::array<int, SectionCount> sectionBlock_{};   ///< Per section: block index or -1.
+    std::array<int, SectionCount> sectionBlock_{};   ///< Per section: block index or -1 (Callstack: first frame).
     std::vector<int> overviewRowY_;                  ///< Per overview field: top of its row (content coordinates).
     std::vector<TextLine> lines_;                    ///< Sorted by block, then y.
     int lineH_ = 1;

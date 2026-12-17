@@ -375,8 +375,12 @@ void DetailPane::relayout() {
             break;
         case Callstack:
             for (std::size_t i = 0; i < frames_.size(); ++i) {
-                items_.push_back({Item::StackRow, static_cast<int>(i), {0, y, width, y + rowH}});
-                y += rowH;
+                // Long frames wrap instead of being cut, so everything can be selected
+                const int off = std::max(0, (rowH - lineH_) / 2);
+                const int h = layoutText(dc, sectionBlock_[Callstack] + static_cast<int>(i), pad, y + off, width - pad * 2);
+                const int rh = std::max(rowH, h + off * 2);
+                items_.push_back({Item::StackRow, static_cast<int>(i), {0, y, width, y + rh}});
+                y += rh;
             }
             break;
         }
@@ -430,6 +434,40 @@ void DetailPane::buildBlocks() {
         blocks_.push_back({overview_[i].value});
     }
     for (int sec = 0; sec < SectionCount; ++sec) {
+        if (sec == Callstack && hasSection(sec)) {
+            // One block per frame, columns padded with blanks (mono font), so copying keeps them aligned
+            std::size_t numW = 0, modW = 0;
+            for (const auto& f : frames_) {
+                if (f.number.empty()) continue;
+                numW = std::max(numW, widen(f.number).size());
+                modW = std::max(modW, widen(f.module).size());
+            }
+            modW = std::min<std::size_t>(modW, 28);
+            sectionBlock_[static_cast<std::size_t>(sec)] = static_cast<int>(blocks_.size());
+            for (const auto& f : frames_) {
+                TextBlock blk;
+                if (f.number.empty()) {
+                    blk.text = expandTabs(widen(f.raw));
+                } else {
+                    std::wstring num = widen(f.number), mod = widen(f.module);
+                    if (num.size() < numW) num.insert(0, numW - num.size(), L' ');
+                    if (mod.size() < modW) mod.append(modW - mod.size(), L' ');
+                    blk.text = num + L"  ";
+                    blk.spans.push_back({static_cast<int>(blk.text.size()), Ink::Text2});
+                    blk.text += mod + L"  ";
+                    blk.spans.push_back({static_cast<int>(blk.text.size()), Ink::Accent});
+                    blk.text += widen(f.function);
+                    if (!f.location.empty()) {
+                        blk.text += L"  ";
+                        blk.spans.push_back({static_cast<int>(blk.text.size()), Ink::Text1});
+                        blk.text += widen(f.location);
+                        blk.spans.push_back({static_cast<int>(blk.text.size()), f.file.empty() ? Ink::Text2 : Ink::Link});
+                    }
+                }
+                blocks_.push_back(std::move(blk));
+            }
+            continue;
+        }
         const std::wstring* t = textOf(sec);
         if (!t || !hasSection(sec)) continue;
         sectionBlock_[static_cast<std::size_t>(sec)] = static_cast<int>(blocks_.size());
@@ -538,7 +576,27 @@ void DetailPane::paintLines(HDC dc, int b, int dy, const RECT& client) {
                 theme::fillRect(dc, RECT{x0, top, x1, top + lineH_}, theme::pal().rowSel);
             }
         }
-        if (it->len > 0) ExtTextOutW(dc, it->x, top, 0, nullptr, t.data() + it->start, static_cast<UINT>(it->len), nullptr);
+        if (it->len <= 0) continue;
+        const auto& spans = blocks_[static_cast<std::size_t>(b)].spans;
+        if (spans.empty()) {
+            ExtTextOutW(dc, it->x, top, 0, nullptr, t.data() + it->start, static_cast<UINT>(it->len), nullptr);
+            continue;
+        }
+        const int ls = it->start, le = it->start + it->len;
+        int from = 0;
+        for (const auto& [end, ink] : spans) {
+            const int a = std::max(from, ls), z = std::min(end, le);
+            from = end;
+            if (z <= a) continue;
+            const theme::Palette& pal = theme::pal();
+            SetTextColor(dc, ink == Ink::Text2 ? pal.text2 : ink == Ink::Accent ? pal.accent : ink == Ink::Link ? pal.link : pal.text1);
+            ExtTextOutW(dc, it->x + extent(ls, a - ls), top, 0, nullptr, t.data() + a, static_cast<UINT>(z - a), nullptr);
+        }
+        if (from < le) {   // text after the last run
+            SetTextColor(dc, theme::pal().text1);
+            const int a = std::max(from, ls);
+            ExtTextOutW(dc, it->x + extent(ls, a - ls), top, 0, nullptr, t.data() + a, static_cast<UINT>(le - a), nullptr);
+        }
     }
 }
 
@@ -740,37 +798,8 @@ void DetailPane::paintBody(HDC dc, const RECT& client) {
             break;
         }
         case Item::StackRow: {
-            const auto& f = frames_[static_cast<std::size_t>(it.index)];
             if (static_cast<int>(i) == hotItem_) theme::fillRect(dc, r, theme::pal().hover);
-            SelectObject(dc, bodyFonts_->mono);
-            RECT nr{r.left + pad, r.top, r.left + pad + zs(26), r.bottom};
-            RECT mr{nr.right + zs(8), r.top, nr.right + zs(8) + zs(150), r.bottom};
-            RECT fr{mr.right + zs(8), r.top, r.right - pad, r.bottom};
-            const UINT fmt = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
-            if (f.number.empty()) {
-                SetTextColor(dc, theme::pal().text1);
-                RECT all{r.left + pad, r.top, r.right - pad, r.bottom};
-                std::wstring raw = widen(f.raw);
-                DrawTextW(dc, raw.c_str(), -1, &all, fmt);
-                break;
-            }
-            std::wstring num = widen(f.number), mod = widen(f.module), fn = widen(f.function);
-            SetTextColor(dc, theme::pal().text2);
-            DrawTextW(dc, num.c_str(), -1, &nr, fmt | DT_RIGHT);
-            SetTextColor(dc, theme::pal().accent);
-            DrawTextW(dc, mod.c_str(), -1, &mr, fmt);
-            SetTextColor(dc, theme::pal().text1);
-            SIZE sz{};
-            GetTextExtentPoint32W(dc, fn.c_str(), static_cast<int>(fn.size()), &sz);
-            RECT fnr = fr;
-            fnr.right = std::min<LONG>(fr.right, fr.left + sz.cx);
-            DrawTextW(dc, fn.c_str(), -1, &fnr, fmt);
-            if (!f.location.empty() && fnr.right + zs(12) < fr.right) {
-                RECT lr{fnr.right + zs(12), r.top, fr.right, r.bottom};
-                std::wstring loc = widen(f.location);
-                SetTextColor(dc, f.file.empty() ? theme::pal().text2 : theme::pal().link);
-                DrawTextW(dc, loc.c_str(), -1, &lr, (fmt & ~DT_END_ELLIPSIS) | DT_PATH_ELLIPSIS);
-            }
+            paintLines(dc, sectionBlock_[Callstack] + it.index, dy, client);
             break;
         }
         }
@@ -892,9 +921,8 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
             GetCursorPos(&p);
             ScreenToClient(b, &p);
             const Item* it = hit(p);
-            bool hand = it && (it->kind == Item::Header ||
-                               (it->kind == Item::StackRow && !frames_[static_cast<std::size_t>(it->index)].file.empty()));
-            SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : !it && onText(p) ? IDC_IBEAM : IDC_ARROW));
+            bool hand = it && it->kind == Item::Header;
+            SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : onText(p) ? IDC_IBEAM : IDC_ARROW));
             return TRUE;
         }
         break;
@@ -931,8 +959,6 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
             hotItem_ = -1;
             relayout();
             InvalidateRect(b, nullptr, FALSE);
-        } else if (it && it->kind == Item::StackRow) {
-            // Callstack rows are not selectable text: keep the focus where it is (double-click opens the file)
         } else if (auto pos = textPosAt(p)) {
             HWND f = GetFocus();
             focusBefore_ = f != b ? f : nullptr;
@@ -981,14 +1007,14 @@ LRESULT DetailPane::bodyMessage(UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONDBLCLK: {
         POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         const Item* it = hit(p);
-        if (it && it->kind == Item::StackRow) {
+        if (it && it->kind == Item::StackRow && !frames_[static_cast<std::size_t>(it->index)].file.empty()) {
             const auto& f = frames_[static_cast<std::size_t>(it->index)];
-            if (!f.file.empty() && open_) open_(f.file, f.line);
+            if (open_) open_(f.file, f.line);
         } else if (it && it->kind == Item::Header) { // double-click = toggled twice -> toggle again
             collapsed_[static_cast<std::size_t>(it->index)] = !collapsed_[static_cast<std::size_t>(it->index)];
             relayout();
             InvalidateRect(b, nullptr, FALSE);
-        } else if (!it && onText(p)) {
+        } else if ((!it || it->kind == Item::StackRow) && onText(p)) {
             if (auto pos = textPosAt(p)) {
                 SetFocus(b);
                 selectWordAt(*pos);
