@@ -60,7 +60,7 @@ constexpr BYTE kCheck = BTNS_CHECK | BTNS_AUTOSIZE;
 constexpr Button kButtons[] = {
     {IDM_OPEN, ImgOpen, kPush | BTNS_DROPDOWN, L"Open", L"Open log files; arrow: recently opened logs"},
     {IDM_RELOAD, ImgReload, kPush, L"Reload", L"Reload the log"},
-    {IDM_CLOSE, ImgClose, kPush, L"Close", L"Close the log"},
+    {IDM_CLOSE, ImgClose, kPush | BTNS_DROPDOWN, L"Close", L"Close the log; arrow: close all logs"},
     {0, 0, BTNS_SEP, nullptr, nullptr},
     {IDM_SIDEBAR, ImgSidebar, kCheck, L"Sidebar", L"Show / hide the sidebar"},
     {IDM_DETAIL, ImgDetail, kCheck, L"Details", L"Show / hide the details of the current row"},

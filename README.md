@@ -147,7 +147,9 @@ eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur fü
 | Drag & Drop mit Strg, Kontextmenü „Add files to this log…" | Dateien in das aktive Log einmischen |
 | „Sidebar“ in der Werkzeugleiste, « in der Seitenleiste, Strg+B | Seitenleiste ein-/ausklappen |
 | Klick auf ein Log, Strg+Tab / Strg+Umschalt+Tab | zwischen offenen Logs wechseln |
-| Strg+W | aktives Log schließen |
+| Strg+W | aktives Log schließen (bzw. die temporär kombinierte Ansicht beenden) |
+| Strg+Umschalt+W, Pfeil neben „Close“, Rechtsklick in der Seitenleiste | alle offenen Logs schließen |
+| Strg+Klick / Umschalt+Klick auf Logs in der Seitenleiste | mehrere Logs temporär kombiniert anzeigen (siehe unten) |
 | Pfeil neben „Open“, Abschnitt „Recent“ in der Seitenleiste | zuletzt geöffnete Logs (Klick oder Enter öffnet, Entf entfernt aus dem Verlauf) |
 
 ### Touch
@@ -214,6 +216,8 @@ Unter jedem Log stehen bei zusammengeführten Logs zuerst die Dateien (in ihrer 
 | Datei eines zusammengeführten Logs | zwischen zwei Logs / unter die Logs | als eigenes Log abtrennen (behält die Filter) |
 | Eintrag aus „Recent“ | ein Log / zwischen Logs | einmischen / an dieser Stelle öffnen |
 | Dateien aus dem Explorer | ein Log / sonst | einmischen / je als eigenes Log öffnen |
+
+**Temporär kombinierte Ansicht:** Strg+Klick auf weitere Logs in der Seitenleiste nimmt sie zur Auswahl dazu (bzw. wieder heraus), Umschalt+Klick wählt alle Logs vom aktiven bis zum angeklickten. Ab zwei ausgewählten Logs zeigt die Tabelle deren Dateien zusammengeführt, nach Zeit sortiert, wie bei einem zusammengeführten Log; im Titel steht „(temporary)“. Die ausgewählten Logs bleiben dabei unverändert, die Ansicht hat keinen eigenen Eintrag in der Seitenleiste und im Verlauf und wird nach einem Neustart nicht wiederhergestellt. Sie übernimmt Filter und Sortierung der bisherigen Ansicht; Filter, die man darin setzt, gelten nur für sie. Ein normaler Klick in der Seitenleiste, Strg+Tab oder Strg+W beendet sie. Rechtsklick auf eines der ausgewählten Logs: „Keep as merged log“ macht daraus ein dauerhaft zusammengeführtes Log (mit den Filtern der Ansicht, hinter dem letzten ausgewählten Log), „End combined view“, „Close the N selected logs“ (auch Entf), „Close all logs“.
 
 Filter lassen sich auch als Text in einen Editor oder in ein zweites LogViewer-Fenster ziehen. Ohne Maus: Rechtsklick auf eine Datei → „Open as a separate log“, „Remove from this log“ (Entf), auf ein Log → „Split into separate logs“.
 

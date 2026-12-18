@@ -109,8 +109,11 @@ private:
     };
 
     // --- Data ---
-    Doc* doc() { return static_cast<Doc*>(ws_.active()); }
-    const Doc* doc() const { return static_cast<const Doc*>(ws_.active()); }
+    /// The log shown in the table: the temporary combined view if there is one, otherwise the active log.
+    Doc* doc() { return temp_ ? temp_.get() : static_cast<Doc*>(ws_.active()); }
+    const Doc* doc() const { return temp_ ? temp_.get() : static_cast<const Doc*>(ws_.active()); }
+    /// An open log or the temporary view by id, or nullptr.
+    Doc* findDoc(unsigned id) { return temp_ && temp_->id() == id ? temp_.get() : static_cast<Doc*>(ws_.find(id)); }
     /// The log whose Watcher has this generation, or nullptr (late message of a closed or reloaded log).
     Doc* docByGeneration(unsigned gen);
     void openFiles(std::vector<std::filesystem::path> files, Open mode);
@@ -118,6 +121,28 @@ private:
     void startWatcher(Doc& d);
     void reloadDoc(Doc& d);
     void closeDoc(unsigned id);
+    void closeAllDocs();                    ///< Closes every open log (and the temporary view).
+
+    // --- Temporary combined view (several logs selected in the sidebar) ---
+    /**
+     * Ctrl+click (@p range false) or Shift+click (@p range true) on log @p id
+     * in the sidebar: adds it to / removes it from the selected logs, or
+     * selects the logs from the active one to it. Two or more selected logs
+     * are shown as one combined view (updateTempView()), one is shown alone.
+     */
+    void multiSelectDoc(unsigned id, bool range);
+    /**
+     * Shows the files of the selected logs (#tempDocs_) merged, in a log of its
+     * own that is not in the workspace: it has no sidebar node and no history
+     * entry, and is not restored after a restart. It reads the files itself,
+     * the selected logs stay as they are. The filter and sort order are taken
+     * over from the previous view, so selecting one more log only adds rows.
+     */
+    void updateTempView();
+    /// Ends the temporary view; @p show: switch the table back to the active log.
+    void endTempView(bool show = true);
+    /// Turns the temporary view into a lasting merged log (behind the last selected log).
+    void keepTempView();
     void activateDoc(unsigned id);
     void showActiveDoc();                   ///< Switches table and header to the active log.
     void bindActive();                      ///< Sets model_/view_ to those of the active log.
@@ -410,6 +435,8 @@ private:
     // --- Data ---
     std::optional<lv::Encoding> forced_;
     lv::Workspace ws_;
+    std::unique_ptr<Doc> temp_;           ///< Temporary combined view, see updateTempView().
+    std::vector<unsigned> tempDocs_;      ///< Logs selected for the temporary view, in sidebar order.
     lv::LogModel* model_ = nullptr;   ///< of the active log
     lv::LogView* view_ = nullptr;
     unsigned generation_ = 0;
@@ -452,6 +479,7 @@ private:
     std::optional<SidebarRef> pendingToggle_;      ///< checkbox clicked, evaluated via a posted message
     std::optional<SidebarRef> pendingDelete_;
     std::optional<std::size_t> pendingRecent_;
+    std::optional<std::pair<unsigned, bool>> pendingMulti_;   ///< Ctrl/Shift+click on a log (id, range), via a posted message
     std::optional<SidebarRef> pendingEdit_;        ///< double-click / Enter on a filter, via a posted message
     std::optional<SidebarRef> labelEdit_;          ///< text rule being edited in place; other label edits are refused
     std::optional<std::pair<SidebarRef, std::wstring>> pendingRename_;   ///< end of the in-place edit, via a posted message

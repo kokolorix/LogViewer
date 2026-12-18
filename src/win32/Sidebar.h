@@ -113,6 +113,16 @@ public:
     void updateDoc(const lv::LogDocument& d, bool active);
     /// @brief Selects the item of a log.
     void selectDoc(unsigned id);
+    /**
+     * @brief Marks the logs of a temporary combined view as selected (Ctrl+click, Shift+click).
+     *
+     * The TreeView knows only one selected item (the caret); the others are
+     * drawn selected by setting TVIS_SELECTED on them. Kept across rebuild().
+     * An empty list ends the marking.
+     */
+    void setMulti(std::vector<unsigned> ids);
+    /// @brief Logs marked by setMulti(), in the order given there.
+    const std::vector<unsigned>& multi() const { return multi_; }
 
     std::optional<SidebarRef> refOf(HTREEITEM item) const;   ///< What an item stands for.
     std::optional<SidebarRef> selected() const;              ///< What the selected item stands for.
@@ -159,6 +169,7 @@ private:
     static std::wstring folderOf(const std::filesystem::path& file);
 
     void updateItemHeight();
+    void applyMulti();   ///< Sets TVIS_SELECTED on the logs of #multi_ (and clears it on the others).
 
     HWND tree_ = nullptr;
     HFONT font_ = nullptr;
@@ -168,6 +179,7 @@ private:
     std::vector<SidebarRef> refs_;                       ///< lParam -> node.
     std::unordered_map<unsigned, HTREEITEM> docItems_;
     std::set<unsigned> collapsed_;
+    std::vector<unsigned> multi_;   ///< See setMulti().
     const lv::RecentFiles* recent_ = nullptr;
     std::vector<char> recentMissing_;
     bool recentCollapsed_ = false;
