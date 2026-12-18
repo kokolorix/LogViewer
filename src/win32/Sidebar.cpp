@@ -8,6 +8,7 @@
 #include <uxtheme.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace lvw {
 
@@ -301,6 +302,7 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
     }
     if (!select) select = activeItem;
     if (select) TreeView_SelectItem(tree_, select);
+    applyMulti();
     // The items are new: old drop feedback handles are gone
     dropItem_ = hoverItem_ = nullptr;
     dropFeedback_ = Feedback::None;
@@ -330,6 +332,23 @@ void Sidebar::selectDoc(unsigned id) {
     building_ = true;
     TreeView_SelectItem(tree_, it->second);
     building_ = false;
+}
+
+void Sidebar::setMulti(std::vector<unsigned> ids) {
+    if (ids == multi_) return;
+    multi_ = std::move(ids);
+    applyMulti();
+}
+
+void Sidebar::applyMulti() {
+    HTREEITEM caret = TreeView_GetSelection(tree_);
+    const bool wasBuilding = std::exchange(building_, true);
+    for (const auto& [id, item] : docItems_) {
+        const bool on = item == caret || std::find(multi_.begin(), multi_.end(), id) != multi_.end();
+        if (((TreeView_GetItemState(tree_, item, TVIS_SELECTED) & TVIS_SELECTED) != 0) != on)
+            TreeView_SetItemState(tree_, item, on ? TVIS_SELECTED : 0, TVIS_SELECTED);
+    }
+    building_ = wasBuilding;
 }
 
 std::optional<SidebarRef> Sidebar::refOf(HTREEITEM item) const {
