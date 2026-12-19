@@ -92,22 +92,49 @@ Der Zielordner lässt sich mit der MSBuild-Eigenschaft `LvDeployDir` überschrei
 
 ## Updates
 
-Derselbe Mechanismus wie in ClipWatch (`src/win32/Updater.h`): LogViewer vergleicht die Link-Zeit des eigenen Images mit
-der in `LogViewer.version.json` der Update-Quelle; ein größerer Wert ist ein neuerer Build.
+Wie in WinAlign holt sich LogViewer neue Versionen aus den **GitHub-Releases** (`src/win32/Updater.h`); Ordner und
+pCloud-Link wie in ClipWatch gehen weiterhin.
 
-- **Quelle** (Systemmenü „Check for updates…" oder „Updates…" im About-Dialog, pro Rechner im Windows Credential Manager
-  unter `LogViewer/Update source`): leer = Ordner der laufenden EXE, ein Ordner (z. B. `P:\Sachen\SW\Tools\LogViewer`,
-  der Unterordner der eigenen Plattform, `x64` bzw. `ARM64`, wird selbst gefunden), ein pCloud-Freigabelink auf diesen Ordner oder eine https-URL einer
-  `LogViewer.version.json`.
-- **Prüfung** 20 s nach dem Start, dann alle 10 min (Ordner) bzw. stündlich (Link). Ein neuerer Build erscheint als grüner
-  Chip „⬆ Update" in der Werkzeugleiste und im Systemmenü.
-- **Update and restart** holt die neue EXE, prüft Größe, SHA-256 und Link-Zeit, tauscht sie gegen die laufende
-  (`LogViewer.exe.old` wird beim nächsten Start gelöscht) und startet neu. Die offenen Logs werden dabei wieder geöffnet
+- **Quelle** (Systemmenü „Check for updates…", „Updates…" im About-Dialog oder Einstellungen → *About*, pro Rechner im
+  Windows Credential Manager unter `LogViewer/Update source`):
+  - leer oder `github` = das neueste Release von `kokolorix/LogViewer` (weder Entwurf noch Vorabversion). Neuer ist es,
+    wenn die Version im Tag (`Version1.0.0.240`) größer ist als die laufende, Feld für Feld;
+  - ein Ordner (z. B. `P:\Sachen\SW\Tools\LogViewer`, der Unterordner der eigenen Plattform, `x64` bzw. `ARM64`, wird
+    selbst gefunden), ein pCloud-Freigabelink auf diesen Ordner oder eine https-URL einer `LogViewer.version.json`.
+    Hier entscheidet die Link-Zeit: ein größerer Wert ist ein neuerer Build.
+- **Prüfung** 20 s nach dem Start, dann alle sechs Stunden (GitHub erlaubt 60 Anfragen pro Stunde ohne Anmeldung), alle
+  10 min (Ordner) bzw. stündlich (Link). Abschaltbar mit „Check automatically" im Update-Dialog oder in den Einstellungen
+  (*About → Check for updates automatically*, Registry `HKCU\Software\LogViewer\CheckForUpdates`); „Check now" geht immer.
+  Ein neuerer Build erscheint als grüner Chip „⬆ Update" in der Werkzeugleiste und im Systemmenü.
+- **Update and restart** (GitHub) lädt das ZIP der eigenen Plattform, prüft es gegen den SHA-256, den GitHub
+  veröffentlicht, liest es mit einem eigenen kleinen ZIP-Leser (`src/core/Unzip.h`, Inflate + CRC-32), prüft die EXE gegen
+  ihren Marker (Größe, SHA-256, Link-Zeit) und den Prozessor und tauscht `LogViewer.exe`, `LogViewer.pdb` und
+  `LogViewer.version.json` über `.new`/`.old` aus. Ist der Ordner nicht beschreibbar, sagt das Update das;
+  **Release page** öffnet das Release im Browser zum Herunterladen von Hand.
+- **Update and restart** (Ordner, Link) holt die neue EXE, prüft Größe, SHA-256 und Link-Zeit und tauscht sie gegen die
+  laufende.
+- Danach startet LogViewer neu (`*.old` wird beim nächsten Start gelöscht). Die offenen Logs werden wieder geöffnet
   (zusammengeführte als `--log "a.log|b.log"`), das aktive bleibt aktiv.
 - **Quelle = eigener Ordner auf pCloud Drive:** pCloud ersetzt die EXE erst, wenn kein Prozess sie mehr geladen oder
   geöffnet hat. Eine Kopie in `%TEMP%` wartet deshalb auf das Ende des alten Prozesses und beobachtet die Datei nur über
   das Verzeichnislisting (Größe, Änderungszeit), ohne sie zu öffnen; erst nach einer Änderung liest sie einmal die Link-Zeit.
   Dauert es länger als ein paar Sekunden, zeigt ein Dialog die Wartezeit, mit „Start the current file now“ und „Cancel“.
+
+## GitHub-Release veröffentlichen
+
+Wie in WinAlign: Das Hilfsprojekt **Release** in `LogViewer.slnx` (`release/Release.vcxproj`, nur auf Anforderung:
+Rechtsklick → Erstellen) baut `LogViewer` in Release für x64 und ARM64 und ruft dann `tools/PublishRelease.ps1` auf. Das Skript
+
+1. liest Version, Commit und dirty-Status aus `obj\generated\Version.h`,
+2. bricht ab bei Änderungen im Arbeitsbaum, bei einem Commit, der noch auf keinem Remote-Branch liegt, und bei einem Tag,
+   den es schon gibt,
+3. packt jede Plattform in `LogViewer.Version.<v>.<Plattform>.zip` (Ordner `x64\` bzw. `ARM64\` mit `LogViewer.exe`,
+   `LogViewer.pdb` und `LogViewer.version.json`) nach `bin\release\`,
+4. legt mit der GitHub CLI (`gh`, angemeldet mit `gh auth login`) den Tag `Version<v>` und das Release „Version <v>" an,
+   mit `release/ReleaseNotes.md` als Text (`{version}` wird ersetzt) und den ZIPs als Assets.
+
+Vorher `release/ReleaseNotes.md` schreiben, committen und pushen. `msbuild release\Release.vcxproj -p:ReleaseDraft=true`
+legt einen Entwurf an, den der Updater erst nach dem Veröffentlichen auf GitHub sieht.
 
 ## LogViewer.exe
 

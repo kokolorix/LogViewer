@@ -28,6 +28,8 @@
 #define IDC_UPDATE_STATUS      1020
 #define IDC_UPDATE_CHECK       1021
 #define IDC_UPDATE_INSTALL     1022
+#define IDC_UPDATE_PAGE        1023
+#define IDC_UPDATE_AUTOMATIC   1024
 
 // Editor
 #define IDC_EDITOR_PRESET      1030

@@ -100,6 +100,7 @@ dort schon.
 | Callstack.h | Callstack-Spalte in Frames zerlegen |
 | RecentFiles.h | Verlauf der zuletzt geöffneten Logs |
 | Json.h | Kleiner JSON-Leser für den Update-Mechanismus |
+| GitHubRelease.h, Unzip.h | Neuestes GitHub-Release, Versionsvergleich; ZIP-Leser (Inflate, CRC-32) für das Update |
 | Watcher.h | Lese-Thread je Log: Laden, Tailing, Gegendruck |
 | MainWindow.h | Hauptfenster, Tabelle, Selektion per Maus/Tastatur, Layout |
 | Sidebar.h, DetailPane.h, FilterPopup.h, Toolbar.h | Teile des Hauptfensters |
@@ -293,9 +294,14 @@ auseinanderlaufen.
 
 ### Updates
 
-Derselbe Mechanismus wie in ClipWatch (siehe Updater.h): Die Link-Zeit des
-PE-Headers entscheidet, nicht die Versionsnummer, damit auch zwei Builds
-desselben Commits oder ein Dirty-Build unterscheidbar sind. Die laufende EXE
+Derselbe Mechanismus wie in ClipWatch und WinAlign (siehe Updater.h). Ohne
+eigene Quelle fragt LogViewer GitHub nach dem neuesten Release; dort
+entscheidet die Version im Tag, denn ein Release ist immer ein sauberer Build
+eines gepushten Commits. Bei einem Ordner oder Link entscheidet die Link-Zeit
+des PE-Headers, nicht die Versionsnummer, damit auch zwei Builds desselben
+Commits oder ein Dirty-Build unterscheidbar sind. Das ZIP eines Releases liest
+ein eigener kleiner Leser (Unzip.h): Windows hat keine öffentliche
+Deflate-API, und der ZIP-Ordner der Shell ist ein COM-Objekt mit UI. Die laufende EXE
 wird umbenannt statt überschrieben, weil Windows das für ein laufendes Image
 erlaubt. Die Update-Quelle liegt im Credential Manager, weil ein
 pCloud-Freigabelink ein Geheimnis ist.

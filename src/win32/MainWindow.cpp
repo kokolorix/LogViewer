@@ -3800,7 +3800,7 @@ namespace {
 /// Cards of the settings page (ids for MainWindow::onSettingsCard).
 enum SettingsCard {
     CardTheme = 1, CardTouch, CardLabels, CardZoom, CardSidebar, CardCopyHeader, CardCells, CardLogEditor, CardSourceEditor,
-    CardRemoveMissing, CardClearHistory, CardUpdates, CardAbout,
+    CardRemoveMissing, CardClearHistory, CardAutoUpdates, CardUpdates, CardAbout,
 };
 constexpr int kSettingsZoom[] = {50, 75, 90, 100, 110, 125, 150, 175, 200};
 } // namespace
@@ -3875,9 +3875,12 @@ std::vector<settings::Group> MainWindow::settingsModel() const {
     Card updatesCard{CardUpdates, Kind::Action, L'\xE72C',
                      updater::updateAvailable() ? L"Update to " + updater::available().version + L" available"
                                                 : std::wstring(L"Check for updates"),
-                     L"Source of new builds, check and install"};
+                     L"GitHub release or another source, check and install"};
+    Card autoUpdatesCard{CardAutoUpdates, Kind::Toggle, L'\xE895', L"Check for updates automatically",
+                         L"Asks GitHub for a newer release 20 s after the start and every six hours"};
+    autoUpdatesCard.value = updater::automatic();
     Card aboutCard{CardAbout, Kind::Action, L'\xE946', L"About LogViewer", L"Version, commit and keyboard shortcuts"};
-    groups.push_back({L"About", {updatesCard, aboutCard}});
+    groups.push_back({L"About", {updatesCard, autoUpdatesCard, aboutCard}});
     return groups;
 }
 
@@ -3904,6 +3907,7 @@ void MainWindow::onSettingsCard(int id, int option) {
     case CardSourceEditor: chooseEditor(false); break;
     case CardRemoveMissing: removeMissingRecent(); break;
     case CardClearHistory: clearRecent(); break;
+    case CardAutoUpdates: updater::setAutomatic(!updater::automatic()); break;
     case CardUpdates: updater::showDialog(hwnd_); break;
     case CardAbout: showAbout(); break;
     }
