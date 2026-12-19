@@ -8,6 +8,10 @@
       <Platform Solution="*|ARM64" Project="x64" />
       <Build Project="false" />
     </Project>
+    <!-- GitHub release: built on request only, see release/Release.vcxproj. -->
+    <Project Path="release/Release.vcxproj" Id="12351b1a-40ed-5d0d-98db-3a3a0685fa91">
+      <Build Project="false" />
+    </Project>
     <Project Path="vs/core_tests.vcxproj" Id="c89f9315-55b3-584c-b7b5-54ade91bc975">
       <BuildDependency Project="vs/lvcore.vcxproj" />
     </Project>

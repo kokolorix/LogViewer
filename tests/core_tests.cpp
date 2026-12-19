@@ -3,6 +3,7 @@
 #include "../src/core/Document.h"
 #include "../src/core/EditorCommand.h"
 #include "../src/core/EfConnector.h"
+#include "../src/core/GitHubRelease.h"
 #include "../src/core/Filter.h"
 #include "../src/core/Json.h"
 #include "../src/core/RecentFiles.h"
@@ -10,6 +11,7 @@
 #include "../src/core/Selection.h"
 #include "../src/core/TextParser.h"
 #include "../src/core/TextSearch.h"
+#include "../src/core/Unzip.h"
 
 #include <filesystem>
 #include <fstream>
@@ -1714,6 +1716,109 @@ static void testJson() {
     CHECK(num && num->getNumber("") == -1500.0);
 }
 
+static void testGitHubRelease() {
+    using namespace lv::github;
+    CHECK(compareVersions("1.0.0.45", "1.0.0.100") < 0);
+    CHECK(compareVersions("1.0.0.100", "1.0.0.45") > 0);
+    CHECK_EQ(compareVersions("1.0", "1.0.0.0"), 0);
+    CHECK(compareVersions("1.1", "1.0.9.9") > 0);
+    CHECK(compareVersions("2.0.0.1", "") > 0);
+    CHECK_EQ(versionFromTag("Version1.0.0.45"), std::string("1.0.0.45"));
+    CHECK_EQ(versionFromTag("v1.2.3"), std::string("1.2.3"));
+    CHECK_EQ(versionFromTag("Version 1.0.0.45."), std::string("1.0.0.45"));
+    CHECK_EQ(versionFromTag("latest"), std::string());
+
+    // Shortened answer of releases/latest
+    const std::string answer =
+        R"({"html_url":"https://github.com/kokolorix/LogViewer/releases/tag/Version1.0.0.240",)"
+        R"("tag_name":"Version1.0.0.240","name":"Version 1.0.0.240","published_at":"2026-12-19T21:40:00Z",)"
+        R"("assets":[{"name":"LogViewer.Version.1.0.0.240.ARM64.zip","size":1200,)"
+        R"("browser_download_url":"https://github.com/a/ARM64.zip","digest":"sha256:AB"},)"
+        R"({"name":"LogViewer.Version.1.0.0.240.x64.zip","size":1500,)"
+        R"("browser_download_url":"https://github.com/a/x64.zip","digest":"sha256:CD"}]})";
+    Release r;
+    std::string err;
+    CHECK(parseLatestRelease(answer, "x64", r, err));
+    CHECK_EQ(r.version, std::string("1.0.0.240"));
+    CHECK_EQ(r.published, std::string("2026-12-19"));
+    CHECK_EQ(r.assetName, std::string("LogViewer.Version.1.0.0.240.x64.zip"));
+    CHECK_EQ(r.assetUrl, std::string("https://github.com/a/x64.zip"));
+    CHECK_EQ(r.assetSize, std::uint64_t(1500));
+    CHECK_EQ(r.assetSha256, std::string("cd"));
+    CHECK(parseLatestRelease(answer, "ARM64", r, err));
+    CHECK_EQ(r.assetSha256, std::string("ab"));
+    CHECK(parseLatestRelease(answer, "Win32", r, err));
+    CHECK(r.assetName.empty());
+    CHECK(!parseLatestRelease(R"({"tag_name":"latest","name":"x"})", "x64", r, err));
+    CHECK(!parseLatestRelease("<html>", "x64", r, err));
+}
+
+static void testUnzip() {
+    // Made with Python's zipfile: a folder, a stored and a deflated entry
+    static const char kZip[] =
+        "\x50\x4b\x03\x04\x14\x00\x00\x00\x00\x00\x00\x00\x21\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00"
+        "\x00\x00\x78\x36\x34\x2f\x50\x4b\x03\x04\x14\x00\x00\x00\x00\x00\x6d\xb2\x93\x5d\xea\xe2\x66\x2b\x15\x00\x00\x00"
+        "\x15\x00\x00\x00\x1a\x00\x00\x00\x78\x36\x34\x2f\x4c\x6f\x67\x56\x69\x65\x77\x65\x72\x2e\x76\x65\x72\x73\x69\x6f"
+        "\x6e\x2e\x6a\x73\x6f\x6e\x7b\x22\x76\x65\x72\x73\x69\x6f\x6e\x22\x3a\x22\x31\x2e\x30\x2e\x30\x2e\x39\x22\x7d\x50"
+        "\x4b\x03\x04\x14\x00\x00\x00\x08\x00\x6d\xb2\x93\x5d\x6d\x57\x1f\x26\x56\x01\x00\x00\x18\x16\x00\x00\x11\x00\x00"
+        "\x00\x78\x36\x34\x2f\x4c\x6f\x67\x56\x69\x65\x77\x65\x72\x2e\x65\x78\x65\xf3\xc9\x4f\x0f\xcb\x4c\x2d\x4f\x2d\x52"
+        "\x28\x2d\x48\x49\x2c\x49\x55\x28\x49\x2d\x2e\x51\xc8\xc9\xcc\x4b\xe5\xf2\x19\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95"
+        "\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95\x1a\x95"
+        "\x1a\x95\x1a\x8e\x52\x0c\x8c\x4c\xcc\x2c\xac\x6c\xec\x1c\x9c\x5c\xdc\x3c\xbc\x7c\xfc\x02\x82\x42\xc2\x22\xa2\x62"
+        "\xe2\x12\x92\x52\xd2\x32\xb2\x72\xf2\x0a\x8a\x4a\xca\x2a\xaa\x6a\xea\x1a\x9a\x5a\xda\x3a\xba\x7a\xfa\x06\x86\x46"
+        "\xc6\x26\xa6\x66\xe6\x16\x96\x56\xd6\x36\xb6\x76\xf6\x0e\x8e\x4e\xce\x2e\xae\x6e\xee\x1e\x9e\x5e\xde\x3e\xbe\x7e"
+        "\xfe\x01\x81\x41\xc1\x21\xa1\x61\xe1\x11\x91\x51\xd1\x31\xb1\x71\xf1\x09\x89\x49\xc9\x29\xa9\x69\xe9\x19\x99\x59"
+        "\xd9\x39\xb9\x79\xf9\x05\x85\x45\xc5\x25\xa5\x65\xe5\x15\x95\x55\xd5\x35\xb5\x75\xf5\x0d\x8d\x4d\xcd\x2d\xad\x6d"
+        "\xed\x1d\x9d\x5d\xdd\x3d\xbd\x7d\xfd\x13\x26\x4e\x9a\x3c\x65\xea\xb4\xe9\x33\x66\xce\x9a\x3d\x67\xee\xbc\xf9\x0b"
+        "\x16\x2e\x5a\xbc\x64\xe9\xb2\xe5\x2b\x56\xae\x5a\xbd\x66\xed\xba\xf5\x1b\x36\x6e\xda\xbc\x65\xeb\xb6\xed\x3b\x76"
+        "\xee\xda\xbd\x67\xef\xbe\xfd\x07\x0e\x1e\x3a\x7c\xe4\xe8\xb1\xe3\x27\x4e\x9e\x3a\x7d\xe6\xec\xb9\xf3\x17\x2e\x5e"
+        "\xba\x7c\xe5\xea\xb5\xeb\x37\x6e\xde\xba\x7d\xe7\xee\xbd\xfb\x0f\x1e\x3e\x7a\xfc\xe4\xe9\xb3\xe7\x2f\x5e\xbe\x7a"
+        "\xfd\xe6\xed\xbb\xf7\x1f\x3e\x7e\xfa\xfc\xe5\xeb\xb7\xef\x3f\x7e\xfe\xfa\xfd\xe7\xef\xbf\xff\x00\x50\x4b\x01\x02"
+        "\x14\x03\x14\x00\x00\x00\x00\x00\x00\x00\x21\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00"
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x80\x01\x00\x00\x00\x00\x78\x36\x34\x2f\x50\x4b\x01\x02\x14\x03\x14\x00\x00\x00"
+        "\x00\x00\x6d\xb2\x93\x5d\xea\xe2\x66\x2b\x15\x00\x00\x00\x15\x00\x00\x00\x1a\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        "\x00\x00\x80\x01\x22\x00\x00\x00\x78\x36\x34\x2f\x4c\x6f\x67\x56\x69\x65\x77\x65\x72\x2e\x76\x65\x72\x73\x69\x6f"
+        "\x6e\x2e\x6a\x73\x6f\x6e\x50\x4b\x01\x02\x14\x03\x14\x00\x00\x00\x08\x00\x6d\xb2\x93\x5d\x6d\x57\x1f\x26\x56\x01"
+        "\x00\x00\x18\x16\x00\x00\x11\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x01\x6f\x00\x00\x00\x78\x36\x34\x2f"
+        "\x4c\x6f\x67\x56\x69\x65\x77\x65\x72\x2e\x65\x78\x65\x50\x4b\x05\x06\x00\x00\x00\x00\x03\x00\x03\x00\xb9\x00\x00"
+        "\x00\xf4\x01\x00\x00\x00\x00";
+    const std::string_view data(kZip, sizeof(kZip) - 1);
+    zip::Archive archive;
+    std::wstring err;
+    CHECK(archive.Open(data, err));
+    CHECK_EQ(archive.entries().size(), std::size_t(3));
+    CHECK(archive.entries()[0].isFolder());
+    const zip::Entry* marker = archive.Find("X64\\logviewer.VERSION.json");
+    CHECK(marker != nullptr);
+    std::string out;
+    if (marker) {
+        CHECK(archive.Extract(*marker, out, err));
+        CHECK_EQ(out, std::string(R"({"version":"1.0.0.9"})"));
+    }
+    const zip::Entry* exe = archive.Find("x64/LogViewer.exe");
+    CHECK(exe != nullptr && exe->method == 8);
+    if (exe) {
+        std::string expected;
+        for (int i = 0; i < 200; ++i) expected += "LogViewer update test line\n";
+        for (int i = 0; i < 256; ++i) expected += static_cast<char>(i);
+        CHECK(archive.Extract(*exe, out, err));
+        CHECK(out == expected);
+    }
+    CHECK_EQ(zip::Crc32("123456789"), std::uint32_t(0xCBF43926));
+    // Cut off: no end of central directory any more
+    CHECK(!zip::Archive().Open(data.substr(0, data.size() - 10), err));
+    // A flipped byte in the deflated data fails the CRC-32 or the inflater
+    if (exe) {
+        std::string damaged(data);
+        damaged[static_cast<std::size_t>(exe->headerOffset) + 30 + 17 + 40] ^= 0x55;
+        zip::Archive a;
+        CHECK(a.Open(damaged, err));
+        const zip::Entry* e = a.Find("x64/LogViewer.exe");
+        CHECK(e && !a.Extract(*e, out, err));
+    }
+    CHECK(!zip::Archive().Open("not a zip", err));
+}
+
 static void testSelection() {
     // TSV fields: quote only with tab/line break/quote
     CHECK_EQ(tsvField("plain text"), std::string("plain text"));
@@ -2135,6 +2240,8 @@ int main(int argc, char** argv) {
     testEfChunked();
     testEfTailing();
     testJson();
+    testGitHubRelease();
+    testUnzip();
     testSelection();
     testEditorCommand();
     std::cout << g_ok << " ok, " << g_fail << " failed\n";

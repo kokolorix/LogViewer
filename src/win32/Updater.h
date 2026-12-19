@@ -2,9 +2,9 @@
  * @file Updater.h
  * @brief Notices a newer LogViewer build, reports it and replaces the running one on request.
  *
- * The same mechanism as in ClipWatch. LogViewer is a single EXE without an
- * installer, deployed to a synced folder; this replaces "copy the new EXE by
- * hand and hope it is not running".
+ * The same mechanism as in ClipWatch and, as in WinAlign, the GitHub releases
+ * as the default source. LogViewer is a single EXE without an installer; this
+ * replaces "copy the new EXE by hand and hope it is not running".
  *
  * @par Version stamp
  * The post-build step of a Release build writes LogViewer.version.json next
@@ -20,8 +20,8 @@
  * Set per machine in the update dialog (system menu "Check for updates...",
  * About dialog "Updates...") and stored in the Windows Credential Manager
  * (generic credential "LogViewer/Update source", see Credentials.h):
- * - empty: the folder of the running LogViewer.exe. If it runs directly
- *   from the synced pCloud Drive folder, that is enough;
+ * - empty or "github": the latest GitHub release of kokolorix/LogViewer, see
+ *   "GitHub releases" below;
  * - a folder, e.g. `P:\Sachen\SW\Tools\LogViewer` or its subfolder x64;
  * - a public pCloud link (share link) to such a folder, for machines without
  *   pCloud Drive: read through the public pCloud API (showpublink,
@@ -33,9 +33,26 @@
  * stamp a local folder still works: version and link time then come from
  * the LogViewer.exe there.
  *
+ * @par GitHub releases
+ * @c GET https://api.github.com/repos/kokolorix/LogViewer/releases/latest
+ * names the newest release that is neither a draft nor a pre-release. Its tag
+ * (@c Version1.0.0.240) carries the version; a release is newer when that
+ * version is larger than the running one (core/GitHubRelease.h). Each release
+ * has one ZIP per platform (@c LogViewer.Version.<v>.x64.zip, @c ...ARM64.zip),
+ * made by release/Release.vcxproj and tools/PublishRelease.ps1, with the folder
+ * x64/ or ARM64/ holding LogViewer.exe, LogViewer.pdb and LogViewer.version.json.
+ * The update downloads the ZIP of the own platform, checks it against the
+ * SHA-256 GitHub publishes, reads it with core/Unzip.h, checks the EXE against
+ * the marker (size, SHA-256, link time) and the processor of the running build,
+ * and swaps every file of that folder via @c .new / @c .old. Where the folder
+ * of the EXE is not writable, the update says so; "Release page" opens the
+ * release in the browser.
+ *
  * @par Checks
- * The first 20 s after the start, then every 10 min (folder) or hourly
- * (link); the dialog checks right away. Every check runs in a thread of its
+ * Unless switched off in the dialog (registry value CheckForUpdates under
+ * HKCU\Software\LogViewer): the first 20 s after the start, then every six
+ * hours (GitHub: 60 unauthenticated requests an hour), every 10 min (folder)
+ * or hourly (link); the dialog checks right away. Every check runs in a thread of its
  * own, so a slow network never blocks the UI. A newer build appears as chip
  * "Update" in the toolbar and in the system menu; nothing is installed
  * without being asked.
@@ -133,8 +150,13 @@ const BuildInfo& running();
 bool updateAvailable() noexcept;
 /// @brief The newer build, valid if updateAvailable().
 const BuildInfo& available();
-/// @brief Stored source; empty = folder of the running EXE.
+/// @brief Stored source; empty = the GitHub releases.
 std::wstring storedSource();
+
+/// @brief Are the periodic checks on? (registry, default on)
+bool automatic();
+/// @brief Turns the periodic checks on or off and stores it; the dialog checks either way.
+void setAutomatic(bool on);
 
 /// @brief Update dialog: source, state, "Check now", "Update and restart". Brings an open one to the front.
 void showDialog(HWND parent);

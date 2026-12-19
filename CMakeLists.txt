@@ -33,6 +33,8 @@ add_library(lvcore STATIC
     src/core/Document.cpp
     src/core/RecentFiles.cpp
     src/core/Json.cpp
+    src/core/GitHubRelease.cpp
+    src/core/Unzip.cpp
     src/core/Selection.cpp
     src/core/TextSearch.cpp
 )

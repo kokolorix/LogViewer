@@ -84,6 +84,8 @@
     <ClCompile Include="..\src\core\Document.cpp" />
     <ClCompile Include="..\src\core\RecentFiles.cpp" />
     <ClCompile Include="..\src\core\Json.cpp" />
+    <ClCompile Include="..\src\core\GitHubRelease.cpp" />
+    <ClCompile Include="..\src\core\Unzip.cpp" />
     <ClCompile Include="..\src\core\Selection.cpp" />
     <ClCompile Include="..\src\core\TextSearch.cpp" />
   </ItemGroup>
@@ -100,6 +102,8 @@
     <ClInclude Include="..\src\core\Document.h" />
     <ClInclude Include="..\src\core\RecentFiles.h" />
     <ClInclude Include="..\src\core\Json.h" />
+    <ClInclude Include="..\src\core\GitHubRelease.h" />
+    <ClInclude Include="..\src\core\Unzip.h" />
     <ClInclude Include="..\src\core\Selection.h" />
     <ClInclude Include="..\src\core\TextSearch.h" />
     <ClInclude Include="..\src\core\LogEntry.h" />

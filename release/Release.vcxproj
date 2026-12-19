@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Helper project: publishes a GitHub release of LogViewer. Built on request
+  only, like Docs: right click > Build. Taken over from WinAlign.
+
+  It builds vs\LogViewer.vcxproj in Release for x64 and ARM64 (whatever
+  configuration is selected; the post-build step writes LogViewer.version.json
+  and deploys to pCloud as usual), then tools\PublishRelease.ps1 packs each
+  platform into LogViewer.Version.<version>.<platform>.zip, creates the tag
+  Version<version> on the built commit and the release "Version <version>"
+  with ReleaseNotes.md as its text and the ZIPs as its assets.
+
+  Before: write ReleaseNotes.md, commit and push. A dirty tree, an unpushed
+  commit or an existing tag stops it. Needs the GitHub CLI (gh), signed in.
+  msbuild release\Release.vcxproj -p:ReleaseDraft=true creates a draft.
+-->
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{12351B1A-40ED-5D0D-98DB-3A3A0685FA91}</ProjectGuid>
+    <RootNamespace>LogViewerRelease</RootNamespace>
+    <ProjectName>Release</ProjectName>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <!-- Nothing here changes between two releases: without this, Visual Studio
+         would call the project up to date and never publish. -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros">
+    <!-- Repository root (one level above release\). -->
+    <LvRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\'))</LvRoot>
+    <ReleaseDraft Condition="'$(ReleaseDraft)' == ''">false</ReleaseDraft>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- Both below bin\ and obj\, which .gitignore already excludes; the ZIPs go to bin\release. -->
+    <IntDir>$(LvRoot)obj\release\</IntDir>
+    <OutDir>$(LvRoot)bin\release\</OutDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="ReleaseNotes.md" />
+    <None Include="..\tools\PublishRelease.ps1" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+
+  <!-- Both platforms in Release, into the same folders as a build from the solution. -->
+  <Target Name="PublishRelease" AfterTargets="Build">
+    <MSBuild Projects="$(LvRoot)vs\LogViewer.vcxproj" Targets="Build"
+             Properties="Configuration=Release;Platform=x64;SolutionDir=$(LvRoot)">
+      <Output TaskParameter="TargetOutputs" PropertyName="LvX64Exe" />
+    </MSBuild>
+    <MSBuild Projects="$(LvRoot)vs\LogViewer.vcxproj" Targets="Build"
+             Properties="Configuration=Release;Platform=ARM64;SolutionDir=$(LvRoot)">
+      <Output TaskParameter="TargetOutputs" PropertyName="LvArm64Exe" />
+    </MSBuild>
+    <!-- The Build target of a C++ project may return nothing here; then the
+         output folder of vs\LogViewer.vcxproj applies, bin\$(Platform)\$(Configuration)\. -->
+    <PropertyGroup>
+      <LvX64Exe Condition="'$(LvX64Exe)' == ''">$(LvRoot)bin\x64\Release\LogViewer.exe</LvX64Exe>
+      <LvArm64Exe Condition="'$(LvArm64Exe)' == ''">$(LvRoot)bin\ARM64\Release\LogViewer.exe</LvArm64Exe>
+    </PropertyGroup>
+    <Message Importance="high" Text="Publishing $(LvX64Exe) and $(LvArm64Exe)" />
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(LvRoot)tools\PublishRelease.ps1&quot; -Root &quot;$(LvRoot).&quot; -X64Exe &quot;$(LvX64Exe)&quot; -Arm64Exe &quot;$(LvArm64Exe)&quot; -NotesPath &quot;$(MSBuildThisFileDirectory)ReleaseNotes.md&quot;$(_ReleaseDraftSwitch)" />
+  </Target>
+  <PropertyGroup>
+    <_ReleaseDraftSwitch Condition="'$(ReleaseDraft)' == 'true'"> -Draft</_ReleaseDraftSwitch>
+  </PropertyGroup>
+</Project>

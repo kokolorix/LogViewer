@@ -65,22 +65,24 @@ BEGIN
     DEFPUSHBUTTON   "OK",IDOK,196,274,50,14,WS_GROUP
 END
 
-// Updates, wie in ClipWatch (src/win32/Updater.cpp)
-IDD_UPDATE DIALOGEX 0, 0, 300, 161
+// Updates, wie in WinAlign (src/win32/Updater.cpp)
+IDD_UPDATE DIALOGEX 0, 0, 320, 190
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Updates"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT           "LogViewer looks for a newer build where the post-build step deploys it (LogViewer.exe plus LogViewer.version.json). Source: a folder (e.g. on pCloud Drive), a pCloud share link of that folder, or empty for the folder of the running LogViewer.exe.",IDC_STATIC,7,7,286,34
+    LTEXT           "LogViewer looks for a newer release on GitHub (kokolorix/LogViewer) and installs the ZIP for its platform. Instead, the source can be a folder the post-build step deploys to (LogViewer.exe plus LogViewer.version.json, e.g. on pCloud Drive), a pCloud share link of that folder or the URL of a LogViewer.version.json.",IDC_STATIC,7,7,306,34
     LTEXT           "&Source:",IDC_STATIC,7,46,40,8
-    EDITTEXT        IDC_UPDATE_SOURCE,50,44,243,13,ES_AUTOHSCROLL
-    LTEXT           "Kept per machine in the Windows Credential Manager of your account, not in the registry settings.",IDC_STATIC,50,59,243,16
-    LTEXT           "",IDC_UPDATE_RUNNING,7,80,286,18,SS_NOPREFIX
-    LTEXT           "",IDC_UPDATE_STATUS,7,100,286,34,SS_NOPREFIX
-    PUSHBUTTON      "&Check now",IDC_UPDATE_CHECK,7,140,60,14
-    PUSHBUTTON      "&Update and restart",IDC_UPDATE_INSTALL,71,140,80,14,WS_DISABLED
-    DEFPUSHBUTTON   "OK",IDOK,189,140,50,14,WS_GROUP
-    PUSHBUTTON      "Cancel",IDCANCEL,243,140,50,14
+    EDITTEXT        IDC_UPDATE_SOURCE,50,44,263,13,ES_AUTOHSCROLL
+    LTEXT           "Empty or ""github"" for the GitHub releases. Kept per machine in the Windows Credential Manager of your account.",IDC_STATIC,50,59,263,16
+    CONTROL         "Check &automatically (GitHub every six hours, a folder every 10 minutes, a link hourly)",IDC_UPDATE_AUTOMATIC,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,79,306,10
+    LTEXT           "",IDC_UPDATE_RUNNING,7,95,306,18,SS_NOPREFIX
+    LTEXT           "",IDC_UPDATE_STATUS,7,115,306,48,SS_NOPREFIX
+    PUSHBUTTON      "Release &page",IDC_UPDATE_PAGE,7,169,60,14
+    PUSHBUTTON      "&Check now",IDC_UPDATE_CHECK,71,169,56,14
+    PUSHBUTTON      "&Update and restart",IDC_UPDATE_INSTALL,131,169,80,14,WS_DISABLED
+    DEFPUSHBUTTON   "OK",IDOK,215,169,46,14,WS_GROUP
+    PUSHBUTTON      "Cancel",IDCANCEL,265,169,48,14
 END
 
 // Editor (src/win32/Editor.cpp)
