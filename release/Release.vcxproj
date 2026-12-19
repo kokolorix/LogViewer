@@ -68,14 +68,20 @@
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 
-  <!-- Both platforms in Release, into the same folders as a build from the solution. -->
+  <!-- Both platforms in Release, into the same folders as a build from the solution.
+       Built from Visual Studio, CurrentSolutionConfigurationContents holds the
+       configuration selected in the solution (e.g. Debug); the project reference
+       to lvcore would follow it and link a Debug lvcore.lib into the Release EXE
+       (LNK2038). Without it, lvcore is built like LogViewer: Release, same platform. -->
   <Target Name="PublishRelease" AfterTargets="Build">
     <MSBuild Projects="$(LvRoot)vs\LogViewer.vcxproj" Targets="Build"
-             Properties="Configuration=Release;Platform=x64;SolutionDir=$(LvRoot)">
+             Properties="Configuration=Release;Platform=x64;SolutionDir=$(LvRoot)"
+             RemoveProperties="CurrentSolutionConfigurationContents;SolutionPath;SolutionFileName;SolutionName;SolutionExt">
       <Output TaskParameter="TargetOutputs" PropertyName="LvX64Exe" />
     </MSBuild>
     <MSBuild Projects="$(LvRoot)vs\LogViewer.vcxproj" Targets="Build"
-             Properties="Configuration=Release;Platform=ARM64;SolutionDir=$(LvRoot)">
+             Properties="Configuration=Release;Platform=ARM64;SolutionDir=$(LvRoot)"
+             RemoveProperties="CurrentSolutionConfigurationContents;SolutionPath;SolutionFileName;SolutionName;SolutionExt">
       <Output TaskParameter="TargetOutputs" PropertyName="LvArm64Exe" />
     </MSBuild>
     <!-- The Build target of a C++ project may return nothing here; then the
