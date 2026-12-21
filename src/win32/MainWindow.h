@@ -65,7 +65,7 @@ public:
 private:
     /// Kind of a clickable chip in the header band or search bar.
     enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update,
-                          LogFilterClear,
+                          LogFilterClear, LogSort,
                           FindCase, FindWord, FindRegex, FindOnly, FindPrev, FindNext, FindSave, FindClone, FindClose };
     /// A chip as laid out by layoutChips(): rectangle and what it stands for.
     struct Chip {
@@ -82,6 +82,8 @@ private:
     enum class TouchSetting { Auto = 0, On = 1, Off = 2 };
     /// Splitter being dragged.
     enum class Drag { None, Detail, Sidebar };
+    /// Order of the open logs in the sidebar; Own: as opened and moved by drag and drop.
+    enum class LogSort { Own = 0, Name = 1, NameDescending = 2 };
 
     /**
      * An open log with its Watcher thread.
@@ -132,12 +134,18 @@ private:
 
     // --- Temporary combined view (several logs selected in the sidebar) ---
     /**
-     * Ctrl+click (@p range false) or Shift+click (@p range true) on log @p id
-     * in the sidebar: adds it to / removes it from the selected logs, or
-     * selects the logs from the active one to it. Two or more selected logs
-     * are shown as one combined view (updateTempView()), one is shown alone.
+     * Starts selecting logs in the sidebar at log @p id, with the rules of the
+     * table (selectAt()): plain sets the anchor, Ctrl adds the log or takes it
+     * away, Shift selects from the anchor, Ctrl+Shift adds that range. Only
+     * marks the logs; commitDocMarks() shows them. Two or more are shown as one
+     * combined view (updateTempView()), one is shown alone.
      */
-    void multiSelectDoc(unsigned id, bool range);
+    void startDocRange(unsigned id, bool shift, bool ctrl);
+    void markDocRange(unsigned id);         ///< Extends the range from the anchor to @p id (dragging, Shift+arrow keys).
+    /// Shows the marked logs. Not while dragging: every step would read all the files again.
+    void commitDocMarks();
+    void dropDocMarks();                    ///< Back to the logs that are shown.
+    std::vector<unsigned> selectedDocs() const;   ///< The marked logs, otherwise the shown ones.
     /// Selects exactly these logs: one is shown alone, several combined. An empty list changes nothing.
     void selectDocs(std::vector<unsigned> ids);
     void selectAllDocs();                   ///< All logs the filter of the sidebar shows.
@@ -283,6 +291,23 @@ private:
     void sidebarMenu(POINT screenPt, bool fromKeyboard);
     void logsMenu(POINT screenPt);       ///< Menu for all logs: caption and empty area of the sidebar.
     void rebuildSidebar(const std::optional<SidebarRef>& prefer = std::nullopt);   ///< Tree and caption (counter).
+    void setLogSort(LogSort s);
+    /// Submenu "Sort logs"; its commands are @p first + LogSort.
+    HMENU logSortMenu(UINT first) const;
+    /// Subclass of the TreeView: selecting logs with mouse and keyboard, see onSidebarMessage().
+    static LRESULT CALLBACK sidebarProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref);
+    /**
+     * Mouse on a log, and Shift with the arrow keys. Moving the mouse at once drags
+     * the log (drag and drop); holding the button still first (kHoldMs) and then moving extends the
+     * selection, as a finger does in the table. The TreeView cannot do this: it
+     * waits for the end of the click in a loop of its own.
+     * @return true if the message was handled.
+     */
+    bool onSidebarMessage(UINT m, WPARAM w, LPARAM l);
+    std::optional<unsigned> docAt(POINT client) const;   ///< Log at or nearest to this height, for dragging.
+    void dragDocsTo(POINT client);       ///< Selecting: extends to this point; above/below the tree it scrolls (timer).
+    void beginDocDrag();                 ///< From now on moving the mouse (finger) extends the selection.
+    void endDocDrag();                   ///< Releases mouse and timers.
     std::wstring sidebarCaption() const; ///< "OPEN LOGS (12 / 98)".
     void layoutSidebarCaption();         ///< Places the filter field and its × between counter and «.
     void focusLogFilter();               ///< Ctrl+Shift+F: opens the sidebar if need be.
@@ -495,13 +520,28 @@ private:
     Sidebar sidebar_;
     HWND logFilterEdit_ = nullptr;       ///< Filter of the open logs, in the caption of the sidebar.
     bool logFilterMiss_ = false;         ///< The filter shows no log (field in the error colour).
-    bool menuSelects_ = false;           ///< sidebarMenu() is selecting the clicked item.
+    bool ownSelect_ = false;             ///< We are selecting the clicked item ourselves (click, context menu).
+    LogSort logSort_ = LogSort::Own;     ///< Saved as LogSort.
+    /// Range selection of logs, as lv::Selection does it for rows.
+    struct DocRange {
+        std::optional<unsigned> anchor, end;   ///< Fixed and moving end.
+        std::vector<unsigned> base;            ///< Selected before the range began (Ctrl).
+        bool remove = false;                   ///< The range deselects (Ctrl on a selected log).
+    } docRange_;
+    std::optional<std::vector<unsigned>> docMarks_;   ///< Marked, not shown yet (commitDocMarks()).
+    /// Mouse button (finger) down on a log.
+    struct DocPress {
+        unsigned doc = 0;
+        POINT start{}, last{};
+        bool shift = false, ctrl = false;
+        bool selecting = false;                ///< Held long enough: moving selects.
+    };
+    std::optional<DocPress> docPress_;
     bool sidebarVisible_ = true;
     int sidebarWidth96_ = 260;
     std::optional<SidebarRef> pendingToggle_;      ///< checkbox clicked, evaluated via a posted message
     std::optional<SidebarRef> pendingDelete_;
     std::optional<std::size_t> pendingRecent_;
-    std::optional<std::pair<unsigned, bool>> pendingMulti_;   ///< Ctrl/Shift+click on a log (id, range), via a posted message
     std::optional<SidebarRef> pendingEdit_;        ///< double-click / Enter on a filter, via a posted message
     std::optional<SidebarRef> labelEdit_;          ///< text rule being edited in place; other label edits are refused
     std::optional<std::pair<SidebarRef, std::wstring>> pendingRename_;   ///< end of the in-place edit, via a posted message

@@ -53,7 +53,6 @@ constexpr UINT kMsgSidebarDrop = WM_APP + 5;     // drop: carried out after DoDr
 constexpr UINT kMsgOpenRequests = WM_APP + 6;   // files from a second start: opened after WM_COPYDATA has returned
 constexpr UINT kMsgSidebarEdit = WM_APP + 7;    // double-click/Enter on a filter: edit it
 constexpr UINT kMsgSidebarRename = WM_APP + 8;  // in-place edit of a text rule finished
-constexpr UINT kMsgSidebarMulti = WM_APP + 9;   // Ctrl/Shift+click on a log: temporary combined view
 
 /// Sidebar node of a filter (quick filter or rule)?
 bool isFilterNode(const SidebarRef& r) {
@@ -67,6 +66,10 @@ constexpr UINT_PTR kTimerFind = 2;        // search field typed: search after a 
 constexpr UINT_PTR kTimerFindCount = 3;   // view changed: count the matches again
 constexpr UINT_PTR kTimerZoomMenu = 4;    // click on the zoom field: its menu, unless a double click follows
 constexpr UINT_PTR kTimerDragScroll = 0x5E1;   // on the ListView: auto-scroll while dragging a selection
+constexpr UINT_PTR kTimerDocMarks = 5;    // logs marked with Shift+arrow keys: show them after a short pause
+constexpr UINT_PTR kTimerDocHold = 0x5E2;     // on the TreeView: button held on a log long enough to select
+constexpr UINT_PTR kTimerDocScroll = 0x5E3;   // on the TreeView: auto-scroll while selecting logs
+constexpr UINT kHoldMs = 300;             // as TouchGestures: rest this long, then drag = select
 constexpr UINT_PTR kListSubclass = 1;
 constexpr UINT_PTR kHeaderSubclass = 2;   // on the column header (touch mode)
 
@@ -592,25 +595,58 @@ void MainWindow::activateDoc(unsigned id) {
     sidebar_.selectDoc(id);
 }
 
-void MainWindow::multiSelectDoc(unsigned id, bool range) {
-    if (!ws_.find(id)) return;
-    const lv::LogDocument* active = ws_.active();
-    std::vector<unsigned> sel = tempDocs_;
-    if (range) {
-        // From the active log to the clicked one, as in Explorer
-        sel.clear();
-        const std::size_t b = *ws_.indexOf(id);
-        const std::size_t a = active ? ws_.indexOf(active->id()).value_or(b) : b;
-        const std::size_t from = std::min(a, b), to = std::max(a, b);
-        for (std::size_t i = from; i <= to; ++i)
-            if (sidebar_.shows(ws_.at(i))) sel.push_back(ws_.at(i).id());
+std::vector<unsigned> MainWindow::selectedDocs() const {
+    if (docMarks_) return *docMarks_;
+    if (temp_) return tempDocs_;
+    return ws_.active() ? std::vector<unsigned>{ws_.active()->id()} : std::vector<unsigned>{};
+}
+
+void MainWindow::startDocRange(unsigned id, bool shift, bool ctrl) {
+    auto selected = selectedDocs();
+    if (shift) {
+        // From the anchor; with a single log shown that is the anchor
+        const auto* a = (temp_ || docMarks_) && docRange_.anchor ? ws_.find(*docRange_.anchor) : nullptr;
+        if (!a || !sidebar_.shows(*a)) a = ws_.active();
+        docRange_.anchor = a && sidebar_.shows(*a) ? a->id() : id;
+        docRange_.base = ctrl ? std::move(selected) : std::vector<unsigned>{};
+        docRange_.remove = false;
     } else {
-        if (sel.empty() && active) sel.push_back(active->id());
-        if (auto it = std::find(sel.begin(), sel.end(), id); it != sel.end()) sel.erase(it);
-        else sel.push_back(id);
+        docRange_.remove = ctrl && std::find(selected.begin(), selected.end(), id) != selected.end();
+        docRange_.anchor = id;
+        docRange_.base = ctrl ? std::move(selected) : std::vector<unsigned>{};
     }
-    if (sel.empty()) endTempView();
-    else selectDocs(std::move(sel));
+    markDocRange(id);
+}
+
+void MainWindow::markDocRange(unsigned id) {
+    const auto a = docRange_.anchor ? ws_.indexOf(*docRange_.anchor) : std::nullopt;
+    const auto b = ws_.indexOf(id);
+    if (!a || !b) return;
+    docRange_.end = id;
+    std::vector<unsigned> marks = docRange_.base;
+    for (std::size_t i = std::min(*a, *b); i <= std::max(*a, *b); ++i) {
+        if (!sidebar_.shows(ws_.at(i))) continue;
+        const unsigned d = ws_.at(i).id();
+        const auto it = std::find(marks.begin(), marks.end(), d);
+        if (docRange_.remove && it != marks.end()) marks.erase(it);
+        else if (!docRange_.remove && it == marks.end()) marks.push_back(d);
+    }
+    if (marks.empty()) marks.push_back(id);   // a log is always shown, so the last one cannot be deselected
+    sidebar_.setMulti(marks);
+    docMarks_ = std::move(marks);
+}
+
+void MainWindow::commitDocMarks() {
+    KillTimer(hwnd_, kTimerDocMarks);
+    auto marks = std::exchange(docMarks_, std::nullopt);
+    if (marks) selectDocs(std::move(*marks));
+}
+
+void MainWindow::dropDocMarks() {
+    KillTimer(hwnd_, kTimerDocMarks);
+    if (!docMarks_) return;
+    docMarks_.reset();
+    sidebar_.setMulti(tempDocs_);
 }
 
 void MainWindow::selectDocs(std::vector<unsigned> sel) {
@@ -648,6 +684,7 @@ std::vector<unsigned> MainWindow::shownDocs() const {
 }
 
 void MainWindow::selectAllDocs() {
+    docRange_ = {};
     auto ids = shownDocs();
     if (ids.empty()) MessageBeep(MB_OK);
     else selectDocs(std::move(ids));
@@ -655,16 +692,16 @@ void MainWindow::selectAllDocs() {
 
 void MainWindow::invertDocs() {
     auto ids = shownDocs();
-    std::erase_if(ids, [&](unsigned id) {
-        return temp_ ? std::find(tempDocs_.begin(), tempDocs_.end(), id) != tempDocs_.end()
-                     : ws_.active() && ws_.active()->id() == id;
-    });
+    const auto selected = selectedDocs();
+    std::erase_if(ids, [&](unsigned id) { return std::find(selected.begin(), selected.end(), id) != selected.end(); });
+    docRange_ = {};
     // Everything was selected: there is always a log shown, so nothing to select instead
     if (ids.empty()) MessageBeep(MB_OK);
     else selectDocs(std::move(ids));
 }
 
 void MainWindow::updateTempView() {
+    dropDocMarks();
     std::vector<std::filesystem::path> files;
     for (unsigned id : tempDocs_)
         if (const auto* d = ws_.find(id))
@@ -698,6 +735,7 @@ void MainWindow::updateTempView() {
 }
 
 void MainWindow::endTempView(bool show) {
+    dropDocMarks();
     tempDocs_.clear();
     sidebar_.setMulti({});
     if (!temp_) return;
@@ -2305,18 +2343,15 @@ void MainWindow::editFilter(const SidebarRef& ref, F edit, std::optional<Sidebar
 void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
     switch (hdr->code) {
     case TVN_SELCHANGINGW: {
-        // Ctrl/Shift+click on a log selects several logs (NM_CLICK); the caret stays where it is
         if (sidebar_.building()) break;
         auto* nm = reinterpret_cast<NMTREEVIEWW*>(hdr);
-        if (nm->action == TVC_UNKNOWN && !nm->itemOld.hItem && !menuSelects_ && ws_.active() &&
+        if (nm->action == TVC_UNKNOWN && !nm->itemOld.hItem && !ownSelect_ && ws_.active() &&
             !sidebar_.shows(*ws_.active())) {
             // The filter hides the active log, so no item has the caret: the TreeView would give it to the
             // first one as soon as it gets the focus, and that would switch the log
             result = TRUE;
             break;
         }
-        if (nm->action != TVC_BYMOUSE || (GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0)) break;
-        if (auto r = sidebar_.refOf(nm->itemNew.hItem); r && r->kind == SidebarRef::Kind::Doc) result = TRUE;
         break;
     }
     case TVN_SELCHANGEDW: {
@@ -2475,13 +2510,7 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         if (!item || !(hit.flags & (TVHT_ONITEM | TVHT_ONITEMRIGHT))) break;
         auto r = sidebar_.refOf(item);
         if (!r) break;
-        const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
-        if (r->kind == SidebarRef::Kind::Doc && (ctrl || shift)) {
-            // Several logs selected: shown combined, temporarily (see updateTempView)
-            pendingMulti_ = std::pair{r->doc, shift && !ctrl};
-            PostMessageW(hwnd_, kMsgSidebarMulti, 0, 0);
-            result = TRUE;
-        } else if (r->kind == SidebarRef::Kind::Recent) {
+        if (r->kind == SidebarRef::Kind::Recent) {
             pendingRecent_ = r->recent;
             PostMessageW(hwnd_, kMsgSidebarOpenRecent, 0, 0);
         } else if (temp_ && isLogNode(*r)) {
@@ -3113,6 +3142,8 @@ void MainWindow::executeDrop(const DragItem& item, const DropPlan& plan) {
         }
         break;
     case DropPlan::Action::Reorder:
+        // Moved by hand: from now on the order is the user's
+        logSort_ = LogSort::Own;
         if (item.ref && ws_.move(item.ref->doc, plan.position)) rebuildSidebar(SidebarRef{K::Doc, item.ref->doc});
         break;
     case DropPlan::Action::SplitOff:
@@ -3144,15 +3175,19 @@ void MainWindow::logsMenu(POINT pt) {
     AppendMenuW(m, MF_STRING | any, IDM_FILTER_LOGS, L"Filter logs\tCtrl+Shift+F");
     AppendMenuW(m, MF_STRING | several, IDM_SELECT_ALL, sidebar_.filtered() ? L"Select all shown logs\tCtrl+A" : L"Select all logs\tCtrl+A");
     AppendMenuW(m, MF_STRING | several, IDM_INVERT_LOGS, L"Invert selection\tCtrl+I");
+    constexpr UINT kSort = 1;   // + LogSort; far below the IDM_ commands
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(logSortMenu(kSort)), L"Sort logs");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | any, IDM_CLOSE_ALL, L"Close all logs\tCtrl+Shift+W");
     const int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
-    if (cmd == IDM_SELECT_ALL) selectAllDocs();   // whatever has the focus
+    if (cmd >= 1 && cmd <= 3) setLogSort(static_cast<LogSort>(cmd - 1));
+    else if (cmd == IDM_SELECT_ALL) selectAllDocs();   // whatever has the focus
     else if (cmd) SendMessageW(hwnd_, WM_COMMAND, static_cast<WPARAM>(cmd), 0);
 }
 
 void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
+    commitDocMarks();
     HWND tree = sidebar_.hwnd();
     HTREEITEM item = fromKeyboard ? TreeView_GetSelection(tree) : sidebar_.itemAt(pt);
     if (fromKeyboard) {
@@ -3166,7 +3201,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         MToggle = 1, MNegate, MCopy, MPasteAdd, MPasteAnd, MPasteOr, MNextAnd, MNextOr, MSwitchOp, MUngroup,
         MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClearView, MShowAll, MClose, MSplit,
         MFileSplitOff, MFileRemove, MEditFind, MEditor, MFolder, MCopyPath, MCloseAll,
-        MLogFolder, MSelectAll, MInvert,
+        MLogFolder, MSelectAll, MInvert, MSort, MSortLast = MSort + 2,
     };
     if (!ref) {
         logsMenu(pt);
@@ -3198,9 +3233,9 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         }
         return;
     }
-    menuSelects_ = true;
+    ownSelect_ = true;
     TreeView_SelectItem(tree, item); // activates the log
-    menuSelects_ = false;
+    ownSelect_ = false;
     if (!isLogNode(*ref)) {
         enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear, RCopyFilter, RAddFilter, RCopyPath };
         if (ref->kind == SidebarRef::Kind::Recent) {
@@ -3280,6 +3315,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         if (ws_.size() > 1) {
             AppendMenuW(m, MF_STRING, MSelectAll, sidebar_.filtered() ? L"Select all shown logs\tCtrl+A" : L"Select all logs\tCtrl+A");
             AppendMenuW(m, MF_STRING, MInvert, L"Invert selection\tCtrl+I");
+            AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(logSortMenu(MSort)), L"Sort logs");
             AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         }
         AppendMenuW(m, MF_STRING, MClose, L"Close log\tCtrl+W");
@@ -3320,6 +3356,10 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
 
+    if (cmd >= MSort && cmd <= MSortLast) {
+        setLogSort(static_cast<LogSort>(cmd - MSort));
+        return;
+    }
     const SidebarRef r = *ref;
     // Take quick filters over as first rule before structural changes
     auto onNode = [&](auto fn) {
@@ -3565,8 +3605,160 @@ void MainWindow::setSidebarVisible(bool v) {
 }
 
 void MainWindow::rebuildSidebar(const std::optional<SidebarRef>& prefer) {
+    // Here, because every way to open, close, merge or split logs ends here
+    if (logSort_ != LogSort::Own) ws_.sortByTitle(logSort_ == LogSort::NameDescending);
     sidebar_.rebuild(ws_, prefer);
     layoutSidebarCaption();
+}
+
+void MainWindow::setLogSort(LogSort s) {
+    logSort_ = s;
+    rebuildSidebar();
+}
+
+HMENU MainWindow::logSortMenu(UINT first) const {
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, first + static_cast<UINT>(LogSort::Name), L"By name");
+    AppendMenuW(m, MF_STRING, first + static_cast<UINT>(LogSort::NameDescending), L"By name, descending");
+    AppendMenuW(m, MF_STRING, first + static_cast<UINT>(LogSort::Own), L"Own order (drag and drop)");
+    const UINT cur = first + static_cast<UINT>(logSort_);
+    CheckMenuRadioItem(m, cur, cur, cur, MF_BYCOMMAND);
+    return m;
+}
+
+LRESULT CALLBACK MainWindow::sidebarProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref) {
+    if (m == WM_NCDESTROY) RemoveWindowSubclass(h, sidebarProc, id);
+    else if (reinterpret_cast<MainWindow*>(ref)->onSidebarMessage(m, w, l)) return 0;
+    return DefSubclassProc(h, m, w, l);
+}
+
+bool MainWindow::onSidebarMessage(UINT m, WPARAM w, LPARAM l) {
+    HWND tree = sidebar_.hwnd();
+    const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};   // mouse messages only
+    switch (m) {
+    case WM_LBUTTONDOWN: {
+        TVHITTESTINFO hit{};
+        hit.pt = p;
+        HTREEITEM item = TreeView_HitTest(tree, &hit);
+        auto r = item && !(hit.flags & TVHT_ONITEMBUTTON) ? sidebar_.refOf(item) : std::nullopt;
+        if (!r || r->kind != SidebarRef::Kind::Doc) return false;
+        SetFocus(tree);
+        docPress_ = DocPress{r->doc, p, p, (w & MK_SHIFT) != 0, (w & MK_CONTROL) != 0};
+        SetCapture(tree);
+        SetTimer(tree, kTimerDocHold, kHoldMs, nullptr);
+        return true;
+    }
+    case WM_MOUSEMOVE:
+        if (!docPress_) return false;
+        docPress_->last = p;
+        if (docPress_->selecting) {
+            dragDocsTo(p);
+        } else if (std::abs(p.x - docPress_->start.x) > GetSystemMetrics(SM_CXDRAG) ||
+                   std::abs(p.y - docPress_->start.y) > GetSystemMetrics(SM_CYDRAG)) {
+            // Moved at once: drag and drop
+            const unsigned id = docPress_->doc;
+            endDocDrag();
+            beginSidebarDrag(sidebar_.itemOf(SidebarRef{SidebarRef::Kind::Doc, id}));
+        }
+        return true;
+    case WM_LBUTTONUP: {
+        if (!docPress_) return false;
+        const DocPress press = *docPress_;
+        endDocDrag();
+        if (press.selecting) {
+            commitDocMarks();
+        } else if (press.shift || press.ctrl) {
+            startDocRange(press.doc, press.shift, press.ctrl);
+            commitDocMarks();
+        } else if (HTREEITEM item = sidebar_.itemOf(SidebarRef{SidebarRef::Kind::Doc, press.doc})) {
+            ownSelect_ = true;
+            TreeView_SelectItem(tree, item);
+            ownSelect_ = false;
+            activateDoc(press.doc);   // the item had the caret already (no TVN_SELCHANGED): back to that log alone
+        }
+        return true;
+    }
+    case WM_CAPTURECHANGED:
+        if (docPress_) {   // taken away, e.g. by a message box
+            endDocDrag();
+            dropDocMarks();
+        }
+        return false;
+    case WM_TIMER:
+        if (w == kTimerDocHold) {
+            KillTimer(tree, kTimerDocHold);
+            if (docPress_ && !docPress_->selecting) beginDocDrag();
+            return true;
+        }
+        if (w == kTimerDocScroll) {
+            if (docPress_) dragDocsTo(docPress_->last);
+            return true;
+        }
+        return false;
+    case WM_KEYDOWN: {
+        // Shift+arrow keys extend the selection of logs
+        if (GetKeyState(VK_SHIFT) >= 0) return false;
+        const auto sel = sidebar_.selected();
+        if (!temp_ && !docMarks_ && !(sel && sel->kind == SidebarRef::Kind::Doc)) return false;
+        const auto shown = shownDocs();
+        if (shown.empty()) return false;
+        const bool ranging = (temp_ || docMarks_) && docRange_.end;
+        const unsigned from = ranging ? *docRange_.end : ws_.active()->id();
+        const auto it = std::find(shown.begin(), shown.end(), from);
+        const auto last = static_cast<std::ptrdiff_t>(shown.size()) - 1;
+        std::ptrdiff_t i = it != shown.end() ? it - shown.begin() : 0;
+        const auto page = std::max<std::ptrdiff_t>(1, static_cast<std::ptrdiff_t>(TreeView_GetVisibleCount(tree)) - 1);
+        switch (w) {
+        case VK_UP: --i; break;
+        case VK_DOWN: ++i; break;
+        case VK_PRIOR: i -= page; break;
+        case VK_NEXT: i += page; break;
+        case VK_HOME: i = 0; break;
+        case VK_END: i = last; break;
+        default: return false;
+        }
+        const unsigned to = shown[static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(i, 0, last))];
+        startDocRange(to, true, false);
+        if (HTREEITEM item = sidebar_.itemOf(SidebarRef{SidebarRef::Kind::Doc, to})) TreeView_EnsureVisible(tree, item);
+        SetTimer(hwnd_, kTimerDocMarks, 300, nullptr);
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+void MainWindow::beginDocDrag() {
+    docPress_->selecting = true;
+    startDocRange(docPress_->doc, docPress_->shift, docPress_->ctrl);
+    SetTimer(sidebar_.hwnd(), kTimerDocScroll, 60, nullptr);
+}
+
+void MainWindow::endDocDrag() {
+    HWND tree = sidebar_.hwnd();
+    docPress_.reset();   // before ReleaseCapture, which sends WM_CAPTURECHANGED
+    KillTimer(tree, kTimerDocHold);
+    KillTimer(tree, kTimerDocScroll);
+    if (GetCapture() == tree) ReleaseCapture();
+}
+
+std::optional<unsigned> MainWindow::docAt(POINT p) const {
+    RECT rc{};
+    GetClientRect(sidebar_.hwnd(), &rc);
+    TVHITTESTINFO hit{};
+    hit.pt = {rc.right / 2, std::clamp<LONG>(p.y, 0, std::max<LONG>(0, rc.bottom - 1))};
+    if (auto r = sidebar_.refOf(TreeView_HitTest(sidebar_.hwnd(), &hit)); r && isLogNode(*r)) return r->doc;
+    const auto shown = shownDocs();   // in "Recent" or below it: the last log
+    return shown.empty() ? std::nullopt : std::optional<unsigned>(shown.back());
+}
+
+void MainWindow::dragDocsTo(POINT p) {
+    HWND tree = sidebar_.hwnd();
+    RECT rc{};
+    GetClientRect(tree, &rc);
+    if (p.y < 0) SendMessageW(tree, WM_VSCROLL, SB_LINEUP, 0);
+    else if (p.y >= rc.bottom) SendMessageW(tree, WM_VSCROLL, SB_LINEDOWN, 0);
+    if (auto id = docAt(p); id && docRange_.end != id) markDocRange(*id);
 }
 
 std::wstring MainWindow::sidebarCaption() const {
@@ -3574,12 +3766,13 @@ std::wstring MainWindow::sidebarCaption() const {
     const std::size_t shown = shownDocs().size();
     if (shown != ws_.size()) cap += L" (" + std::to_wstring(shown) + L" / " + std::to_wstring(ws_.size()) + L")";
     else if (shown > 1) cap += L" (" + std::to_wstring(shown) + L")";
+    if (logSort_ != LogSort::Own) cap += logSort_ == LogSort::Name ? L" \u25B2" : L" \u25BC";
     return cap;
 }
 
 void MainWindow::layoutSidebarCaption() {
     if (!logFilterEdit_) return;
-    std::erase_if(chips_, [](const Chip& c) { return c.kind == ChipKind::LogFilterClear; });
+    std::erase_if(chips_, [](const Chip& c) { return c.kind == ChipKind::LogFilterClear || c.kind == ChipKind::LogSort; });
     const bool filtering = GetWindowTextLengthW(logFilterEdit_) > 0;
     // Nothing to filter with a single log; the field stays while it has the focus or a text
     const bool show = sidebarVisible_ && (ws_.size() > 1 || filtering || GetFocus() == logFilterEdit_);
@@ -3604,7 +3797,19 @@ void MainWindow::layoutSidebarCaption() {
             right -= cw + s(2);
         }
         int left = sideLabelRc_.left + sz.cx + s(8);
-        if (right - left < s(70)) left = sideCapRc_.left + s(6);   // narrow sidebar: the field instead of the label
+        if (right - left < s(70)) {
+            left = sideCapRc_.left + s(6);   // narrow sidebar: the field instead of the label
+        } else {
+            // The label works like a column header: a click sorts
+            const RECT r{sideLabelRc_.left - s(6), y, left - s(2), y + eh};
+            chips_.push_back({r, ChipKind::LogSort, 0});
+            TTTOOLINFOW ti{};
+            ti.cbSize = sizeof(ti);
+            ti.hwnd = hwnd_;
+            ti.uId = static_cast<UINT_PTR>(ChipKind::LogSort);
+            ti.rect = r;
+            SendMessageW(findTips_, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&ti));
+        }
         sideLabelRc_.right = std::max<LONG>(sideLabelRc_.left, left - s(4));
         SetWindowPos(logFilterEdit_, nullptr, left, y, std::max(0, right - left), eh,
                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -3664,6 +3869,9 @@ void MainWindow::paintSidebarCaption(HDC dc) {
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, fonts_.uiSmallBold);
     SetTextColor(dc, theme::pal().text2);
+    if (hotChip_ >= 0 && static_cast<std::size_t>(hotChip_) < chips_.size() &&
+        chips_[static_cast<std::size_t>(hotChip_)].kind == ChipKind::LogSort)
+        theme::fillRound(dc, chips_[static_cast<std::size_t>(hotChip_)].rc, theme::pal().hoverStrong, theme::pal().border, s(6));
     RECT t = sideLabelRc_;
     DrawTextW(dc, sidebarCaption().c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     for (std::size_t i = 0; i < chips_.size(); ++i) {
@@ -3891,7 +4099,8 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
 
     for (std::size_t i = 0; i < chips_.size(); ++i) {
         const Chip& c = chips_[i];
-        if ((c.kind == ChipKind::Sidebar && c.index == 1) || c.kind == ChipKind::LogFilterClear)
+        if ((c.kind == ChipKind::Sidebar && c.index == 1) || c.kind == ChipKind::LogFilterClear ||
+            c.kind == ChipKind::LogSort)
             continue; // in paintSidebarCaption
         const bool hot = static_cast<int>(i) == hotChip_;
         std::wstring text;
@@ -3966,7 +4175,8 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             if (on) { fg = theme::pal().accent; bg = theme::pal().accentLight; br = theme::pal().accent; }
             break;
         }
-        case ChipKind::LogFilterClear: break;
+        case ChipKind::LogFilterClear:
+        case ChipKind::LogSort: break;
         case ChipKind::FindSave: text = L"\U0001F4BE"; break;
         case ChipKind::FindClone: text = L"\u29C9"; break;
         case ChipKind::FindPrev: text = L"\u25B2"; break;
@@ -3994,7 +4204,7 @@ int MainWindow::chipAt(POINT p) const {
 
 void MainWindow::onChip(const Chip& c) {
     if (!view_ && c.kind != ChipKind::Open && c.kind != ChipKind::Sidebar && c.kind != ChipKind::Update &&
-        c.kind != ChipKind::LogFilterClear &&
+        c.kind != ChipKind::LogFilterClear && c.kind != ChipKind::LogSort &&
         c.kind < ChipKind::FindCase)
         return;
     switch (c.kind) {
@@ -4029,6 +4239,7 @@ void MainWindow::onChip(const Chip& c) {
     }
     case ChipKind::Sidebar: setSidebarVisible(!sidebarVisible_); break;
     case ChipKind::Update: updater::showDialog(hwnd_); break;
+    case ChipKind::LogSort: setLogSort(logSort_ == LogSort::Name ? LogSort::NameDescending : LogSort::Name); break;
     case ChipKind::LogFilterClear:
         SetWindowTextW(logFilterEdit_, L"");
         SetFocus(logFilterEdit_);
@@ -4390,7 +4601,7 @@ void MainWindow::attachTouch() {
     head.grabEnd = [this] { colDrag_.column = -1; };
     TouchGestures::attach(header, std::move(head));
 
-    // Sidebar: no touch drag and drop (a finger scrolls instead); hold = context menu as with the right button
+    // Sidebar: no touch drag and drop (a finger scrolls or, after a rest, selects); hold = context menu as with the right button
     HWND tree = sidebar_.hwnd();
     TouchGestures::Callbacks side;
     side.tap = [tree](POINT p) { postClick(tree, p, WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON); };
@@ -4403,6 +4614,26 @@ void MainWindow::attachTouch() {
         rest -= lines * itemH;
         for (; lines > 0; --lines) SendMessageW(tree, WM_VSCROLL, SB_LINEDOWN, 0);
         for (; lines < 0; ++lines) SendMessageW(tree, WM_VSCROLL, SB_LINEUP, 0);
+    };
+    // Rest, then drag on a log: extend the selection, as in the table
+    side.dragStart = [this, tree](POINT p) {
+        TVHITTESTINFO hit{};
+        hit.pt = p;
+        auto r = sidebar_.refOf(TreeView_HitTest(tree, &hit));
+        if (!r || r->kind != SidebarRef::Kind::Doc) return;
+        SetFocus(tree);
+        docPress_ = DocPress{r->doc, p, p};
+        beginDocDrag();
+    };
+    side.dragMove = [this](POINT p) {
+        if (!docPress_) return;
+        docPress_->last = p;
+        dragDocsTo(p);
+    };
+    side.dragEnd = [this](POINT) {
+        if (!docPress_) return;
+        endDocDrag();
+        commitDocMarks();
     };
     grab(side);
     TouchGestures::attach(tree, std::move(side));
@@ -4808,6 +5039,10 @@ void MainWindow::loadSettings() {
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"ToolbarLabels", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS)
         toolbarLabels_ = dw != 0;
     sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"LogSort", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
+        dw <= static_cast<DWORD>(LogSort::NameDescending))
+        logSort_ = static_cast<LogSort>(dw);
+    sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"TouchMode", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
         dw <= 2)
         touchSetting_ = static_cast<TouchSetting>(dw);
@@ -4862,6 +5097,8 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"CellSelection", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = toolbarLabels_ ? 1 : 0;
     RegSetValueExW(key, L"ToolbarLabels", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = static_cast<DWORD>(logSort_);
+    RegSetValueExW(key, L"LogSort", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(touchSetting_);
     RegSetValueExW(key, L"TouchMode", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(zoom_);
@@ -4941,10 +5178,15 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 L"Show only the logs with this in their name, e.g. a process id (Ctrl+Shift+F). "
                 L"Space: and, |: or");
             SendMessageW(findTips_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+            ti.uFlags = TTF_SUBCLASS;
+            ti.uId = static_cast<UINT_PTR>(ChipKind::LogSort);
+            ti.lpszText = const_cast<LPWSTR>(L"Sort the open logs by name; again: reverse");
+            SendMessageW(findTips_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
         }
         toolbar_.create(hwnd_, kIdToolbar, fonts_.ui, toolbarLabels_);
         createList();
         sidebar_.create(hwnd_, kIdSidebar, fonts_.ui);
+        SetWindowSubclass(sidebar_.hwnd(), sidebarProc, 0, reinterpret_cast<DWORD_PTR>(this));
         {
             // Drag and drop in the sidebar: filters, logs, files, files from Explorer
             dnd::DropCallbacks cb;
@@ -5296,6 +5538,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             showZoomMenu();
             return 0;
         }
+        if (w == kTimerDocMarks) {
+            commitDocMarks();
+            return 0;
+        }
         if (w == kTimerFindCount) {
             KillTimer(hwnd_, kTimerFindCount);
             findCountPending_ = false;
@@ -5312,9 +5558,6 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
     case kMsgSidebarOpenRecent:
         if (auto i = std::exchange(pendingRecent_, std::nullopt)) openRecent(*i, Open::Merge);
         return 0;
-    case kMsgSidebarMulti:
-        if (auto r = std::exchange(pendingMulti_, std::nullopt)) multiSelectDoc(r->first, r->second);
-        return 0;
     case kMsgSidebarEdit:
         if (auto r = std::exchange(pendingEdit_, std::nullopt)) editSidebarNode(*r);
         return 0;
@@ -5322,6 +5565,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         if (auto r = std::exchange(pendingRename_, std::nullopt)) renameTextRule(r->first, std::move(r->second));
         return 0;
     case kMsgSidebarDelete:
+        commitDocMarks();   // Del right after Shift+arrow keys: what is marked
         if (auto r = std::exchange(pendingDelete_, std::nullopt)) deleteSidebarNode(*r);
         return 0;
     case kMsgSidebarDrop:

@@ -1068,6 +1068,26 @@ static void testLogNames() {
     CHECK_EQ(titleOf({"x/a.log", "x/b.log", "x/c.log", "x/d.log"}), std::string("a.log + b.log + c.log + d.log"));
     CHECK_EQ(titleOf({"a.log", "b.log", "c.log", "d.log", "e.log"}), std::string("a.log + 4 more"));
 
+    // Sorting the open logs by name
+    {
+        Workspace ws;
+        for (const char* n : {"p(11316).log", "q.log", "p(8120).LOG"})
+            ws.add(std::make_unique<LogDocument>(std::vector<fs::path>{dir / n}), false);
+        auto order = [&] {
+            std::string s;
+            for (std::size_t i = 0; i < ws.size(); ++i) s += ws.at(i).title() + " ";
+            return s;
+        };
+        CHECK(ws.activate(ws.at(0).id()));
+        CHECK(ws.sortByTitle(false));
+        CHECK_EQ(order(), std::string("p(8120).LOG p(11316).log q.log "));
+        CHECK_EQ(ws.active()->title(), std::string("p(11316).log"));
+        CHECK(!ws.sortByTitle(false));
+        CHECK(ws.sortByTitle(true));
+        CHECK_EQ(order(), std::string("q.log p(11316).log p(8120).LOG "));
+        CHECK_EQ(ws.active()->title(), std::string("p(11316).log"));
+    }
+
     // sameFile: names of one folder without asking the file system, other spellings still match
     CHECK(!sameFile(dir / "p(11316).log", dir / "p(8120).LOG"));
     CHECK(sameFile(dir / "p(11316).log", dir / "." / "p(11316).log"));

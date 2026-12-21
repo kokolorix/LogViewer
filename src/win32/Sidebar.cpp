@@ -345,7 +345,7 @@ void Sidebar::applyMulti() {
     HTREEITEM caret = TreeView_GetSelection(tree_);
     const bool wasBuilding = std::exchange(building_, true);
     for (const auto& [id, item] : docItems_) {
-        const bool on = item == caret || std::find(multi_.begin(), multi_.end(), id) != multi_.end();
+        const bool on = multi_.empty() ? item == caret : std::find(multi_.begin(), multi_.end(), id) != multi_.end();
         if (((TreeView_GetItemState(tree_, item, TVIS_SELECTED) & TVIS_SELECTED) != 0) != on)
             TreeView_SetItemState(tree_, item, on ? TVIS_SELECTED : 0, TVIS_SELECTED);
     }

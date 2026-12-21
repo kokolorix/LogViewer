@@ -222,6 +222,11 @@ public:
      * @return @c false if the id is unknown.
      */
     bool move(unsigned id, std::size_t index);
+    /**
+     * @brief Sorts the logs by title in naturalLess() order; equal titles keep their order, the active log stays active.
+     * @return @c true if the order changed.
+     */
+    bool sortByTitle(bool descending);
     /// @brief Makes a log active; @c false if the id is unknown.
     bool activate(unsigned id);
     /// @brief Ctrl+Tab / Ctrl+Shift+Tab: moves the active log by @p delta, cyclically.

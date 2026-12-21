@@ -5,6 +5,8 @@
 
 #include "Document.h"
 
+#include "LogNames.h"
+
 #include <algorithm>
 
 namespace lv {
@@ -236,6 +238,17 @@ bool Workspace::move(unsigned id, std::size_t index) {
     auto doc = std::move(docs_[*from]);
     docs_.erase(docs_.begin() + static_cast<std::ptrdiff_t>(*from));
     docs_.insert(docs_.begin() + static_cast<std::ptrdiff_t>(index), std::move(doc));
+    if (active) activeIndex_ = indexOf(active->id());
+    return true;
+}
+
+bool Workspace::sortByTitle(bool descending) {
+    auto less = [&](const auto& a, const auto& b) {
+        return descending ? naturalLess(b->title(), a->title()) : naturalLess(a->title(), b->title());
+    };
+    if (std::is_sorted(docs_.begin(), docs_.end(), less)) return false;
+    const LogDocument* active = this->active();
+    std::stable_sort(docs_.begin(), docs_.end(), less);
     if (active) activeIndex_ = indexOf(active->id());
     return true;
 }

@@ -125,7 +125,8 @@ public:
      * @brief Marks the logs of a temporary combined view as selected (Ctrl+click, Shift+click).
      *
      * The TreeView knows only one selected item (the caret); the others are
-     * drawn selected by setting TVIS_SELECTED on them. Kept across rebuild().
+     * drawn selected by setting TVIS_SELECTED on them. The caret itself is not
+     * marked if it is not in the list. Kept across rebuild().
      * An empty list ends the marking.
      */
     void setMulti(std::vector<unsigned> ids);
