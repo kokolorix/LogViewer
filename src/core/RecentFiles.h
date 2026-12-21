@@ -96,7 +96,7 @@ public:
     /// @brief Applies serializeFilters() text to the current entries; lines for unknown entries are ignored.
     void deserializeFilters(std::string_view text);
 
-    /// @brief Display text: "a.log" or "a.log + b.log" (UTF-8).
+    /// @brief Display text: "a.log" or "a.log + b.log" (UTF-8), see titleOf().
     static std::string label(const Entry& e);
 
 private:

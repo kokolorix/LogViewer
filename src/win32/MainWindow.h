@@ -65,6 +65,7 @@ public:
 private:
     /// Kind of a clickable chip in the header band or search bar.
     enum class ChipKind { Level, Regex, Source, Pause, Open, Sidebar, Update,
+                          LogFilterClear,
                           FindCase, FindWord, FindRegex, FindOnly, FindPrev, FindNext, FindSave, FindClone, FindClose };
     /// A chip as laid out by layoutChips(): rectangle and what it stands for.
     struct Chip {
@@ -116,11 +117,17 @@ private:
     Doc* findDoc(unsigned id) { return temp_ && temp_->id() == id ? temp_.get() : static_cast<Doc*>(ws_.find(id)); }
     /// The log whose Watcher has this generation, or nullptr (late message of a closed or reloaded log).
     Doc* docByGeneration(unsigned gen);
+    /// Opens files; a folder among them stands for its log files (lv::logFilesIn()).
     void openFiles(std::vector<std::filesystem::path> files, Open mode);
+    /// Replaces folders by their log files. Says so if a folder has none, asks if there are very many.
+    std::vector<std::filesystem::path> expandFolders(std::vector<std::filesystem::path> files);
+    void openLogFolderDialog();             ///< Asks for a folder and opens all its logs.
     /// Starts (or restarts) the reader thread of a log with a new generation.
     void startWatcher(Doc& d);
     void reloadDoc(Doc& d);
     void closeDoc(unsigned id);
+    /// Closes several logs at once: one rebuild of the sidebar and one switch of the table.
+    void closeDocs(const std::vector<unsigned>& ids);
     void closeAllDocs();                    ///< Closes every open log (and the temporary view).
 
     // --- Temporary combined view (several logs selected in the sidebar) ---
@@ -131,6 +138,11 @@ private:
      * are shown as one combined view (updateTempView()), one is shown alone.
      */
     void multiSelectDoc(unsigned id, bool range);
+    /// Selects exactly these logs: one is shown alone, several combined. An empty list changes nothing.
+    void selectDocs(std::vector<unsigned> ids);
+    void selectAllDocs();                   ///< All logs the filter of the sidebar shows.
+    void invertDocs();                      ///< Of the shown logs those that are not selected; hidden ones are deselected.
+    std::vector<unsigned> shownDocs() const;   ///< Logs the filter of the sidebar shows, in its order.
     /**
      * Shows the files of the selected logs (#tempDocs_) merged, in a log of its
      * own that is not in the workspace: it has no sidebar node and no history
@@ -269,6 +281,13 @@ private:
     void setSidebarVisible(bool v);
     void onSidebarNotify(NMHDR* hdr, LRESULT& result);
     void sidebarMenu(POINT screenPt, bool fromKeyboard);
+    void logsMenu(POINT screenPt);       ///< Menu for all logs: caption and empty area of the sidebar.
+    void rebuildSidebar(const std::optional<SidebarRef>& prefer = std::nullopt);   ///< Tree and caption (counter).
+    std::wstring sidebarCaption() const; ///< "OPEN LOGS (12 / 98)".
+    void layoutSidebarCaption();         ///< Places the filter field and its × between counter and «.
+    void focusLogFilter();               ///< Ctrl+Shift+F: opens the sidebar if need be.
+    void onLogFilterChanged();           ///< EN_CHANGE: applies the text of the field to the tree.
+    static LRESULT CALLBACK logFilterProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref);
     void onSidebarToggle(const SidebarRef& ref);
     /// Can a double-click / Enter edit this node (search text or value list)?
     bool canEditSidebarNode(const SidebarRef& ref);
@@ -474,6 +493,9 @@ private:
     HWND popup_ = nullptr;
     HWND lastFocus_ = nullptr;
     Sidebar sidebar_;
+    HWND logFilterEdit_ = nullptr;       ///< Filter of the open logs, in the caption of the sidebar.
+    bool logFilterMiss_ = false;         ///< The filter shows no log (field in the error colour).
+    bool menuSelects_ = false;           ///< sidebarMenu() is selecting the clicked item.
     bool sidebarVisible_ = true;
     int sidebarWidth96_ = 260;
     std::optional<SidebarRef> pendingToggle_;      ///< checkbox clicked, evaluated via a posted message
@@ -516,7 +538,7 @@ private:
     std::vector<Chip> chips_;
     std::wstring chipsSig_;               ///< chipSignature() at the last layoutChips()
     RECT findRc_{}, findStatusRc_{};      ///< Search bar (empty when closed) and its counter.
-    RECT headerRc_{}, splitRc_{}, countRc_{}, totalRc_{}, sideCapRc_{}, sideSplitRc_{};
+    RECT headerRc_{}, splitRc_{}, countRc_{}, totalRc_{}, sideCapRc_{}, sideLabelRc_{}, sideSplitRc_{};
     int hotChip_ = -1;
     Drag drag_ = Drag::None;
     int dragOffset_ = 0;

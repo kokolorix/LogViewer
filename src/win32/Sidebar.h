@@ -27,11 +27,13 @@
 #include "Theme.h"
 #include "Util.h"
 #include "core/Document.h"
+#include "core/LogNames.h"
 #include "core/RecentFiles.h"
 
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace lvw {
@@ -102,6 +104,12 @@ public:
     void applyTheme();
     /// @brief History for the section "Recent"; @p missing[i]: file(s) of entry i not found (grey).
     void setRecent(const lv::RecentFiles* recent, std::vector<char> missing);
+
+    /// @brief Filter of the open logs (field in the caption); takes effect with the next rebuild().
+    void setNameFilter(lv::NameFilter f) { nameFilter_ = std::move(f); }
+    bool filtered() const { return !nameFilter_.empty(); }   ///< Is there a filter?
+    /// @brief Does the filter show this log? Hidden logs stay open, they only have no item.
+    bool shows(const lv::LogDocument& d) const { return nameFilter_.matches(d.files()); }
 
     /**
      * @brief Rebuilds completely (logs opened/closed, filters changed).
@@ -180,6 +188,7 @@ private:
     std::unordered_map<unsigned, HTREEITEM> docItems_;
     std::set<unsigned> collapsed_;
     std::vector<unsigned> multi_;   ///< See setMulti().
+    lv::NameFilter nameFilter_;     ///< See setNameFilter().
     const lv::RecentFiles* recent_ = nullptr;
     std::vector<char> recentMissing_;
     bool recentCollapsed_ = false;

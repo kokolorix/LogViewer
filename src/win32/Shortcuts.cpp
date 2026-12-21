@@ -13,6 +13,7 @@ namespace {
 
 constexpr Command kCommands[] = {
     {IDM_OPEN, ShortcutGroup::Logs, L"Open log"},
+    {IDM_OPEN_LOG_FOLDER, ShortcutGroup::Logs, L"Open all logs of a folder"},
     {IDM_RELOAD, ShortcutGroup::Logs, L"Reload log"},
     {IDM_CLOSE, ShortcutGroup::Logs, L"Close log (or the temporary combined view)"},
     {IDM_CLOSE_ALL, ShortcutGroup::Logs, L"Close all logs"},
@@ -35,7 +36,9 @@ constexpr Command kCommands[] = {
     {IDM_ESCAPE, ShortcutGroup::Search, L"Close search bar or details, back to table"},
     {IDM_COPY, ShortcutGroup::Table, L"Copy selection (tab-separated, header as set); in the details: the selected text"},
     {IDM_COPY_ALT, ShortcutGroup::Table, L"Copy selection with / without header (the other way round)"},
-    {IDM_SELECT_ALL, ShortcutGroup::Table, L"Select all rows (cells); in the details: all text"},
+    {IDM_SELECT_ALL, ShortcutGroup::Table, L"Select all rows (cells); in the details: all text; in the sidebar: all logs"},
+    {IDM_FILTER_LOGS, ShortcutGroup::Sidebar, L"Filter the open logs by name, e.g. a process id"},
+    {IDM_INVERT_LOGS, ShortcutGroup::Sidebar, L"Invert the selection of logs"},
     {IDM_CELLS, ShortcutGroup::Table, L"Cell selection on / off"},
     {IDM_COPY_HEADER, ShortcutGroup::Table, L"Copy with header on / off"},
     {IDM_DETAIL, ShortcutGroup::Detail, L"Show / hide details"},
@@ -47,6 +50,8 @@ constexpr Command kCommands[] = {
 
 constexpr KeyBinding kBindings[] = {
     {FVIRTKEY | FCONTROL, 'F', IDM_FIND},     {FVIRTKEY | FCONTROL, 'O', IDM_OPEN},
+    {FVIRTKEY | FCONTROL | FSHIFT, 'O', IDM_OPEN_LOG_FOLDER},
+    {FVIRTKEY | FCONTROL | FSHIFT, 'F', IDM_FILTER_LOGS}, {FVIRTKEY | FCONTROL, 'I', IDM_INVERT_LOGS},
     {FVIRTKEY, VK_F5, IDM_RELOAD},            {FVIRTKEY | FCONTROL, 'C', IDM_COPY},
     {FVIRTKEY, VK_ESCAPE, IDM_ESCAPE},        {FVIRTKEY | FCONTROL, 'R', IDM_REGEX},
     {FVIRTKEY, VK_PAUSE, IDM_PAUSE},          {FVIRTKEY | FCONTROL, 'P', IDM_PAUSE},
@@ -88,6 +93,8 @@ constexpr OtherKey kOther[] = {
     {ShortcutGroup::Search, L"Esc", L"Search bar: close"},
     {ShortcutGroup::Sidebar, L"Ctrl+Click on a log", L"Add / remove the log: several selected logs are shown combined, temporarily"},
     {ShortcutGroup::Sidebar, L"Shift+Click on a log", L"Show the logs from the active one to here combined, temporarily"},
+    {ShortcutGroup::Sidebar, L"Ctrl+A", L"Select all logs the filter shows: combined, temporarily"},
+    {ShortcutGroup::Sidebar, L"Enter, Down / Esc", L"In the filter field: to the first log / clear the filter"},
     {ShortcutGroup::Sidebar, L"Del", L"Close log (all selected logs) / remove filter"},
     {ShortcutGroup::Sidebar, L"Enter, F2, Double-click", L"Edit filter: value list or text in place"},
     {ShortcutGroup::Sidebar, L"Enter", L"Open recent log / back to table (other items)"},
@@ -98,7 +105,7 @@ constexpr OtherKey kOther[] = {
     {ShortcutGroup::View, L"Ctrl+Mouse wheel", L"Zoom in / out"},
     {ShortcutGroup::View, L"Click on zoom in the status bar", L"Reset zoom to 100%"},
     {ShortcutGroup::Mouse, L"Right-click on the toolbar", L"Show / hide the button labels"},
-    {ShortcutGroup::Mouse, L"Drop files", L"Open each file as a log"},
+    {ShortcutGroup::Mouse, L"Drop files", L"Open each file as a log; a folder: all its logs"},
     {ShortcutGroup::Mouse, L"Ctrl+Drop files", L"Merge into the current log"},
     {ShortcutGroup::Mouse, L"Double-click on value", L"Column filter: only this value"},
 };

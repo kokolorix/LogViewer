@@ -43,6 +43,8 @@ constexpr int kIdList = 1;
 constexpr int kIdSidebar = 3;
 constexpr int kIdToolbar = 4;
 constexpr int kIdFind = 5;
+constexpr int kIdLogFilter = 6;
+constexpr std::size_t kAskFiles = 200;   // more logs from folders than this: ask before opening them
 // Actions from TreeView notifications: run them afterwards via a posted message, because they rebuild the tree
 constexpr UINT kMsgSidebarToggle = WM_APP + 2;   // checkbox toggled
 constexpr UINT kMsgSidebarDelete = WM_APP + 3;   // Del
@@ -130,6 +132,9 @@ void copyPaths(HWND owner, const std::vector<std::filesystem::path>& files) {
     }
     if (!text.empty()) setClipboard(owner, text);
 }
+
+/// Chip for the source chips that do not fit in the header band.
+std::wstring moreSources(int n) { return L"+" + std::to_wstring(n); }
 
 /// 12345678 -> "12,345,678"
 std::wstring grouped(std::size_t n) {
@@ -274,7 +279,34 @@ MainWindow::Doc* MainWindow::docByGeneration(unsigned gen) {
     return nullptr;
 }
 
+std::vector<std::filesystem::path> MainWindow::expandFolders(std::vector<std::filesystem::path> files) {
+    std::vector<std::filesystem::path> out;
+    std::wstring none;
+    std::size_t found = 0;
+    for (auto& f : files) {
+        std::error_code ec;
+        if (!std::filesystem::is_directory(f, ec)) {
+            out.push_back(std::move(f));
+            continue;
+        }
+        auto logs = lv::logFilesIn(f);
+        if (logs.empty()) none += L"\n" + f.wstring();
+        found += logs.size();
+        std::move(logs.begin(), logs.end(), std::back_inserter(out));
+    }
+    if (!none.empty())
+        MessageBoxW(hwnd_, (L"No log files (*.log, *.txt, *.csv, *.tsv) in this folder:" + none).c_str(), L"LogViewer",
+                    MB_ICONINFORMATION);
+    // Every log is read completely and has its own reader thread
+    if (found > kAskFiles &&
+        MessageBoxW(hwnd_, (L"Open " + grouped(found) + L" log files?").c_str(), L"LogViewer",
+                    MB_ICONQUESTION | MB_YESNO) != IDYES)
+        out.clear();
+    return out;
+}
+
 void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) {
+    files = expandFolders(std::move(files));
     if (files.empty()) return;
     endTempView();   // the opened log (or the one files are added to) is shown
     if (mode == Open::AddToActive && !doc()) mode = Open::Merge;
@@ -289,13 +321,13 @@ void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) 
     }
 
     if (doc()) doc()->anchor = snapshot();
-    unsigned last = 0;
+    std::vector<unsigned> opened;
     auto openOne = [&](std::vector<std::filesystem::path> group) {
         recent_.touch(group);
         // Already open (exactly this file or these files)? Then just switch there.
         for (std::size_t i = 0; i < ws_.size(); ++i)
             if (lv::sameEntry(ws_.at(i).files(), group)) {
-                last = ws_.at(i).id();
+                opened.push_back(ws_.at(i).id());
                 return;
             }
         // Filters the log had when it was last open (see RecentFiles)
@@ -305,12 +337,20 @@ void MainWindow::openFiles(std::vector<std::filesystem::path> files, Open mode) 
         auto d = std::make_unique<Doc>(std::move(group), forced_, std::move(filter));
         Doc& ref = static_cast<Doc&>(ws_.add(std::move(d), false));
         startWatcher(ref);
-        last = ref.id();
+        opened.push_back(ref.id());
     };
     if (mode == Open::Merge) openOne(std::move(files));
     else
         for (auto& f : files) openOne({std::move(f)});
 
+    // The last one becomes active, if the filter of the sidebar shows it. If it shows none of them,
+    // the filter ends: what was just opened must be visible.
+    auto shown = std::find_if(opened.rbegin(), opened.rend(), [&](unsigned id) { return sidebar_.shows(*ws_.find(id)); });
+    if (shown == opened.rend()) {
+        shown = opened.rbegin();
+        SetWindowTextW(logFilterEdit_, L"");
+    }
+    const unsigned last = *shown;
     ws_.activate(last);
     bindActive();
     // Saves the history and rebuilds the sidebar with the opened log selected. Without the explicit
@@ -379,7 +419,7 @@ void MainWindow::refreshRecent() {
 void MainWindow::recentChanged(std::optional<SidebarRef> select) {
     saveRecent();
     refreshRecent();
-    sidebar_.rebuild(ws_, select);
+    rebuildSidebar(select);
     InvalidateRect(hwnd_, &sideCapRc_, FALSE);
 }
 
@@ -422,9 +462,10 @@ void MainWindow::clearRecent() {
 
 void MainWindow::openMenu(POINT screenPt) {
     // Click on "Open…": dialog and the recently opened logs
-    enum { MDialog = 1, MRemoveMissing, MClear, MEditor, MFolder, MChooseEditor, MFirst = 100 };
+    enum { MDialog = 1, MLogFolder, MRemoveMissing, MClear, MEditor, MFolder, MChooseEditor, MFirst = 100 };
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, MDialog, L"Open log files\u2026\tCtrl+O");
+    AppendMenuW(m, MF_STRING, MLogFolder, L"Open all logs of a folder\u2026\tCtrl+Shift+O");
     const UINT hasLog = doc() && !doc()->files().empty() ? MF_STRING : MF_STRING | MF_GRAYED;
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, hasLog, MEditor, L"Open log in editor\tCtrl+E");
@@ -447,6 +488,7 @@ void MainWindow::openMenu(POINT screenPt) {
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
     if (cmd == MDialog) openFileDialog();
+    else if (cmd == MLogFolder) openLogFolderDialog();
     else if (cmd == MEditor) SendMessageW(hwnd_, WM_COMMAND, IDM_OPEN_EDITOR, 0);
     else if (cmd == MFolder) SendMessageW(hwnd_, WM_COMMAND, IDM_OPEN_FOLDER, 0);
     else if (cmd == MChooseEditor) chooseEditor(true);
@@ -483,32 +525,50 @@ void MainWindow::reloadDoc(Doc& d) {
 }
 
 void MainWindow::closeDoc(unsigned id) {
-    // Closing the temporary view (Ctrl+W while it is shown) or one of its logs ends it
-    endTempView();
-    if (!ws_.find(id)) return;
-    const bool wasActive = doc() && doc()->id() == id;
-    if (wasActive && detailOpen_) detail_.clear();
-    if (Doc* d = static_cast<Doc*>(ws_.find(id))) d->watcher.reset();
-    ws_.close(id);
-    if (wasActive) {
-        bindActive();
-        showActiveDoc();
+    // Closing the temporary view (Ctrl+W while it is shown) only ends it
+    if (temp_ && temp_->id() == id) endTempView();
+    else closeDocs({id});
+}
+
+void MainWindow::closeDocs(const std::vector<unsigned>& ids) {
+    // Closing one of the logs of the temporary view ends it
+    bool show = temp_ != nullptr;
+    endTempView(false);
+    for (unsigned id : ids) {
+        auto* d = static_cast<Doc*>(ws_.find(id));
+        if (!d) continue;
+        if (d == doc()) {
+            if (detailOpen_) detail_.clear();
+            show = true;
+        }
+        d->watcher.reset();
+        ws_.close(id);
     }
-    sidebar_.rebuild(ws_);
+    if (const auto* active = ws_.active(); active && !sidebar_.shows(*active)) {
+        const auto shown = shownDocs();
+        if (shown.empty()) {
+            SetWindowTextW(logFilterEdit_, L"");   // everything the filter showed is closed: show the rest
+        } else if (show) {
+            // The neighbour that became active is hidden by the filter: the nearest shown log instead
+            const std::size_t at = *ws_.indexOf(active->id());
+            auto next = std::find_if(shown.begin(), shown.end(), [&](unsigned id) { return *ws_.indexOf(id) > at; });
+            ws_.activate(next != shown.end() ? *next : shown.back());
+        }
+    } else if (!active) {
+        SetWindowTextW(logFilterEdit_, L"");
+    }
+    bindActive();
+    if (show) {
+        showActiveDoc();
+        syncToolbar();
+    }
+    rebuildSidebar();
 }
 
 void MainWindow::closeAllDocs() {
-    endTempView(false);
-    if (detailOpen_) detail_.clear();
-    while (!ws_.empty()) {
-        auto& d = static_cast<Doc&>(ws_.at(ws_.size() - 1));
-        d.watcher.reset();
-        ws_.close(d.id());
-    }
-    bindActive();
-    showActiveDoc();
-    sidebar_.rebuild(ws_);
-    syncToolbar();
+    std::vector<unsigned> all;
+    for (std::size_t i = 0; i < ws_.size(); ++i) all.push_back(ws_.at(i).id());
+    closeDocs(all);
 }
 
 void MainWindow::activateDoc(unsigned id) {
@@ -542,31 +602,66 @@ void MainWindow::multiSelectDoc(unsigned id, bool range) {
         const std::size_t b = *ws_.indexOf(id);
         const std::size_t a = active ? ws_.indexOf(active->id()).value_or(b) : b;
         const std::size_t from = std::min(a, b), to = std::max(a, b);
-        for (std::size_t i = from; i <= to; ++i) sel.push_back(ws_.at(i).id());
+        for (std::size_t i = from; i <= to; ++i)
+            if (sidebar_.shows(ws_.at(i))) sel.push_back(ws_.at(i).id());
     } else {
         if (sel.empty() && active) sel.push_back(active->id());
         if (auto it = std::find(sel.begin(), sel.end(), id); it != sel.end()) sel.erase(it);
         else sel.push_back(id);
     }
-    if (sel.size() < 2) {
+    if (sel.empty()) endTempView();
+    else selectDocs(std::move(sel));
+}
+
+void MainWindow::selectDocs(std::vector<unsigned> sel) {
+    if (sel.empty()) return;
+    if (sel.size() == 1) {
         // One log left: shown on its own, as a normal selection
         endTempView();
-        if (sel.size() == 1) activateDoc(sel.front());
+        activateDoc(sel.front());
         return;
     }
     // Sidebar order, so the files keep the order (and colours) they have there
     std::sort(sel.begin(), sel.end(), [&](unsigned x, unsigned y) { return *ws_.indexOf(x) < *ws_.indexOf(y); });
+    const lv::LogDocument* active = ws_.active();
     if (active && std::find(sel.begin(), sel.end(), active->id()) == sel.end()) {
-        // The log with the caret was deselected: the caret moves to a selected one (only while a view is shown,
-        // otherwise the active log is always part of the selection)
-        const unsigned old = active->id();
-        ws_.activate(sel.front());
-        if (auto* o = ws_.find(old)) sidebar_.updateDoc(*o, false);
-        sidebar_.updateDoc(*ws_.active(), true);
-        sidebar_.selectDoc(sel.front());
+        // The log with the caret was deselected: the caret moves to a selected one
+        if (temp_) {
+            const unsigned old = active->id();
+            ws_.activate(sel.front());
+            if (auto* o = ws_.find(old)) sidebar_.updateDoc(*o, false);
+            sidebar_.updateDoc(*ws_.active(), true);
+            sidebar_.selectDoc(sel.front());
+        } else {
+            activateDoc(sel.front());   // the table shows the active log: a real switch, which keeps its position
+        }
     }
     tempDocs_ = std::move(sel);
     updateTempView();
+}
+
+std::vector<unsigned> MainWindow::shownDocs() const {
+    std::vector<unsigned> ids;
+    for (std::size_t i = 0; i < ws_.size(); ++i)
+        if (sidebar_.shows(ws_.at(i))) ids.push_back(ws_.at(i).id());
+    return ids;
+}
+
+void MainWindow::selectAllDocs() {
+    auto ids = shownDocs();
+    if (ids.empty()) MessageBeep(MB_OK);
+    else selectDocs(std::move(ids));
+}
+
+void MainWindow::invertDocs() {
+    auto ids = shownDocs();
+    std::erase_if(ids, [&](unsigned id) {
+        return temp_ ? std::find(tempDocs_.begin(), tempDocs_.end(), id) != tempDocs_.end()
+                     : ws_.active() && ws_.active()->id() == id;
+    });
+    // Everything was selected: there is always a log shown, so nothing to select instead
+    if (ids.empty()) MessageBeep(MB_OK);
+    else selectDocs(std::move(ids));
 }
 
 void MainWindow::updateTempView() {
@@ -766,7 +861,7 @@ void MainWindow::applyFilter(lv::FilterState f, std::optional<SidebarRef> select
     restore(snap, Keep::Selection);
     updateHeaderMarkers();
     rememberFilter(*d);
-    sidebar_.rebuild(ws_, select);
+    rebuildSidebar(select);
     syncToolbar();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -2213,6 +2308,13 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
         // Ctrl/Shift+click on a log selects several logs (NM_CLICK); the caret stays where it is
         if (sidebar_.building()) break;
         auto* nm = reinterpret_cast<NMTREEVIEWW*>(hdr);
+        if (nm->action == TVC_UNKNOWN && !nm->itemOld.hItem && !menuSelects_ && ws_.active() &&
+            !sidebar_.shows(*ws_.active())) {
+            // The filter hides the active log, so no item has the caret: the TreeView would give it to the
+            // first one as soon as it gets the focus, and that would switch the log
+            result = TRUE;
+            break;
+        }
         if (nm->action != TVC_BYMOUSE || (GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0)) break;
         if (auto r = sidebar_.refOf(nm->itemNew.hItem); r && r->kind == SidebarRef::Kind::Doc) result = TRUE;
         break;
@@ -2290,7 +2392,10 @@ void MainWindow::onSidebarNotify(NMHDR* hdr, LRESULT& result) {
     case TVN_KEYDOWN: {
         auto* kd = reinterpret_cast<NMTVKEYDOWN*>(hdr);
         if (kd->wVKey == VK_DELETE) {
-            if (auto r = sidebar_.selected()) {
+            auto r = sidebar_.selected();
+            // The filter may hide the log with the caret while others are selected
+            if (!r && temp_ && !tempDocs_.empty()) r = SidebarRef{SidebarRef::Kind::Doc, tempDocs_.front()};
+            if (r) {
                 pendingDelete_ = r;
                 PostMessageW(hwnd_, kMsgSidebarDelete, 0, 0);
             }
@@ -2462,7 +2567,7 @@ void MainWindow::renameTextRule(const SidebarRef& ref, std::wstring text) {
     if (pattern.empty()) {
         // An empty text rule would match everything; removing is Del
         MessageBeep(MB_OK);
-        sidebar_.rebuild(ws_, ref);
+        rebuildSidebar(ref);
         return;
     }
     editFilter(ref, [&](lv::FilterState& st) {
@@ -2497,7 +2602,16 @@ void MainWindow::deleteSidebarNode(const SidebarRef& ref) {
     case SidebarRef::Kind::Doc:
         if (temp_ && std::find(tempDocs_.begin(), tempDocs_.end(), ref.doc) != tempDocs_.end()) {
             // Del on one of several selected logs closes all of them, as in Explorer
-            for (unsigned id : std::vector<unsigned>(tempDocs_)) closeDoc(id);
+            const auto hidden = std::count_if(tempDocs_.begin(), tempDocs_.end(), [&](unsigned id) {
+                const auto* d = ws_.find(id);
+                return d && !sidebar_.shows(*d);
+            });
+            if (hidden) {
+                const std::wstring ask = L"The filter hides " + std::to_wstring(hidden) + L" of the " +
+                                         std::to_wstring(tempDocs_.size()) + L" selected logs. Close all of them?";
+                if (MessageBoxW(hwnd_, ask.c_str(), L"LogViewer", MB_ICONQUESTION | MB_YESNO) != IDYES) break;
+            }
+            closeDocs(std::vector<unsigned>(tempDocs_));
         } else {
             closeDoc(ref.doc);
         }
@@ -2688,7 +2802,7 @@ void MainWindow::splitDoc(unsigned id) {
         moveFile(id, d->files().size() - 1, std::nullopt, *i + 1, false);
     }
     activateDoc(id);
-    sidebar_.rebuild(ws_, SidebarRef{SidebarRef::Kind::Doc, id});
+    rebuildSidebar(SidebarRef{SidebarRef::Kind::Doc, id});
 }
 
 // ----------------------------------------------------- Drag and drop --
@@ -2884,7 +2998,7 @@ void MainWindow::dropCombine(const DragItem& item, const DropPlan& plan) {
     const int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
     if (cmd != CAnd && cmd != COr) {
-        sidebar_.rebuild(ws_);   // cancelled: clear the drop highlight
+        rebuildSidebar();   // cancelled: clear the drop highlight
         return;
     }
     const lv::Combine op = cmd == CAnd ? lv::Combine::And : lv::Combine::Or;
@@ -2920,7 +3034,7 @@ void MainWindow::dropCombine(const DragItem& item, const DropPlan& plan) {
     }
     if (!at) {
         MessageBeep(MB_OK);
-        sidebar_.rebuild(ws_);
+        rebuildSidebar();
         return;
     }
     applyFilter(std::move(f), SidebarRef{K::Rule, plan.doc, {}, *at});
@@ -2977,7 +3091,7 @@ void MainWindow::executeDrop(const DragItem& item, const DropPlan& plan) {
         }
         if (!at) {
             MessageBeep(MB_OK);
-            sidebar_.rebuild(ws_);
+            rebuildSidebar();
             return;
         }
         applyFilter(std::move(f), SidebarRef{K::Rule, plan.doc, {}, *at});
@@ -2992,14 +3106,14 @@ void MainWindow::executeDrop(const DragItem& item, const DropPlan& plan) {
         } else if (item.kind == DragItem::Kind::File && item.ref) {
             moveFile(item.ref->doc, item.ref->file, plan.doc, std::nullopt, plan.copy);
         } else if (auto* t = static_cast<Doc*>(ws_.find(plan.doc))) {
-            if (t->addFiles(item.files)) reloadDoc(*t);
+            if (t->addFiles(expandFolders(item.files))) reloadDoc(*t);
             recent_.touch(t->files(), lv::serializeFilterState(t->view().filter()));
             activateDoc(plan.doc);
             recentChanged(SidebarRef{K::Doc, plan.doc});
         }
         break;
     case DropPlan::Action::Reorder:
-        if (item.ref && ws_.move(item.ref->doc, plan.position)) sidebar_.rebuild(ws_, SidebarRef{K::Doc, item.ref->doc});
+        if (item.ref && ws_.move(item.ref->doc, plan.position)) rebuildSidebar(SidebarRef{K::Doc, item.ref->doc});
         break;
     case DropPlan::Action::SplitOff:
         if (item.ref) moveFile(item.ref->doc, item.ref->file, std::nullopt, plan.position, plan.copy);
@@ -3014,10 +3128,28 @@ void MainWindow::executeDrop(const DragItem& item, const DropPlan& plan) {
         for (std::size_t i = 0; i < ws_.size(); ++i)
             if (std::find(before.begin(), before.end(), ws_.at(i).id()) == before.end()) added.push_back(ws_.at(i).id());
         for (unsigned id : added) ws_.move(id, pos++);
-        if (!added.empty()) sidebar_.rebuild(ws_, SidebarRef{K::Doc, doc() ? doc()->id() : added.back()});
+        if (!added.empty()) rebuildSidebar(SidebarRef{K::Doc, doc() ? doc()->id() : added.back()});
         break;
     }
     }
+}
+
+void MainWindow::logsMenu(POINT pt) {
+    HMENU m = CreatePopupMenu();
+    const UINT any = ws_.empty() ? MF_GRAYED : 0;
+    const UINT several = shownDocs().size() > 1 ? 0 : MF_GRAYED;
+    AppendMenuW(m, MF_STRING, IDM_OPEN, L"Open log files…\tCtrl+O");
+    AppendMenuW(m, MF_STRING, IDM_OPEN_LOG_FOLDER, L"Open all logs of a folder…\tCtrl+Shift+O");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | any, IDM_FILTER_LOGS, L"Filter logs\tCtrl+Shift+F");
+    AppendMenuW(m, MF_STRING | several, IDM_SELECT_ALL, sidebar_.filtered() ? L"Select all shown logs\tCtrl+A" : L"Select all logs\tCtrl+A");
+    AppendMenuW(m, MF_STRING | several, IDM_INVERT_LOGS, L"Invert selection\tCtrl+I");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | any, IDM_CLOSE_ALL, L"Close all logs\tCtrl+Shift+W");
+    const int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
+    DestroyMenu(m);
+    if (cmd == IDM_SELECT_ALL) selectAllDocs();   // whatever has the focus
+    else if (cmd) SendMessageW(hwnd_, WM_COMMAND, static_cast<WPARAM>(cmd), 0);
 }
 
 void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
@@ -3031,27 +3163,26 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     auto ref = sidebar_.refOf(item);
 
     enum {
-        MOpen = 1, MToggle, MNegate, MCopy, MPasteAdd, MPasteAnd, MPasteOr, MNextAnd, MNextOr, MSwitchOp, MUngroup,
+        MToggle = 1, MNegate, MCopy, MPasteAdd, MPasteAnd, MPasteOr, MNextAnd, MNextOr, MSwitchOp, MUngroup,
         MRemove, MCopyAll, MClearAll, MAddFiles, MReload, MPause, MClearView, MShowAll, MClose, MSplit,
         MFileSplitOff, MFileRemove, MEditFind, MEditor, MFolder, MCopyPath, MCloseAll,
+        MLogFolder, MSelectAll, MInvert,
     };
-    HMENU m = CreatePopupMenu();
     if (!ref) {
-        AppendMenuW(m, MF_STRING, MOpen, L"Open log files…\tCtrl+O");
-        AppendMenuW(m, MF_STRING | (ws_.empty() ? MF_GRAYED : 0), MCloseAll, L"Close all logs\tCtrl+Shift+W");
-        int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
-        DestroyMenu(m);
-        if (cmd == MOpen) openFileDialog();
-        else if (cmd == MCloseAll) closeAllDocs();
+        logsMenu(pt);
         return;
     }
+    HMENU m = CreatePopupMenu();
     if (temp_ && ref->kind == SidebarRef::Kind::Doc &&
         std::find(tempDocs_.begin(), tempDocs_.end(), ref->doc) != tempDocs_.end()) {
         // One of several selected logs: the menu is about the combination, the selection stays
-        enum { TKeep = 1, TEnd, TCloseSel, TCloseAll };
+        enum { TKeep = 1, TEnd, TSelectAll, TInvert, TCloseSel, TCloseAll };
         const std::wstring n = std::to_wstring(tempDocs_.size());
         AppendMenuW(m, MF_STRING, TKeep, L"Keep as merged log");
         AppendMenuW(m, MF_STRING, TEnd, L"End combined view\tCtrl+W");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING, TSelectAll, sidebar_.filtered() ? L"Select all shown logs\tCtrl+A" : L"Select all logs\tCtrl+A");
+        AppendMenuW(m, MF_STRING, TInvert, L"Invert selection\tCtrl+I");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, TCloseSel, (L"Close the " + n + L" selected logs\tDel").c_str());
         AppendMenuW(m, MF_STRING, TCloseAll, L"Close all logs\tCtrl+Shift+W");
@@ -3060,12 +3191,16 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         switch (cmd) {
         case TKeep: keepTempView(); break;
         case TEnd: endTempView(); break;
+        case TSelectAll: selectAllDocs(); break;
+        case TInvert: invertDocs(); break;
         case TCloseSel: deleteSidebarNode(*ref); break;
         case TCloseAll: closeAllDocs(); break;
         }
         return;
     }
+    menuSelects_ = true;
     TreeView_SelectItem(tree, item); // activates the log
+    menuSelects_ = false;
     if (!isLogNode(*ref)) {
         enum { ROpen = 1, RAdd, RRemove, RRemoveMissing, RClear, RCopyFilter, RAddFilter, RCopyPath };
         if (ref->kind == SidebarRef::Kind::Recent) {
@@ -3132,6 +3267,7 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         AppendMenuW(m, MF_STRING, MClearAll, L"Clear all filters");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_STRING, MAddFiles, L"Add files to this log…");
+        AppendMenuW(m, MF_STRING, MLogFolder, L"Open all logs of this folder");
         AppendMenuW(m, MF_STRING, MEditor, merged ? L"Open in editor (current row's file)\tCtrl+E" : L"Open in editor\tCtrl+E");
         AppendMenuW(m, MF_STRING, MFolder, merged ? L"Show files in folder\tCtrl+Shift+E" : L"Show in folder\tCtrl+Shift+E");
         AppendMenuW(m, MF_STRING, MCopyPath, merged ? L"Copy file paths" : L"Copy file path");
@@ -3141,6 +3277,11 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
         AppendMenuW(m, MF_STRING, MClearView, L"Clear view\tCtrl+L");
         if (cleared()) AppendMenuW(m, MF_STRING, MShowAll, L"Show all\tCtrl+Shift+L");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        if (ws_.size() > 1) {
+            AppendMenuW(m, MF_STRING, MSelectAll, sidebar_.filtered() ? L"Select all shown logs\tCtrl+A" : L"Select all logs\tCtrl+A");
+            AppendMenuW(m, MF_STRING, MInvert, L"Invert selection\tCtrl+I");
+            AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        }
         AppendMenuW(m, MF_STRING, MClose, L"Close log\tCtrl+W");
         AppendMenuW(m, MF_STRING, MCloseAll, L"Close all logs\tCtrl+Shift+W");
     } else {
@@ -3219,6 +3360,14 @@ void MainWindow::sidebarMenu(POINT pt, bool fromKeyboard) {
     case MRemove: deleteSidebarNode(r); break;
     case MClearAll: editFilter(r, [](lv::FilterState& st) { st = lv::FilterState{}; return true; }); break;
     case MAddFiles: openFileDialog(Open::AddToActive); break;
+    case MLogFolder:
+        if (const auto* d = ws_.find(r.doc); d && !d->files().empty()) {
+            openFiles({d->files().front().parent_path()}, Open::Separate);
+            activateDoc(r.doc);   // its neighbours are added, the log itself stays shown
+        }
+        break;
+    case MSelectAll: selectAllDocs(); break;
+    case MInvert: invertDocs(); break;
     case MReload:
         if (doc()) reloadDoc(*doc());
         break;
@@ -3372,7 +3521,7 @@ void MainWindow::layout() {
     int x0 = 0;
     if (sidebarVisible_) {
         int sw = std::clamp(s(sidebarWidth96_), s(140), std::max(s(140), static_cast<int>(rc.right) - s(400)));
-        int cap = s(30);
+        int cap = s(touchMode_ ? 42 : 30);
         sideCapRc_ = {0, top, sw, top + cap};
         MoveWindow(sidebar_.hwnd(), 0, top + cap, sw, std::max(0, h - cap), TRUE);
         if (!IsWindowVisible(sidebar_.hwnd())) ShowWindow(sidebar_.hwnd(), SW_SHOWNA);
@@ -3387,6 +3536,7 @@ void MainWindow::layout() {
         sideSplitRc_ = {};
         if (IsWindowVisible(sidebar_.hwnd())) ShowWindow(sidebar_.hwnd(), SW_HIDE);
     }
+    layoutSidebarCaption();
     const int width = std::max(0, static_cast<int>(rc.right) - x0);
 
     if (detailDocked() && detailMax_) {
@@ -3414,6 +3564,98 @@ void MainWindow::setSidebarVisible(bool v) {
     else if (GetFocus() == sidebar_.hwnd()) SetFocus(list_);
 }
 
+void MainWindow::rebuildSidebar(const std::optional<SidebarRef>& prefer) {
+    sidebar_.rebuild(ws_, prefer);
+    layoutSidebarCaption();
+}
+
+std::wstring MainWindow::sidebarCaption() const {
+    std::wstring cap = L"OPEN LOGS";
+    const std::size_t shown = shownDocs().size();
+    if (shown != ws_.size()) cap += L" (" + std::to_wstring(shown) + L" / " + std::to_wstring(ws_.size()) + L")";
+    else if (shown > 1) cap += L" (" + std::to_wstring(shown) + L")";
+    return cap;
+}
+
+void MainWindow::layoutSidebarCaption() {
+    if (!logFilterEdit_) return;
+    std::erase_if(chips_, [](const Chip& c) { return c.kind == ChipKind::LogFilterClear; });
+    const bool filtering = GetWindowTextLengthW(logFilterEdit_) > 0;
+    // Nothing to filter with a single log; the field stays while it has the focus or a text
+    const bool show = sidebarVisible_ && (ws_.size() > 1 || filtering || GetFocus() == logFilterEdit_);
+    sideLabelRc_ = {sideCapRc_.left + s(12), sideCapRc_.top, sideCapRc_.right - s(36), sideCapRc_.bottom};
+    if (!show) {
+        if (GetFocus() == logFilterEdit_) SetFocus(list_);
+        ShowWindow(logFilterEdit_, SW_HIDE);
+    } else {
+        HDC dc = GetDC(hwnd_);
+        auto old = SelectObject(dc, fonts_.uiSmallBold);
+        const std::wstring cap = sidebarCaption();
+        SIZE sz{};
+        GetTextExtentPoint32W(dc, cap.c_str(), static_cast<int>(cap.size()), &sz);
+        SelectObject(dc, old);
+        ReleaseDC(hwnd_, dc);
+        const int eh = s(touchMode_ ? 32 : 22);
+        const int y = sideCapRc_.top + (sideCapRc_.bottom - sideCapRc_.top - eh) / 2;
+        int right = sideLabelRc_.right;
+        if (filtering) {
+            const int cw = s(touchMode_ ? 32 : 20);
+            chips_.push_back({{right - cw, y, right, y + eh}, ChipKind::LogFilterClear, 0});
+            right -= cw + s(2);
+        }
+        int left = sideLabelRc_.left + sz.cx + s(8);
+        if (right - left < s(70)) left = sideCapRc_.left + s(6);   // narrow sidebar: the field instead of the label
+        sideLabelRc_.right = std::max<LONG>(sideLabelRc_.left, left - s(4));
+        SetWindowPos(logFilterEdit_, nullptr, left, y, std::max(0, right - left), eh,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    InvalidateRect(hwnd_, &sideCapRc_, FALSE);
+}
+
+void MainWindow::focusLogFilter() {
+    if (!sidebarVisible_) setSidebarVisible(true);
+    if (ws_.empty()) return;
+    ShowWindow(logFilterEdit_, SW_SHOWNA);
+    SetFocus(logFilterEdit_);
+    SendMessageW(logFilterEdit_, EM_SETSEL, 0, -1);
+    layoutSidebarCaption();
+}
+
+void MainWindow::onLogFilterChanged() {
+    std::wstring t(static_cast<std::size_t>(GetWindowTextLengthW(logFilterEdit_)) + 1, L'\0');
+    t.resize(static_cast<std::size_t>(GetWindowTextW(logFilterEdit_, t.data(), static_cast<int>(t.size()))));
+    sidebar_.setNameFilter(lv::NameFilter(narrow(t)));
+    logFilterMiss_ = !ws_.empty() && shownDocs().empty();
+    rebuildSidebar();
+    InvalidateRect(logFilterEdit_, nullptr, TRUE);
+}
+
+LRESULT CALLBACK MainWindow::logFilterProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref) {
+    auto* self = reinterpret_cast<MainWindow*>(ref);
+    switch (m) {
+    case WM_KEYDOWN:
+        if (w == VK_RETURN || w == VK_DOWN) {
+            // To the tree: the active log if the filter shows it, otherwise the first match
+            const auto shown = self->shownDocs();
+            if (shown.empty()) return 0;
+            if (!self->temp_ && !(self->ws_.active() && self->sidebar_.shows(*self->ws_.active())))
+                self->activateDoc(shown.front());
+            SetFocus(self->sidebar_.hwnd());
+            return 0;
+        }
+        break;
+    case WM_CHAR:
+        if (w == L'\r' || w == 0x1B) return 0;   // handled as keys; the edit control would beep
+        break;
+    case WM_NCDESTROY:
+        RemoveWindowSubclass(h, logFilterProc, id);
+        break;
+    default:
+        break;
+    }
+    return DefSubclassProc(h, m, w, l);
+}
+
 void MainWindow::paintSidebarCaption(HDC dc) {
     if (!sidebarVisible_) return;
     theme::fillRect(dc, sideCapRc_, theme::pal().bg);
@@ -3422,19 +3664,18 @@ void MainWindow::paintSidebarCaption(HDC dc) {
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, fonts_.uiSmallBold);
     SetTextColor(dc, theme::pal().text2);
-    RECT t{sideCapRc_.left + s(12), sideCapRc_.top, sideCapRc_.right - s(36), sideCapRc_.bottom};
-    std::wstring cap = L"OPEN LOGS";
-    if (ws_.size() > 1) cap += L" (" + std::to_wstring(ws_.size()) + L")";
-    DrawTextW(dc, cap.c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+    RECT t = sideLabelRc_;
+    DrawTextW(dc, sidebarCaption().c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     for (std::size_t i = 0; i < chips_.size(); ++i) {
         const Chip& c = chips_[i];
-        if (c.kind != ChipKind::Sidebar || c.index != 1) continue;
+        const bool clear = c.kind == ChipKind::LogFilterClear;
+        if (!clear && (c.kind != ChipKind::Sidebar || c.index != 1)) continue;
         const bool hot = static_cast<int>(i) == hotChip_;
         theme::fillRound(dc, c.rc, hot ? theme::pal().hoverStrong : theme::pal().bg, hot ? theme::pal().border : theme::pal().bg, s(6));
         SelectObject(dc, fonts_.uiBold);
         SetTextColor(dc, theme::pal().text2);
         RECT r = c.rc;
-        DrawTextW(dc, L"\u00AB", -1, &r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        DrawTextW(dc, clear ? L"\u00D7" : L"\u00AB", -1, &r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
     }
     theme::fillRect(dc, sideSplitRc_, theme::pal().border);
 }
@@ -3515,9 +3756,24 @@ void MainWindow::layoutChips(HDC dc) {
         }
         if (model_->multiFile()) {
             x -= s(6);
-            for (int i = static_cast<int>(model_->sourceCount()) - 1; i >= 0; --i) {
-                std::wstring t = widen(model_->source(static_cast<std::uint16_t>(i)).tag);
-                int w = textW(fonts_.uiSmallBold, t) + s(18);
+            // As many as fit beside the title; the rest behind "+95", which opens the value filter of the file column
+            const int count = static_cast<int>(model_->sourceCount());
+            const int room = x - rc.right * 2 / 5;
+            const int moreW = textW(fonts_.uiSmallBold, moreSources(count)) + s(18);
+            std::vector<int> widths;
+            int used = 0;
+            for (int i = 0; i < count; ++i) {
+                const int w = textW(fonts_.uiSmallBold, widen(model_->source(static_cast<std::uint16_t>(i)).tag)) + s(18);
+                if (used + w + (i + 1 < count ? moreW + s(6) : 0) > room) break;
+                widths.push_back(w);
+                used += w + s(6);
+            }
+            if (const int rest = count - static_cast<int>(widths.size())) {
+                chips_.push_back({{x - moreW, by, x, by + bh}, ChipKind::Source, -rest});
+                x -= moreW + s(6);
+            }
+            for (int i = static_cast<int>(widths.size()) - 1; i >= 0; --i) {
+                const int w = widths[static_cast<std::size_t>(i)];
                 chips_.push_back({{x - w, by, x, by + bh}, ChipKind::Source, i});
                 x -= w + s(6);
             }
@@ -3547,11 +3803,14 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             sub += L"  |  " + widen(model_->firstTimeText()) + L" \u2013 " + widen(model_->lastTimeText());
         sub += L"  |  " + std::to_wstring(model_->pool(FilterColumn::Thread).size()) + L" threads";
         std::wstring enc;
+        std::vector<std::wstring> encodings;   // each once: a hundred files have the same one
         for (std::uint16_t i = 0; i < model_->sourceCount(); ++i) {
             auto& src = model_->source(i);
-            if (!enc.empty()) enc += L", ";
-            enc += src.encoding ? widen(lv::encodingName(*src.encoding)) : L"?";
-            if (!src.error.empty()) enc += L" (" + widen(src.tag) + L": " + widen(src.error) + L")";
+            std::wstring one = src.encoding ? widen(lv::encodingName(*src.encoding)) : L"?";
+            if (!src.error.empty()) one += L" (" + widen(src.tag) + L": " + widen(src.error) + L")";
+            if (std::find(encodings.begin(), encodings.end(), one) != encodings.end()) continue;
+            enc += (enc.empty() ? L"" : L", ") + one;
+            encodings.push_back(std::move(one));
         }
         sub += L"  |  " + enc;
         if (doc()->loadMs) {
@@ -3632,7 +3891,8 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
 
     for (std::size_t i = 0; i < chips_.size(); ++i) {
         const Chip& c = chips_[i];
-        if (c.kind == ChipKind::Sidebar && c.index == 1) continue; // in paintSidebarCaption
+        if ((c.kind == ChipKind::Sidebar && c.index == 1) || c.kind == ChipKind::LogFilterClear)
+            continue; // in paintSidebarCaption
         const bool hot = static_cast<int>(i) == hotChip_;
         std::wstring text;
         COLORREF fg = theme::pal().text2, bg = theme::pal().card, br = theme::pal().border;
@@ -3655,6 +3915,11 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             break;
         }
         case ChipKind::Source: {
+            if (c.index < 0) {
+                text = moreSources(-c.index);
+                font = fonts_.uiSmallBold;
+                break;
+            }
             auto& src = model_->source(static_cast<std::uint16_t>(c.index));
             text = widen(src.tag);
             font = fonts_.uiSmallBold;
@@ -3701,6 +3966,7 @@ void MainWindow::paintTop(HDC dc, const RECT& client) {
             if (on) { fg = theme::pal().accent; bg = theme::pal().accentLight; br = theme::pal().accent; }
             break;
         }
+        case ChipKind::LogFilterClear: break;
         case ChipKind::FindSave: text = L"\U0001F4BE"; break;
         case ChipKind::FindClone: text = L"\u29C9"; break;
         case ChipKind::FindPrev: text = L"\u25B2"; break;
@@ -3728,6 +3994,7 @@ int MainWindow::chipAt(POINT p) const {
 
 void MainWindow::onChip(const Chip& c) {
     if (!view_ && c.kind != ChipKind::Open && c.kind != ChipKind::Sidebar && c.kind != ChipKind::Update &&
+        c.kind != ChipKind::LogFilterClear &&
         c.kind < ChipKind::FindCase)
         return;
     switch (c.kind) {
@@ -3739,6 +4006,14 @@ void MainWindow::onChip(const Chip& c) {
         break;
     }
     case ChipKind::Source: {
+        if (c.index < 0) {
+            for (std::size_t i = 0; i < listColumns_.size(); ++i)
+                if (lv::filterColumnOf(listColumns_[i]) == FilterColumn::Source) {
+                    openFilterPopup(static_cast<int>(i));
+                    break;
+                }
+            break;
+        }
         auto f = view_->filter();
         const auto& tag = model_->source(static_cast<std::uint16_t>(c.index)).tag;
         f.setHidden(FilterColumn::Source, tag, !f.hidden(FilterColumn::Source, tag));
@@ -3754,6 +4029,10 @@ void MainWindow::onChip(const Chip& c) {
     }
     case ChipKind::Sidebar: setSidebarVisible(!sidebarVisible_); break;
     case ChipKind::Update: updater::showDialog(hwnd_); break;
+    case ChipKind::LogFilterClear:
+        SetWindowTextW(logFilterEdit_, L"");
+        SetFocus(logFilterEdit_);
+        break;
     case ChipKind::FindCase:
     case ChipKind::FindWord:
     case ChipKind::FindRegex:
@@ -3781,6 +4060,7 @@ void MainWindow::setTheme(theme::Mode mode) {
 void MainWindow::applyTheme() {
     theme::applyTitleBar(hwnd_);
     theme::applyEdit(findEdit_);
+    theme::applyEdit(logFilterEdit_);
     theme::applyListView(list_, L"Explorer");
     sidebar_.applyTheme();
     if (touchMode_) sidebar_.setTouch(true);   // check boxes in the new colours
@@ -3985,6 +4265,7 @@ void MainWindow::onDpiChanged(UINT dpi, const RECT* suggested) {
     zoomFonts_.create(zoomDpi());
     SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(zoomFonts_.ui.get()), TRUE);
     SendMessageW(findEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
+    SendMessageW(logFilterEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), TRUE);
     detail_.applyFonts();
     sidebar_.setFont(fonts_.ui);
     if (touchMode_) sidebar_.setTouch(true);   // check boxes for the new DPI
@@ -4368,6 +4649,36 @@ void MainWindow::copySelection(bool invertHeader, bool table) {
     setClipboard(hwnd_, widen(text));
 }
 
+void MainWindow::openLogFolderDialog() {
+    std::filesystem::path folder;
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
+    FILEOPENDIALOGOPTIONS opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dlg->SetTitle(L"Open all logs of a folder (each opens as its own log)");
+    if (doc() && !doc()->files().empty()) {
+        // Start where the current log is
+        IShellItem* start = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(doc()->files().front().parent_path().c_str(), nullptr,
+                                                  IID_PPV_ARGS(&start)))) {
+            dlg->SetFolder(start);
+            start->Release();
+        }
+    }
+    IShellItem* item = nullptr;
+    if (SUCCEEDED(dlg->Show(hwnd_)) && SUCCEEDED(dlg->GetResult(&item))) {
+        wchar_t* name = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &name))) {
+            folder = name;
+            CoTaskMemFree(name);
+        }
+        item->Release();
+    }
+    dlg->Release();
+    if (!folder.empty()) openFiles({folder}, Open::Separate);
+}
+
 void MainWindow::openFileDialog(Open mode) {
     std::wstring buf(65536, L'\0');
     OPENFILENAMEW ofn{sizeof(ofn)};
@@ -4613,6 +4924,24 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 SendMessageW(findTips_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
             }
         }
+        // Filter of the open logs, in the caption of the sidebar
+        logFilterEdit_ = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 0, 0,
+                                         hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdLogFilter)),
+                                         GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(logFilterEdit_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.ui.get()), FALSE);
+        SendMessageW(logFilterEdit_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Filter logs"));
+        SetWindowSubclass(logFilterEdit_, logFilterProc, 0, reinterpret_cast<DWORD_PTR>(this));
+        {
+            TTTOOLINFOW ti{};
+            ti.cbSize = sizeof(ti);
+            ti.uFlags = TTF_SUBCLASS | TTF_IDISHWND;
+            ti.hwnd = hwnd_;
+            ti.uId = reinterpret_cast<UINT_PTR>(logFilterEdit_);
+            ti.lpszText = const_cast<LPWSTR>(
+                L"Show only the logs with this in their name, e.g. a process id (Ctrl+Shift+F). "
+                L"Space: and, |: or");
+            SendMessageW(findTips_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+        }
         toolbar_.create(hwnd_, kIdToolbar, fonts_.ui, toolbarLabels_);
         createList();
         sidebar_.create(hwnd_, kIdSidebar, fonts_.ui);
@@ -4648,7 +4977,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             dnd::registerTarget(sidebar_.hwnd(), std::move(cb));
         }
         loadRecent();
-        sidebar_.rebuild(ws_); // show the history even before the first load
+        rebuildSidebar(); // show the history even before the first load
         if (HMENU sys = GetSystemMenu(hwnd_, FALSE)) {
             AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
             themeMenu_ = CreatePopupMenu();
@@ -4783,7 +5112,8 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         break;
     }
     case WM_CTLCOLOREDIT:
-        if (reinterpret_cast<HWND>(l) == findEdit_ && !findError_.empty()) {
+        if ((reinterpret_cast<HWND>(l) == findEdit_ && !findError_.empty()) ||
+            (reinterpret_cast<HWND>(l) == logFilterEdit_ && logFilterMiss_)) {
             HDC dc = reinterpret_cast<HDC>(w);
             if (theme::isDark()) SetTextColor(dc, theme::pal().text1);
             SetBkColor(dc, theme::pal().errorBg);
@@ -4835,8 +5165,15 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             SetTimer(hwnd_, kTimerFind, 150, nullptr);
             return 0;
         }
+        if (LOWORD(w) == kIdLogFilter && l) {
+            if (HIWORD(w) == EN_CHANGE) onLogFilterChanged();
+            return 0;
+        }
         switch (LOWORD(w)) {
         case IDM_FIND: showFind(); return 0;
+        case IDM_OPEN_LOG_FOLDER: openLogFolderDialog(); return 0;
+        case IDM_FILTER_LOGS: focusLogFilter(); return 0;
+        case IDM_INVERT_LOGS: invertDocs(); return 0;
         case IDM_FIND_NEXT: findNext(true); return 0;
         case IDM_FIND_PREV: findNext(false); return 0;
         case IDM_FIND_SAVE: saveFindAsFilter(); return 0;
@@ -4850,6 +5187,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             HWND focus = GetFocus();
             if (isEdit(focus)) SendMessageW(focus, EM_SETSEL, 0, -1);
             else if (focus == list_) selectAll();
+            else if (focus == sidebar_.hwnd()) selectAllDocs();
             else if (focus == detail_.body()) detail_.selectAll();
             return 0;
         }
@@ -4925,13 +5263,21 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         case IDM_NEXT:
         case IDM_PREV:
             if (ws_.size() > 1 && ws_.active()) {
+                // Through the logs the filter of the sidebar shows
                 std::size_t i = *ws_.indexOf(ws_.active()->id());
-                std::size_t n = ws_.size();
-                activateDoc(ws_.at(LOWORD(w) == IDM_NEXT ? (i + 1) % n : (i + n - 1) % n).id());
+                const std::size_t n = ws_.size();
+                for (std::size_t step = 0; step < n; ++step) {
+                    i = LOWORD(w) == IDM_NEXT ? (i + 1) % n : (i + n - 1) % n;
+                    if (sidebar_.shows(ws_.at(i))) break;
+                }
+                activateDoc(ws_.at(i).id());
             }
             return 0;
         case IDM_ESCAPE:
             if (GetFocus() == detail_.body() && detail_.hasSelection()) detail_.clearSelection();
+            else if (GetFocus() == logFilterEdit_ && GetWindowTextLengthW(logFilterEdit_) > 0)
+                SetWindowTextW(logFilterEdit_, L"");
+            else if (GetFocus() == logFilterEdit_) SetFocus(sidebar_.hwnd());
             else if (GetFocus() == findEdit_ || (findVisible_ && !detailOpen_ && GetFocus() == list_)) hideFind();
             // Undocked details (e.g. on the second screen) stay open on Esc in the table; Esc in them closes them
             else if (detailDocked() || (detailOpen_ && GetFocus() == detail_.body())) closeDetail();
@@ -4999,6 +5345,14 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             // lParam == -1: via keyboard (Shift+F10, menu key)
             sidebarMenu({GET_X_LPARAM(l), GET_Y_LPARAM(l)}, l == -1);
             return 0;
+        }
+        if (reinterpret_cast<HWND>(w) == hwnd_ && l != -1) {
+            POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            ScreenToClient(hwnd_, &p);
+            if (PtInRect(&sideCapRc_, p)) {
+                logsMenu({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+                return 0;
+            }
         }
         break;
     case WM_SETCURSOR:

@@ -188,6 +188,7 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
     HTREEITEM activeItem = nullptr;
     for (std::size_t i = 0; i < ws.size(); ++i) {
         const auto& d = ws.at(i);
+        if (!shows(d)) continue;
         SidebarRef dref;
         dref.doc = d.id();
         HTREEITEM hd = insert(TVI_ROOT, docLabel(d), dref, kNoCheck, &d == active);

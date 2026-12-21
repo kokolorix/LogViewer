@@ -82,6 +82,7 @@
     <ClCompile Include="..\src\core\EfConnector.cpp" />
     <ClCompile Include="..\src\core\Filter.cpp" />
     <ClCompile Include="..\src\core\Document.cpp" />
+    <ClCompile Include="..\src\core\LogNames.cpp" />
     <ClCompile Include="..\src\core\RecentFiles.cpp" />
     <ClCompile Include="..\src\core\Json.cpp" />
     <ClCompile Include="..\src\core\GitHubRelease.cpp" />
@@ -100,6 +101,7 @@
     <ClInclude Include="..\src\core\EfConnector.h" />
     <ClInclude Include="..\src\core\Filter.h" />
     <ClInclude Include="..\src\core\Document.h" />
+    <ClInclude Include="..\src\core\LogNames.h" />
     <ClInclude Include="..\src\core\RecentFiles.h" />
     <ClInclude Include="..\src\core\Json.h" />
     <ClInclude Include="..\src\core\GitHubRelease.h" />

@@ -11,7 +11,29 @@ namespace lv {
 
 unsigned LogDocument::nextId_ = 1;
 
+namespace {
+
+/**
+ * Different names in the same folder: different files, without asking the file system.
+ *
+ * Opening, selecting and listing logs compares each file with each other one; with a
+ * hundred logs of one folder that is thousands of calls of equivalent(), which opens
+ * both files. Unsure cases return false: '~' may be a short (8.3) name, and
+ * non-ASCII letters may differ only in case.
+ */
+bool surelyDifferent(const std::filesystem::path& a, const std::filesystem::path& b) {
+    if (!a.is_absolute() || !b.is_absolute() || a.parent_path() != b.parent_path()) return false;
+    const auto na = a.filename().native(), nb = b.filename().native();
+    auto unsure = [](auto c) { return c == '~' || c < 0 || c > 127; };
+    if (std::any_of(na.begin(), na.end(), unsure) || std::any_of(nb.begin(), nb.end(), unsure)) return false;
+    auto lower = [](auto c) { return c >= 'A' && c <= 'Z' ? static_cast<decltype(c)>(c + ('a' - 'A')) : c; };
+    return !std::equal(na.begin(), na.end(), nb.begin(), nb.end(), [&](auto x, auto y) { return lower(x) == lower(y); });
+}
+
+} // namespace
+
 bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
+    if (surelyDifferent(a, b)) return false;
     std::error_code ec;
     if (std::filesystem::equivalent(a, b, ec)) return true;
     if (ec) {
@@ -34,13 +56,16 @@ LogDocument::LogDocument(std::vector<std::filesystem::path> files, std::optional
     view_->setSort(sort ? *sort : defaultSort(files_.size()));
 }
 
-std::string LogDocument::title() const {
+std::string titleOf(const std::vector<std::filesystem::path>& files) {
+    constexpr std::size_t kAllNamed = 4;   // up to here every file is named
+    const std::size_t named = files.size() > kAllNamed ? 1 : files.size();
     std::string t;
-    for (const auto& f : files_) {
+    for (std::size_t i = 0; i < named; ++i) {
         if (!t.empty()) t += " + ";
-        auto u8 = f.filename().u8string();
+        auto u8 = files[i].filename().u8string();
         t.append(u8.begin(), u8.end());
     }
+    if (named < files.size()) t += " + " + std::to_string(files.size() - named) + " more";
     return t;
 }
 
