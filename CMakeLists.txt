@@ -31,6 +31,7 @@ add_library(lvcore STATIC
     src/core/EfConnector.cpp
     src/core/Filter.cpp
     src/core/Document.cpp
+    src/core/LogNames.cpp
     src/core/RecentFiles.cpp
     src/core/Json.cpp
     src/core/GitHubRelease.cpp

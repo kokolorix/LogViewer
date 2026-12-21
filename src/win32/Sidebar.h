@@ -27,11 +27,13 @@
 #include "Theme.h"
 #include "Util.h"
 #include "core/Document.h"
+#include "core/LogNames.h"
 #include "core/RecentFiles.h"
 
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace lvw {
@@ -103,6 +105,12 @@ public:
     /// @brief History for the section "Recent"; @p missing[i]: file(s) of entry i not found (grey).
     void setRecent(const lv::RecentFiles* recent, std::vector<char> missing);
 
+    /// @brief Filter of the open logs (field in the caption); takes effect with the next rebuild().
+    void setNameFilter(lv::NameFilter f) { nameFilter_ = std::move(f); }
+    bool filtered() const { return !nameFilter_.empty(); }   ///< Is there a filter?
+    /// @brief Does the filter show this log? Hidden logs stay open, they only have no item.
+    bool shows(const lv::LogDocument& d) const { return nameFilter_.matches(d.files()); }
+
     /**
      * @brief Rebuilds completely (logs opened/closed, filters changed).
      *
@@ -117,7 +125,8 @@ public:
      * @brief Marks the logs of a temporary combined view as selected (Ctrl+click, Shift+click).
      *
      * The TreeView knows only one selected item (the caret); the others are
-     * drawn selected by setting TVIS_SELECTED on them. Kept across rebuild().
+     * drawn selected by setting TVIS_SELECTED on them. The caret itself is not
+     * marked if it is not in the list. Kept across rebuild().
      * An empty list ends the marking.
      */
     void setMulti(std::vector<unsigned> ids);
@@ -180,6 +189,7 @@ private:
     std::unordered_map<unsigned, HTREEITEM> docItems_;
     std::set<unsigned> collapsed_;
     std::vector<unsigned> multi_;   ///< See setMulti().
+    lv::NameFilter nameFilter_;     ///< See setNameFilter().
     const lv::RecentFiles* recent_ = nullptr;
     std::vector<char> recentMissing_;
     bool recentCollapsed_ = false;

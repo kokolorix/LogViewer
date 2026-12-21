@@ -25,6 +25,14 @@
 namespace lv {
 
 /**
+ * @brief Display text for the files of a log: "a.log", "a.log + b.log" (UTF-8).
+ *
+ * From five files on only the first by name: "a.log + 97 more". Selecting all
+ * logs of a folder would otherwise give a title of several thousand characters.
+ */
+std::string titleOf(const std::vector<std::filesystem::path>& files);
+
+/**
  * @brief Where the table stood: entry indices instead of rows.
  *
  * Rows change with every sort, filter and tailed entry; entry indices do not
@@ -69,8 +77,8 @@ public:
     unsigned id() const { return id_; }
     const std::vector<std::filesystem::path>& files() const { return files_; }  ///< The files, absolute.
     std::optional<Encoding> forcedEncoding() const { return forced_; }           ///< Encoding override, if any.
-    /// @brief "a.log" or "a.log + b.log" (UTF-8).
-    std::string title() const;
+    /// @brief "a.log", "a.log + b.log" or "a.log + 97 more" (UTF-8), see titleOf().
+    std::string title() const { return titleOf(files_); }
 
     /**
      * @brief Adds files (duplicates are ignored).
@@ -214,6 +222,11 @@ public:
      * @return @c false if the id is unknown.
      */
     bool move(unsigned id, std::size_t index);
+    /**
+     * @brief Sorts the logs by title in naturalLess() order; equal titles keep their order, the active log stays active.
+     * @return @c true if the order changed.
+     */
+    bool sortByTitle(bool descending);
     /// @brief Makes a log active; @c false if the id is unknown.
     bool activate(unsigned id);
     /// @brief Ctrl+Tab / Ctrl+Shift+Tab: moves the active log by @p delta, cyclically.
@@ -229,7 +242,9 @@ private:
  *
  * Uses @c std::filesystem::equivalent, so different spellings, case and
  * links match; for files that do not exist (yet) the normalised absolute
- * paths are compared.
+ * paths are compared. Two different names in the same folder count as
+ * different files without asking the file system (a link beside its target
+ * is a log of its own): with many open logs that comparison is the usual one.
  */
 bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b);
 

@@ -188,6 +188,7 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
     HTREEITEM activeItem = nullptr;
     for (std::size_t i = 0; i < ws.size(); ++i) {
         const auto& d = ws.at(i);
+        if (!shows(d)) continue;
         SidebarRef dref;
         dref.doc = d.id();
         HTREEITEM hd = insert(TVI_ROOT, docLabel(d), dref, kNoCheck, &d == active);
@@ -344,7 +345,7 @@ void Sidebar::applyMulti() {
     HTREEITEM caret = TreeView_GetSelection(tree_);
     const bool wasBuilding = std::exchange(building_, true);
     for (const auto& [id, item] : docItems_) {
-        const bool on = item == caret || std::find(multi_.begin(), multi_.end(), id) != multi_.end();
+        const bool on = multi_.empty() ? item == caret : std::find(multi_.begin(), multi_.end(), id) != multi_.end();
         if (((TreeView_GetItemState(tree_, item, TVIS_SELECTED) & TVIS_SELECTED) != 0) != on)
             TreeView_SetItemState(tree_, item, on ? TVIS_SELECTED : 0, TVIS_SELECTED);
     }

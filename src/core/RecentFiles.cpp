@@ -5,7 +5,7 @@
 
 #include "RecentFiles.h"
 
-#include "Document.h" // sameFile
+#include "Document.h" // sameFile, titleOf
 
 #include <algorithm>
 
@@ -176,13 +176,6 @@ void RecentFiles::deserializeFilters(std::string_view text) {
     });
 }
 
-std::string RecentFiles::label(const Entry& e) {
-    std::string t;
-    for (const auto& f : e) {
-        if (!t.empty()) t += " + ";
-        t += toUtf8(f.filename());
-    }
-    return t;
-}
+std::string RecentFiles::label(const Entry& e) { return titleOf(e); }
 
 } // namespace lv

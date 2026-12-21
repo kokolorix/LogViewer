@@ -142,7 +142,7 @@ legt einen Entwurf an, den der Updater erst nach dem Veröffentlichen auf GitHub
 LogViewer.exe [-n|--new] [-e utf-8|1252|utf-16le] [-m|--merge] [datei1.log datei2.log ...] [--log "a.log|b.log" ...]
 ```
 
-Jede Datei öffnet als eigenes Log in der Seitenleiste; mit `-m` werden alle Dateien zu einem Log zusammengeführt (nach Zeit sortiert),
+Jede Datei öffnet als eigenes Log in der Seitenleiste, ein Ordner steht für alle seine Logs; mit `-m` werden alle Dateien zu einem Log zusammengeführt (nach Zeit sortiert),
 `--log` führt die durch `|` getrennten Dateien zu einem Log zusammen.
 
 Läuft LogViewer schon, öffnen sich die Dateien im zuletzt benutzten Fenster, das in den Vordergrund kommt; der neue Prozess
@@ -171,6 +171,9 @@ eigenes Fenster, ohne Dateien startet ohnehin ein neues. `-e` gilt dabei nur fü
 | Live/Pause (Strg+P) | Tabelle einfrieren, neue Einträge sammeln |
 | Ansicht leeren (Strg+L) | Blendet alle bisherigen Einträge aus, die Datei bleibt unverändert; neue Einträge erscheinen weiter. Praktisch, um einen einzelnen Vorgang nachzuvollziehen. **Show all** (Strg+Umschalt+L) oder Reload zeigt wieder alles. Der Zähler zeigt „(N cleared)“ |
 | F5, Strg+O, Drag & Drop | aktives Log neu laden, öffnen (jede Datei als eigenes Log) |
+| Strg+Umschalt+O, Pfeil neben „Open“, Rechtsklick in der Seitenleiste | alle Logs eines Ordners öffnen, jedes als eigenes Log (siehe unten) |
+| Strg+Umschalt+F, Feld im Kopf der Seitenleiste | offene Logs nach Namen filtern, z. B. nach Prozess-Id (siehe unten) |
+| Strg+A / Strg+I (Strg+A: Fokus in der Seitenleiste) | alle Logs selektieren / Selektion der Logs umkehren |
 | Drag & Drop mit Strg, Kontextmenü „Add files to this log…" | Dateien in das aktive Log einmischen |
 | „Sidebar“ in der Werkzeugleiste, « in der Seitenleiste, Strg+B | Seitenleiste ein-/ausklappen |
 | Klick auf ein Log, Strg+Tab / Strg+Umschalt+Tab | zwischen offenen Logs wechseln |
@@ -189,11 +192,11 @@ Mit dem Finger verhalten sich Tabelle, Seitenleiste und Detailbereich wie Touch-
 | Doppeltippen | Quelle im Editor öffnen | Filter bearbeiten | Callstack-Frame öffnen |
 | Halten (~0,6 s), loslassen | Kontextmenü | Kontextmenü | Kontextmenü |
 | Wischen | scrollen mit Nachlauf (fast senkrechtes Wischen rastet auf die Senkrechte ein) | scrollen | scrollen |
-| Kurz ruhen (~0,3 s), dann ziehen | Selektion aufziehen (am Rand scrollt es mit) | – | – |
+| Kurz ruhen (~0,3 s), dann ziehen | Selektion aufziehen (am Rand scrollt es mit) | Logs selektieren (am Rand scrollt es mit) | – |
 | Zwei Finger auseinander/zusammen | Zoom | Zoom | Zoom |
 
 Die Splitter neben Seitenleiste und Detailbereich lassen sich mit dem Finger auch etwas daneben greifen. Ein Finger zieht
-in der Seitenleiste nichts per Drag & Drop (er scrollt); dieselben Aktionen gibt es im Kontextmenü. Rechtsklick bzw.
+in der Seitenleiste nichts per Drag & Drop (er scrollt oder selektiert); dieselben Aktionen gibt es im Kontextmenü. Rechtsklick bzw.
 Halten auf einen Spaltenkopf öffnet dessen Wertefilter, das kleine ▼ muss man nicht treffen.
 
 Im Spaltenkopf: Tippen sortiert (auf ▼: Wertefilter), Halten öffnet den Wertefilter, Wischen scrollt die Tabelle seitlich,
@@ -230,6 +233,15 @@ Unter jedem Log stehen bei zusammengeführten Logs zuerst die Dateien (in ihrer 
 | Strg+V | Filter aus der Zwischenablage zum Log hinzufügen – auch in ein anderes Log |
 | Rechtsklick | Negieren (NOT), „Paste and combine with AND/OR", „Combine with next filter (AND/OR)", AND↔OR umschalten, Gruppe auflösen |
 
+**Viele Logs** (z. B. eine Datei je Prozess-Id):
+
+- **Filter im Kopf der Seitenleiste** (Strg+Umschalt+F, ab zwei offenen Logs): zeigt nur die Logs, deren Dateiname den Text enthält, Groß/Klein egal. Leerzeichen heißt „und“, `|` heißt „oder“: `262|113`. Klammern und Punkte zählen wörtlich, es ist keine Regex. Der Zähler zeigt „12 / 98“. Enter oder ↓ springt zum ersten Treffer, Esc oder × löscht den Filter. Ausgeblendete Logs bleiben offen; Strg+Tab und Umschalt+Klick überspringen sie. Der Abschnitt „Recent“ wird nicht gefiltert.
+- **Alle Logs eines Ordners öffnen:** Strg+Umschalt+O, Rechtsklick auf ein Log → „Open all logs of this folder“, einen Ordner ins Fenster ziehen oder auf der Kommandozeile angeben. Genommen werden alle `*.log` direkt im Ordner (ohne Unterordner), sortiert nach Namen; nur wenn es keine gibt, `*.txt`, `*.csv` und `*.tsv`. Bereits offene Logs werden nicht doppelt geöffnet, ab 200 Dateien fragt LogViewer nach.
+- **Alle selektieren** (Strg+A in der Seitenleiste) und **Selektion umkehren** (Strg+I), auch per Rechtsklick auf ein Log oder den Kopf der Seitenleiste: wirken auf die Logs, die der Filter zeigt. Selektierte Logs erscheinen als temporär kombinierte Ansicht (siehe unten), Entf schließt sie. Sind selektierte Logs gerade ausgeblendet, fragt Entf vorher nach.
+
+- **Selektieren wie in der Tabelle:** auf ein Log klicken, kurz halten (0,3 s) und nach oben oder unten ziehen wählt einen Bereich, am Rand scrollt die Seitenleiste mit; die kombinierte Ansicht wird erst beim Loslassen geladen. Sofort ziehen bleibt Drag & Drop. Umschalt+Klick bzw. Umschalt+↑/↓/Bild/Pos1/Ende wählt ab dem Anker (dem zuletzt ohne Umschalt angeklickten Log), Strg+Klick oder Strg+Halten+Ziehen nimmt Logs dazu oder weg, Strg+Umschalt+Klick nimmt einen Bereich dazu. Mit dem Finger: kurz ruhen, dann ziehen.
+- **Nach Namen sortieren:** Klick auf „OPEN LOGS“ sortiert aufsteigend, nochmals absteigend (▲/▼), Zahlen nach Wert (8120 vor 11316). Neu geöffnete Logs werden einsortiert. „Sort logs“ im Kontextmenü bietet zusätzlich „Own order“; ein Log von Hand zu verschieben schaltet ebenfalls darauf um. Gespeichert in `HKCU\Software\LogViewer\LogSort`.
+
 **Drag & Drop** (wie im Explorer: Ziehen verschiebt, mit Strg wird kopiert, Esc bricht ab; Einfügemarke bzw. hervorgehobenes Ziel zeigen, was passiert):
 
 | Ziehen … | … auf | Wirkung |
@@ -242,9 +254,9 @@ Unter jedem Log stehen bei zusammengeführten Logs zuerst die Dateien (in ihrer 
 | Datei eines zusammengeführten Logs | ein anderes Log | in dieses Log verschieben (Strg: kopieren) |
 | Datei eines zusammengeführten Logs | zwischen zwei Logs / unter die Logs | als eigenes Log abtrennen (behält die Filter) |
 | Eintrag aus „Recent“ | ein Log / zwischen Logs | einmischen / an dieser Stelle öffnen |
-| Dateien aus dem Explorer | ein Log / sonst | einmischen / je als eigenes Log öffnen |
+| Dateien oder Ordner aus dem Explorer | ein Log / sonst | einmischen / je als eigenes Log öffnen (Ordner: alle seine Logs) |
 
-**Temporär kombinierte Ansicht:** Strg+Klick auf weitere Logs in der Seitenleiste nimmt sie zur Auswahl dazu (bzw. wieder heraus), Umschalt+Klick wählt alle Logs vom aktiven bis zum angeklickten. Ab zwei ausgewählten Logs zeigt die Tabelle deren Dateien zusammengeführt, nach Zeit sortiert, wie bei einem zusammengeführten Log; im Titel steht „(temporary)“. Die ausgewählten Logs bleiben dabei unverändert, die Ansicht hat keinen eigenen Eintrag in der Seitenleiste und im Verlauf und wird nach einem Neustart nicht wiederhergestellt. Sie übernimmt Filter und Sortierung der bisherigen Ansicht; Filter, die man darin setzt, gelten nur für sie. Ein normaler Klick in der Seitenleiste, Strg+Tab oder Strg+W beendet sie. Rechtsklick auf eines der ausgewählten Logs: „Keep as merged log“ macht daraus ein dauerhaft zusammengeführtes Log (mit den Filtern der Ansicht, hinter dem letzten ausgewählten Log), „End combined view“, „Close the N selected logs“ (auch Entf), „Close all logs“.
+**Temporär kombinierte Ansicht:** Strg+Klick auf weitere Logs in der Seitenleiste nimmt sie zur Auswahl dazu (bzw. wieder heraus), Umschalt+Klick wählt alle Logs vom Anker bis zum angeklickten. Ab zwei ausgewählten Logs zeigt die Tabelle deren Dateien zusammengeführt, nach Zeit sortiert, wie bei einem zusammengeführten Log; im Titel steht „(temporary)“. Die ausgewählten Logs bleiben dabei unverändert, die Ansicht hat keinen eigenen Eintrag in der Seitenleiste und im Verlauf und wird nach einem Neustart nicht wiederhergestellt. Sie übernimmt Filter und Sortierung der bisherigen Ansicht; Filter, die man darin setzt, gelten nur für sie. Ein normaler Klick in der Seitenleiste, Strg+Tab oder Strg+W beendet sie. Rechtsklick auf eines der ausgewählten Logs: „Keep as merged log“ macht daraus ein dauerhaft zusammengeführtes Log (mit den Filtern der Ansicht, hinter dem letzten ausgewählten Log), „End combined view“, „Close the N selected logs“ (auch Entf), „Close all logs“.
 
 Filter lassen sich auch als Text in einen Editor oder in ein zweites LogViewer-Fenster ziehen. Ohne Maus: Rechtsklick auf eine Datei → „Open as a separate log“, „Remove from this log“ (Entf), auf ein Log → „Split into separate logs“.
 

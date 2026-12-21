@@ -7,6 +7,7 @@
 #include "../src/core/Filter.h"
 #include "../src/core/Json.h"
 #include "../src/core/RecentFiles.h"
+#include "../src/core/LogNames.h"
 #include "../src/core/LogView.h"
 #include "../src/core/Selection.h"
 #include "../src/core/TextParser.h"
@@ -1015,6 +1016,84 @@ static void testQuickParts() {
 }
 
 // ---------------------------------------------------- Open logs / Workspace --
+
+static void testLogNames() {
+    // Filter of the open logs
+    const std::string n = "infraDATA.exe-Debug(26212)1.log";
+    CHECK(NameFilter().matches(n));
+    CHECK(NameFilter("  ").empty());
+    CHECK(NameFilter(" | ").empty());
+    CHECK(NameFilter("(26212)").matches(n));        // as written in the name, no regex
+    CHECK(NameFilter("INFRAdata").matches(n));
+    CHECK(NameFilter("262 infra").matches(n));      // all words, any order
+    CHECK(!NameFilter("262 clip").matches(n));
+    CHECK(NameFilter("113|262").matches(n));
+    CHECK(NameFilter("262|").matches(n));           // while typing the next alternative
+    CHECK(!NameFilter("113|").matches(n));
+    CHECK(!NameFilter("113|262 clip").matches(n));
+    // A merged log is found by each file, but the words belong to one name; the folder does not count
+    CHECK(NameFilter("b.log").matches(std::vector<fs::path>{"x/a.log", "x/b.log"}));
+    CHECK(!NameFilter("a.log b.log").matches(std::vector<fs::path>{"x/a.log", "x/b.log"}));
+    CHECK(!NameFilter("folder").matches(std::vector<fs::path>{"folder/a.log"}));
+
+    // Digits by value, any length
+    CHECK(naturalLess("p(8120).log", "P(11316).log"));
+    CHECK(!naturalLess("p(11316).log", "p(8120).log"));
+    CHECK(naturalLess("a", "ab"));
+    CHECK(naturalLess("a1", "a1b"));
+    CHECK(naturalLess("a99999999999999999998", "a99999999999999999999"));
+    CHECK(!naturalLess("a1", "a1"));
+    CHECK(naturalLess("a01", "a1") != naturalLess("a1", "a01"));
+
+    // Files of a folder
+    fs::path dir = fs::temp_directory_path() / "lv_tests_names";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "sub.log");   // a folder, whatever its name
+    writeAll(dir / "readme.txt", "x");
+    writeAll(dir / "table.csv", "x");
+    writeAll(dir / "image.png", "x");
+    writeAll(dir / "sub.log" / "inner.log", "x");
+    auto names = [&] {
+        std::string s;
+        for (const auto& f : logFilesIn(dir)) s += f.filename().string() + " ";
+        return s;
+    };
+    CHECK_EQ(names(), std::string("readme.txt table.csv "));   // no *.log: the other text formats
+    writeAll(dir / "p(11316).log", "x");
+    writeAll(dir / "p(8120).LOG", "x");
+    CHECK_EQ(names(), std::string("p(8120).LOG p(11316).log "));
+    CHECK(logFilesIn(dir / "missing").empty());
+
+    // Titles stay short with many files
+    CHECK_EQ(titleOf({"x/a.log", "x/b.log", "x/c.log", "x/d.log"}), std::string("a.log + b.log + c.log + d.log"));
+    CHECK_EQ(titleOf({"a.log", "b.log", "c.log", "d.log", "e.log"}), std::string("a.log + 4 more"));
+
+    // Sorting the open logs by name
+    {
+        Workspace ws;
+        for (const char* n : {"p(11316).log", "q.log", "p(8120).LOG"})
+            ws.add(std::make_unique<LogDocument>(std::vector<fs::path>{dir / n}), false);
+        auto order = [&] {
+            std::string s;
+            for (std::size_t i = 0; i < ws.size(); ++i) s += ws.at(i).title() + " ";
+            return s;
+        };
+        CHECK(ws.activate(ws.at(0).id()));
+        CHECK(ws.sortByTitle(false));
+        CHECK_EQ(order(), std::string("p(8120).LOG p(11316).log q.log "));
+        CHECK_EQ(ws.active()->title(), std::string("p(11316).log"));
+        CHECK(!ws.sortByTitle(false));
+        CHECK(ws.sortByTitle(true));
+        CHECK_EQ(order(), std::string("q.log p(11316).log p(8120).LOG "));
+        CHECK_EQ(ws.active()->title(), std::string("p(11316).log"));
+    }
+
+    // sameFile: names of one folder without asking the file system, other spellings still match
+    CHECK(!sameFile(dir / "p(11316).log", dir / "p(8120).LOG"));
+    CHECK(sameFile(dir / "p(11316).log", dir / "." / "p(11316).log"));
+    CHECK(sameFile(dir / "sub.log" / ".." / "readme.txt", dir / "readme.txt"));
+    fs::remove_all(dir);
+}
 
 static void testDocuments() {
     fs::path dir = fs::temp_directory_path() / "lv_tests_docs";
@@ -2226,6 +2305,7 @@ int main(int argc, char** argv) {
     testFilterEditing();
     testQuickParts();
     testDocuments();
+    testLogNames();
     testDefaultSort();
     testClearView();
     testRecentFiles();
