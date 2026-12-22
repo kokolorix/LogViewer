@@ -8,7 +8,8 @@
  * icons (switchable by right-click), on/off buttons for settings.
  *
  * The buttons send WM_COMMAND with the ids from Shortcuts.h to the main
- * window, so a button and its shortcut run the same code.
+ * window, so a button and its shortcut run the same code. "Open" and "Close"
+ * can stand for another command of their dropdown menu, see setAction().
  */
 
 #pragma once
@@ -37,6 +38,15 @@ public:
 
     void setChecked(WORD cmd, bool on);                   ///< Shows an on/off button as pressed.
     void setEnabled(WORD cmd, bool on);                   ///< Enables or greys a button.
+    /// @brief Command that button @p button runs: its own or the one set with setAction().
+    WORD action(WORD button) const;
+    /**
+     * @brief Lets "Open" or "Close" stand for another command of its menu.
+     *
+     * Icon, label and tooltip show the command; the button keeps its id. Adds
+     * the buttons anew, so never call it while the toolbar is sending a message.
+     */
+    void setAction(WORD button, WORD cmd);
     bool labels() const { return labels_; }               ///< Labels shown?
     void setLabels(bool on);                              ///< Shows or hides the labels.
     void setTouch(bool on);                               ///< Touch mode: bigger icons and buttons.
@@ -55,6 +65,7 @@ private:
 
     HWND hwnd_ = nullptr;
     HIMAGELIST images_ = nullptr, disabled_ = nullptr;
+    WORD openAction_ = 0, closeAction_ = 0;   ///< See setAction(); 0 = the button's own command.
     bool labels_ = true;
     bool touch_ = false;          ///< Touch mode, see setTouch().
     LPARAM defaultPadding_ = 0;   ///< TB_GETPADDING of the fresh toolbar, restored when touch mode ends.

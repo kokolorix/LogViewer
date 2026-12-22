@@ -20,7 +20,7 @@ namespace {
 /// Icons in the order of the image list.
 enum Image : int {
     ImgOpen, ImgReload, ImgClose, ImgSidebar, ImgDetail, ImgAutoDetail, ImgPause, ImgClearView, ImgShowAll, ImgFind, ImgRegex, ImgReset, ImgCopy,
-    ImgHeader, ImgSelectAll, ImgCells, ImgSettings, ImgAbout, ImgCount
+    ImgHeader, ImgSelectAll, ImgCells, ImgSettings, ImgAbout, ImgOpenFolder, ImgEditor, ImgShowFolder, ImgCloseAll, ImgCount
 };
 
 /// Code points in Segoe Fluent Icons / Segoe MDL2 Assets (both fonts use the same ones).
@@ -43,6 +43,10 @@ constexpr wchar_t kGlyphs[ImgCount] = {
     L'\xE8A9',  // ViewAll (grid): select cells
     L'\xE713',  // Setting (gear)
     L'\xE946',  // Info: About
+    L'\xE838',  // FolderOpen: open all logs of a folder
+    L'\xE70F',  // Edit (pencil): open the log in the editor
+    L'\xE8DA',  // OpenLocal: show the log in its folder
+    L'\xEA39',  // ErrorBadge (cross in a circle): close all logs
 };
 
 /// Definition of a toolbar button.
@@ -58,7 +62,7 @@ constexpr BYTE kPush = BTNS_BUTTON | BTNS_AUTOSIZE;
 constexpr BYTE kCheck = BTNS_CHECK | BTNS_AUTOSIZE;
 
 constexpr Button kButtons[] = {
-    {IDM_OPEN, ImgOpen, kPush | BTNS_DROPDOWN, L"Open", L"Open log files; arrow: recently opened logs"},
+    {IDM_OPEN, ImgOpen, kPush | BTNS_DROPDOWN, L"Open", L"Open log files; arrow: more commands and recently opened logs"},
     {IDM_RELOAD, ImgReload, kPush, L"Reload", L"Reload the log"},
     {IDM_CLOSE, ImgClose, kPush | BTNS_DROPDOWN, L"Close", L"Close the log; arrow: close all logs"},
     {0, 0, BTNS_SEP, nullptr, nullptr},
@@ -82,11 +86,21 @@ constexpr Button kButtons[] = {
     {IDM_ABOUT, ImgAbout, kPush, L"About", L"About LogViewer, shortcuts, updates"},
 };
 
+/// What "Open" and "Close" look like when they stand for another command (setAction()); cmd = that command.
+constexpr Button kActions[] = {
+    {IDM_OPEN_LOG_FOLDER, ImgOpenFolder, 0, L"Open folder", L"Open all logs of a folder; arrow: more commands and recently opened logs"},
+    {IDM_OPEN_EDITOR, ImgEditor, 0, L"Open in editor", L"Open the log in the editor; arrow: more commands and recently opened logs"},
+    {IDM_OPEN_FOLDER, ImgShowFolder, 0, L"Show in folder", L"Show the log in its folder; arrow: more commands and recently opened logs"},
+    {IDM_CLOSE_ALL, ImgCloseAll, 0, L"Close all", L"Close all logs; arrow: close only the current log"},
+};
+
 /// Tooltip with shortcut, e.g. "Copy the selection, tab-separated (Ctrl+C)".
 std::wstring tipOf(WORD cmd) {
     std::wstring t;
     for (const Button& b : kButtons)
         if (b.cmd == cmd && b.tip) t = b.tip;
+    for (const Button& b : kActions)
+        if (b.cmd == cmd) t = b.tip;
     for (const KeyBinding& k : keyBindings())
         if (k.cmd == cmd) {
             t += L" (" + shortcutText(k.virt, k.key) + L")";
@@ -234,14 +248,34 @@ void Toolbar::addButtons() {
     TBBUTTON buttons[std::size(kButtons)]{};
     for (std::size_t i = 0; i < std::size(kButtons); ++i) {
         const Button& b = kButtons[i];
-        buttons[i].iBitmap = b.cmd ? (glyphs_ ? b.image : I_IMAGENONE) : 0;
+        const Button* look = &b;   // icon and label
+        for (const Button& a : kActions)
+            if (b.cmd && a.cmd == action(b.cmd)) look = &a;
+        buttons[i].iBitmap = b.cmd ? (glyphs_ ? look->image : I_IMAGENONE) : 0;
         buttons[i].idCommand = b.cmd;
         buttons[i].fsState = states[i];
         buttons[i].fsStyle = static_cast<BYTE>(b.cmd && show ? (b.style | BTNS_SHOWTEXT) : b.style);
-        buttons[i].iString = reinterpret_cast<INT_PTR>(b.text);
+        buttons[i].iString = reinterpret_cast<INT_PTR>(look->text);
     }
     SendMessageW(hwnd_, TB_ADDBUTTONSW, std::size(buttons), reinterpret_cast<LPARAM>(buttons));
     SendMessageW(hwnd_, TB_AUTOSIZE, 0, 0);
+}
+
+WORD Toolbar::action(WORD button) const {
+    if (button == IDM_OPEN && openAction_) return openAction_;
+    if (button == IDM_CLOSE && closeAction_) return closeAction_;
+    return button;
+}
+
+void Toolbar::setAction(WORD button, WORD cmd) {
+    if (cmd == action(button)) return;
+    if (button == IDM_OPEN) openAction_ = cmd;
+    else if (button == IDM_CLOSE) closeAction_ = cmd;
+    else return;
+    if (hwnd_) {
+        addButtons();
+        InvalidateRect(hwnd_, nullptr, TRUE);
+    }
 }
 
 void Toolbar::setLabels(bool on) {
@@ -389,7 +423,7 @@ bool Toolbar::onNotify(NMHDR* hdr, LRESULT& result) {
     case TBN_GETINFOTIPW: {
         auto* tip = reinterpret_cast<NMTBGETINFOTIPW*>(hdr);
         if (tip->cchTextMax > 0)
-            wcsncpy_s(tip->pszText, static_cast<std::size_t>(tip->cchTextMax), tipOf(static_cast<WORD>(tip->iItem)).c_str(),
+            wcsncpy_s(tip->pszText, static_cast<std::size_t>(tip->cchTextMax), tipOf(action(static_cast<WORD>(tip->iItem))).c_str(),
                       _TRUNCATE);
         result = 0;
         return true;
