@@ -272,6 +272,12 @@ private:
     void setCellMode(bool on);
     void setCopyHeader(bool on);
     void selectionChanged();
+    /**
+     * Bold in the sidebar: the logs (and files of merged logs) the selected rows
+     * come from. A log shown on its own is always bold; the temporary combined
+     * view without a selection has nothing bold.
+     */
+    void updateSidebarBold();
     std::wstring statusText() const;
     /// Parts of the selection summary (status bar, overview of the details); empty strings: not applicable.
     struct SelectionSummary {

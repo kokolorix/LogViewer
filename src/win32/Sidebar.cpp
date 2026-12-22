@@ -176,6 +176,7 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
     TreeView_DeleteAllItems(tree_);
     refs_.clear();
     docItems_.clear();
+    fileItems_.clear();
 
     const lv::LogDocument* active = ws.active();
     {
@@ -191,7 +192,7 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
         if (!shows(d)) continue;
         SidebarRef dref;
         dref.doc = d.id();
-        HTREEITEM hd = insert(TVI_ROOT, docLabel(d), dref, kNoCheck, &d == active);
+        HTREEITEM hd = insert(TVI_ROOT, docLabel(d), dref, kNoCheck, boldDocs_.count(d.id()) != 0);
         docItems_[d.id()] = hd;
         if (&d == active) activeItem = hd;
         if (keep && keep->sameNode(dref)) select = hd;
@@ -210,7 +211,9 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
                         label += L"  \u2013 " + folderOf(d.files()[k]);
                         break;
                     }
-                HTREEITEM h = insert(hd, label, fr, kNoCheck, false);
+                const FileKey key{d.id(), k};
+                HTREEITEM h = insert(hd, label, fr, kNoCheck, boldFiles_.count(key) != 0);
+                fileItems_[key] = h;
                 if (keep && keep->sameNode(fr)) select = h;
             }
         }
@@ -312,16 +315,14 @@ void Sidebar::rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& 
     building_ = false;
 }
 
-void Sidebar::updateDoc(const lv::LogDocument& d, bool active) {
+void Sidebar::updateDoc(const lv::LogDocument& d) {
     auto it = docItems_.find(d.id());
     if (it == docItems_.end()) return;
     std::wstring text = docLabel(d);
     TVITEMW item{};
-    item.mask = TVIF_TEXT | TVIF_STATE;
+    item.mask = TVIF_TEXT;
     item.hItem = it->second;
     item.pszText = text.data();
-    item.stateMask = TVIS_BOLD;
-    item.state = active ? TVIS_BOLD : 0;
     TreeView_SetItem(tree_, &item);
 }
 
@@ -333,6 +334,46 @@ void Sidebar::selectDoc(unsigned id) {
     building_ = true;
     TreeView_SelectItem(tree_, it->second);
     building_ = false;
+}
+
+void Sidebar::setBold(std::set<unsigned> docs, std::set<FileKey> files) {
+    if (docs == boldDocs_ && files == boldFiles_) return;
+    boldDocs_ = std::move(docs);
+    boldFiles_ = std::move(files);
+    applyBold();
+}
+
+void Sidebar::applyBold() {
+    const bool wasBuilding = std::exchange(building_, true);
+    const auto set = [&](HTREEITEM item, bool on) {
+        if (((TreeView_GetItemState(tree_, item, TVIS_BOLD) & TVIS_BOLD) != 0) != on)
+            TreeView_SetItemState(tree_, item, on ? TVIS_BOLD : 0, TVIS_BOLD);
+    };
+    for (const auto& [id, item] : docItems_) set(item, boldDocs_.count(id) != 0);
+    for (const auto& [key, item] : fileItems_) set(item, boldFiles_.count(key) != 0);
+    building_ = wasBuilding;
+}
+
+void Sidebar::showBold() {
+    RECT client{};
+    GetClientRect(tree_, &client);
+    HTREEITEM first = nullptr;
+    int firstTop = 0;
+    for (unsigned id : boldDocs_) {
+        const auto it = docItems_.find(id);
+        RECT rc{};
+        // Logs are root items: they have a rectangle even when scrolled out of view
+        if (it == docItems_.end() || !TreeView_GetItemRect(tree_, it->second, &rc, FALSE)) continue;
+        if (rc.top >= client.top && rc.bottom <= client.bottom) return;
+        if (!first || rc.top < firstTop) {
+            first = it->second;
+            firstTop = rc.top;
+        }
+    }
+    if (!first) return;
+    TreeView_EnsureVisible(tree_, first);
+    // The marks of setMulti() are not repainted when the focus leaves the tree: scrolling would mix both colours
+    InvalidateRect(tree_, nullptr, FALSE);
 }
 
 void Sidebar::setMulti(std::vector<unsigned> ids) {

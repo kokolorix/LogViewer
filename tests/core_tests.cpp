@@ -710,6 +710,21 @@ static void testMultiFileMerge() {
     CHECK_EQ(order, std::string("s1,c1,s2,c2,"));
     CHECK_EQ(v.cellText(1, Column::File), std::string("Client"));
 
+    // Sources of the selected rows (bold in the sidebar)
+    Selection sel;
+    using Sources = std::vector<std::uint16_t>;
+    CHECK(sel.sources(m).empty());
+    sel.beginRange(v, 1, Column::Line, false);
+    sel.setRange(v, 1, kAllColumns);
+    CHECK(sel.sources(m) == Sources{1});
+    sel.setRange(v, 2, kAllColumns);
+    CHECK(sel.sources(m) == (Sources{0, 1}));
+    sel.beginRange(v, 0, Column::Line, false);
+    sel.setRange(v, 0, columnBit(Column::Message));   // a single cell counts as well
+    CHECK(sel.sources(m) == Sources{0});
+    sel.clear();
+    CHECK(sel.sources(m).empty());
+
     // Source filter (buttons in the header)
     f.excluded[static_cast<std::size_t>(FilterColumn::Source)].insert("Client");
     v.setFilter(f);

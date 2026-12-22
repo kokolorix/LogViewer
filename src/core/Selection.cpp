@@ -119,6 +119,22 @@ void Selection::retainVisible(const LogView& view) {
     commit();
 }
 
+std::vector<std::uint16_t> Selection::sources(const LogModel& model) const {
+    std::vector<std::uint16_t> out;
+    if (!count_) return out;
+    std::vector<char> seen(model.sourceCount(), 0);
+    const std::size_t n = std::min(masks_.size(), model.size());
+    for (std::size_t e = 0; e < n && out.size() < seen.size(); ++e) {
+        if (!masks_[e]) continue;
+        const std::uint16_t s = model.entry(static_cast<std::uint32_t>(e)).source;
+        if (s >= seen.size() || seen[s]) continue;
+        seen[s] = 1;
+        out.push_back(s);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 Selection::Stats Selection::stats(const LogView& view, std::span<const Column> visible, bool cells) const {
     Stats st;
     if (!count_) return st;

@@ -30,6 +30,7 @@
 #include "core/LogNames.h"
 #include "core/RecentFiles.h"
 
+#include <map>
 #include <optional>
 #include <set>
 #include <unordered_map>
@@ -117,8 +118,8 @@ public:
      * Selection and collapsed logs are kept; @p prefer is selected if it exists.
      */
     void rebuild(const lv::Workspace& ws, const std::optional<SidebarRef>& prefer = std::nullopt);
-    /// @brief Updates only the label (counters) and the highlight of the active log; cheap enough for every batch.
-    void updateDoc(const lv::LogDocument& d, bool active);
+    /// @brief Updates only the label (counters); cheap enough for every batch.
+    void updateDoc(const lv::LogDocument& d);
     /// @brief Selects the item of a log.
     void selectDoc(unsigned id);
     /**
@@ -132,6 +133,18 @@ public:
     void setMulti(std::vector<unsigned> ids);
     /// @brief Logs marked by setMulti(), in the order given there.
     const std::vector<unsigned>& multi() const { return multi_; }
+
+    /// @brief A file of an open log: document id and index in LogDocument::files().
+    using FileKey = std::pair<unsigned, std::size_t>;
+    /**
+     * @brief Logs and files (of merged logs) shown bold: where the rows selected in the table come from.
+     *
+     * Only items whose state differs are touched, so it can be called on every
+     * change of the selection. Kept across rebuild().
+     */
+    void setBold(std::set<unsigned> docs, std::set<FileKey> files);
+    /// @brief Scrolls to the first bold log, unless one is in view already.
+    void showBold();
 
     std::optional<SidebarRef> refOf(HTREEITEM item) const;   ///< What an item stands for.
     std::optional<SidebarRef> selected() const;              ///< What the selected item stands for.
@@ -178,6 +191,7 @@ private:
     static std::wstring folderOf(const std::filesystem::path& file);
 
     void updateItemHeight();
+    void applyBold();    ///< Sets TVIS_BOLD according to #boldDocs_ and #boldFiles_.
     void applyMulti();   ///< Sets TVIS_SELECTED on the logs of #multi_ (and clears it on the others).
 
     HWND tree_ = nullptr;
@@ -187,6 +201,9 @@ private:
     HIMAGELIST systemChecks_ = nullptr;   ///< The TreeView's own, restored when touch mode ends.
     std::vector<SidebarRef> refs_;                       ///< lParam -> node.
     std::unordered_map<unsigned, HTREEITEM> docItems_;
+    std::map<FileKey, HTREEITEM> fileItems_;   ///< Files of merged logs.
+    std::set<unsigned> boldDocs_;              ///< See setBold().
+    std::set<FileKey> boldFiles_;              ///< See setBold().
     std::set<unsigned> collapsed_;
     std::vector<unsigned> multi_;   ///< See setMulti().
     lv::NameFilter nameFilter_;     ///< See setNameFilter().
