@@ -53,6 +53,12 @@ constexpr UINT kMsgSidebarDrop = WM_APP + 5;     // drop: carried out after DoDr
 constexpr UINT kMsgOpenRequests = WM_APP + 6;   // files from a second start: opened after WM_COPYDATA has returned
 constexpr UINT kMsgSidebarEdit = WM_APP + 7;    // double-click/Enter on a filter: edit it
 constexpr UINT kMsgSidebarRename = WM_APP + 8;  // in-place edit of a text rule finished
+constexpr UINT kMsgToolbarActions = WM_APP + 9; // "Open"/"Close" stand for another command: after the toolbar's own message
+
+// Commands of the dropdown menus that become the default of "Open" and "Close".
+// The registry stores the index: only append.
+constexpr WORD kOpenActions[] = {IDM_OPEN, IDM_OPEN_LOG_FOLDER, IDM_OPEN_EDITOR, IDM_OPEN_FOLDER};
+constexpr WORD kCloseActions[] = {IDM_CLOSE, IDM_CLOSE_ALL};
 
 /// Sidebar node of a filter (quick filter or rule)?
 bool isFilterNode(const SidebarRef& r) {
@@ -465,14 +471,14 @@ void MainWindow::clearRecent() {
 
 void MainWindow::openMenu(POINT screenPt) {
     // Click on "Open…": dialog and the recently opened logs
-    enum { MDialog = 1, MLogFolder, MRemoveMissing, MClear, MEditor, MFolder, MChooseEditor, MFirst = 100 };
+    enum { MRemoveMissing = 1, MClear, MChooseEditor, MFirst = 100 };   // besides the IDM_ commands of kOpenActions
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, MDialog, L"Open log files\u2026\tCtrl+O");
-    AppendMenuW(m, MF_STRING, MLogFolder, L"Open all logs of a folder\u2026\tCtrl+Shift+O");
+    AppendMenuW(m, MF_STRING, IDM_OPEN, L"Open log files\u2026\tCtrl+O");
+    AppendMenuW(m, MF_STRING, IDM_OPEN_LOG_FOLDER, L"Open all logs of a folder\u2026\tCtrl+Shift+O");
     const UINT hasLog = doc() && !doc()->files().empty() ? MF_STRING : MF_STRING | MF_GRAYED;
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, hasLog, MEditor, L"Open log in editor\tCtrl+E");
-    AppendMenuW(m, hasLog, MFolder, L"Show log in folder\tCtrl+Shift+E");
+    AppendMenuW(m, hasLog, IDM_OPEN_EDITOR, L"Open log in editor\tCtrl+E");
+    AppendMenuW(m, hasLog, IDM_OPEN_FOLDER, L"Show log in folder\tCtrl+Shift+E");
     AppendMenuW(m, MF_STRING, MChooseEditor, L"Editor for logs\u2026");
     if (!recent_.empty()) {
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -488,13 +494,14 @@ void MainWindow::openMenu(POINT screenPt) {
         AppendMenuW(m, MF_STRING, MRemoveMissing, L"Remove missing files from history");
         AppendMenuW(m, MF_STRING, MClear, L"Clear history");
     }
+    SetMenuDefaultItem(m, openAction(), FALSE);   // bold: what the button does
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, hwnd_, nullptr);
     DestroyMenu(m);
-    if (cmd == MDialog) openFileDialog();
-    else if (cmd == MLogFolder) openLogFolderDialog();
-    else if (cmd == MEditor) SendMessageW(hwnd_, WM_COMMAND, IDM_OPEN_EDITOR, 0);
-    else if (cmd == MFolder) SendMessageW(hwnd_, WM_COMMAND, IDM_OPEN_FOLDER, 0);
-    else if (cmd == MChooseEditor) chooseEditor(true);
+    if (const auto it = std::find(std::begin(kOpenActions), std::end(kOpenActions), cmd); it != std::end(kOpenActions)) {
+        openAction_ = *it;   // from now on the button does the same
+        PostMessageW(hwnd_, kMsgToolbarActions, 0, 0);
+        SendMessageW(hwnd_, WM_COMMAND, *it, 0);
+    } else if (cmd == MChooseEditor) chooseEditor(true);
     else if (cmd == MRemoveMissing) removeMissingRecent();
     else if (cmd == MClear) clearRecent();
     else if (cmd >= MFirst) openRecent(static_cast<std::size_t>(cmd - MFirst), Open::Merge);
@@ -2049,7 +2056,15 @@ void MainWindow::syncToolbar() {
     for (WORD cmd : {IDM_RELOAD, IDM_CLOSE, IDM_PAUSE, IDM_CLEAR_VIEW, IDM_RESET_FILTERS, IDM_COPY, IDM_SELECT_ALL})
         toolbar_.setEnabled(cmd, has);
     toolbar_.setEnabled(IDM_SHOW_ALL, cleared());
+    // Changing them recreates the buttons: not now, the toolbar may be sending the message being handled
+    if (toolbar_.action(IDM_OPEN) != openAction() || toolbar_.action(IDM_CLOSE) != closeAction_)
+        PostMessageW(hwnd_, kMsgToolbarActions, 0, 0);
     settings::refresh(settingsPage_);
+}
+
+WORD MainWindow::openAction() const {
+    const bool needsLog = openAction_ == IDM_OPEN_EDITOR || openAction_ == IDM_OPEN_FOLDER;
+    return needsLog && (!doc() || doc()->files().empty()) ? static_cast<WORD>(IDM_OPEN) : openAction_;
 }
 
 void MainWindow::toolbarMenu(POINT pt) {
@@ -5068,6 +5083,14 @@ void MainWindow::loadSettings() {
         dw <= static_cast<DWORD>(LogSort::NameDescending))
         logSort_ = static_cast<LogSort>(dw);
     sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"OpenAction", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
+        dw < std::size(kOpenActions))
+        openAction_ = kOpenActions[dw];
+    sz = sizeof(dw);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"CloseAction", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
+        dw < std::size(kCloseActions))
+        closeAction_ = kCloseActions[dw];
+    sz = sizeof(dw);
     if (RegGetValueW(HKEY_CURRENT_USER, kRegKey, L"TouchMode", RRF_RT_REG_DWORD, nullptr, &dw, &sz) == ERROR_SUCCESS &&
         dw <= 2)
         touchSetting_ = static_cast<TouchSetting>(dw);
@@ -5124,6 +5147,10 @@ void MainWindow::saveSettings() {
     RegSetValueExW(key, L"ToolbarLabels", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(logSort_);
     RegSetValueExW(key, L"LogSort", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = static_cast<DWORD>(std::find(std::begin(kOpenActions), std::end(kOpenActions), openAction_) - std::begin(kOpenActions));
+    RegSetValueExW(key, L"OpenAction", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
+    dw = static_cast<DWORD>(std::find(std::begin(kCloseActions), std::end(kCloseActions), closeAction_) - std::begin(kCloseActions));
+    RegSetValueExW(key, L"CloseAction", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(touchSetting_);
     RegSetValueExW(key, L"TouchMode", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&dw), sizeof(dw));
     dw = static_cast<DWORD>(zoom_);
@@ -5349,18 +5376,23 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
                 const auto cmd = static_cast<WORD>(reinterpret_cast<NMTOOLBARW*>(hdr)->iItem);
                 RECT r = toolbar_.buttonRect(cmd);
                 if (cmd == IDM_CLOSE) {
-                    // Arrow next to "Close": close all logs
+                    // Arrow next to "Close": the log or all logs
                     HMENU m = CreatePopupMenu();
                     const UINT any = ws_.empty() ? MF_GRAYED : 0;
                     AppendMenuW(m, MF_STRING | (doc() ? 0 : MF_GRAYED), IDM_CLOSE,
                                 temp_ ? L"End combined view\tCtrl+W" : L"Close log\tCtrl+W");
                     AppendMenuW(m, MF_STRING | any, IDM_CLOSE_ALL, L"Close all logs\tCtrl+Shift+W");
+                    SetMenuDefaultItem(m, closeAction_, FALSE);   // bold: what the button does
                     const int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, r.left, r.bottom, 0, hwnd_, nullptr);
                     DestroyMenu(m);
-                    if (c) PostMessageW(hwnd_, WM_COMMAND, static_cast<WPARAM>(c), 0);
+                    if (c) {
+                        closeAction_ = static_cast<WORD>(c);   // from now on the button does the same
+                        PostMessageW(hwnd_, kMsgToolbarActions, 0, 0);
+                        PostMessageW(hwnd_, WM_COMMAND, static_cast<WPARAM>(c), 0);
+                    }
                     return TBDDRET_DEFAULT;
                 }
-                // Arrow next to "Open": recently opened logs
+                // Arrow next to "Open": other ways to open, recently opened logs
                 openMenu({r.left, r.bottom});
                 return TBDDRET_DEFAULT;
             }
@@ -5423,7 +5455,7 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
             case IDM_FIND: toggleFind(); break;   // the button closes the bar again
             case IDM_COPY: copySelection(false, true); break;
             case IDM_SELECT_ALL: selectAll(); break;
-            default: handle(WM_COMMAND, MAKEWPARAM(LOWORD(w), 0), 0); break;
+            default: handle(WM_COMMAND, MAKEWPARAM(toolbar_.action(LOWORD(w)), 0), 0); break;   // Open, Close: last used
             }
             syncToolbar();   // on/off buttons show the actual state
             return 0;
@@ -5576,6 +5608,10 @@ LRESULT MainWindow::handle(UINT m, WPARAM w, LPARAM l) {
         break;
     case WM_APP_BATCH:
         onBatch(reinterpret_cast<BatchMsg*>(l));
+        return 0;
+    case kMsgToolbarActions:
+        toolbar_.setAction(IDM_OPEN, openAction());
+        toolbar_.setAction(IDM_CLOSE, closeAction_);
         return 0;
     case kMsgSidebarToggle:
         if (auto r = std::exchange(pendingToggle_, std::nullopt)) onSidebarToggle(*r);

@@ -32,6 +32,7 @@
 #include "DetailPane.h"
 #include "FilterPopup.h"
 #include "SettingsPage.h"
+#include "Shortcuts.h"
 #include "Sidebar.h"
 #include "Theme.h"
 #include "Toolbar.h"
@@ -289,6 +290,8 @@ private:
     void updateDetailSelection();
     void paintStatus(HDC dc);
     void syncToolbar();                  ///< On/off and enabled state of the toolbar buttons.
+    /// What the "Open" button does now: #openAction_, or the file dialog if that needs a log and none is open.
+    WORD openAction() const;
     void toolbarMenu(POINT screenPt);    ///< Right-click: labels on/off.
 
     // --- Sidebar ---
@@ -613,6 +616,8 @@ private:
     Toolbar toolbar_;
     HWND settingsPage_ = nullptr;        ///< The settings page while it is open.
     HMENU themeMenu_ = nullptr;          ///< Theme submenu of the system menu (owned by it).
+    WORD openAction_ = IDM_OPEN;         ///< Command last chosen from the menu of "Open"; saved as OpenAction.
+    WORD closeAction_ = IDM_CLOSE;       ///< The same for "Close"; saved as CloseAction.
     bool toolbarLabels_ = true;          ///< setting: labels next to the icons
     TouchSetting touchSetting_ = TouchSetting::Auto;
     bool touchMode_ = false;             ///< Touch mode in effect: bigger toolbar and column headers, grips.

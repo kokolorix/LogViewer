@@ -322,17 +322,14 @@ startet ein eigenes Fenster.
 ## Persistenz
 
 Einstellungen liegen unter `HKCU\Software\LogViewer`: Fensterposition,
-<<<<<<< HEAD
-Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske),
+Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske), Details per Klick öffnen (`AutoDetail`),
 offener (`DetailOpen`) und abgedockter Detailbereich (`DetailFloating`) und die Position seines Fensters
 (`DetailWindow`, `WINDOWPLACEMENT`, auch maximiert und auf dem zweiten Bildschirm),
-=======
-Zeilenumbruch je Detail-Abschnitt (`DetailWrap`, Bitmaske), Details per Klick öffnen (`AutoDetail`),
->>>>>>> origin/master
 Spaltenbreiten (getrennt für TSV- und EfConnector-Logs, in 96-DPI-Einheiten,
 damit sie auf jedem Monitor stimmen), Breite des Detailbereichs, Breite und
 Sichtbarkeit der Seitenleiste, Zoom, die Ein/Aus-Einstellungen der
-Werkzeugleiste und der Verlauf (`RecentFiles`). Es gibt zwei Editoren, je
+Werkzeugleiste, die Standardfunktion von „Open“ und „Close“ (`OpenAction`,
+`CloseAction`, Index in `kOpenActions` bzw. `kCloseActions`) und der Verlauf (`RecentFiles`). Es gibt zwei Editoren, je
 eine Befehlsvorlage mit `{file}`, `{folder}`, `{name}`, `{line}` und `{column}`, einstellbar auf der
 Einstellungsseite: `LogEditor` für die Logdateien (Standard: die verknüpfte
 Anwendung) und `Editor` für Quellstellen (Standard: `LOGVIEWER_EDITOR`, sonst
