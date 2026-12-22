@@ -524,7 +524,7 @@ void MainWindow::reloadDoc(Doc& d) {
         bindActive();
         showActiveDoc();
     }
-    sidebar_.updateDoc(d, active);
+    sidebar_.updateDoc(d);
 }
 
 void MainWindow::closeDoc(unsigned id) {
@@ -584,14 +584,11 @@ void MainWindow::activateDoc(unsigned id) {
         if (fromTemp) showActiveDoc();
         return;
     }
-    if (doc()) {
-        if (!fromTemp) doc()->anchor = snapshot();
-        sidebar_.updateDoc(*doc(), false);
-    }
+    if (doc() && !fromTemp) doc()->anchor = snapshot();
     ws_.activate(id);
     bindActive();
     showActiveDoc();
-    sidebar_.updateDoc(*doc(), true);
+    sidebar_.updateDoc(*doc());   // showing it may have flushed pending entries
     sidebar_.selectDoc(id);
 }
 
@@ -663,10 +660,7 @@ void MainWindow::selectDocs(std::vector<unsigned> sel) {
     if (active && std::find(sel.begin(), sel.end(), active->id()) == sel.end()) {
         // The log with the caret was deselected: the caret moves to a selected one
         if (temp_) {
-            const unsigned old = active->id();
             ws_.activate(sel.front());
-            if (auto* o = ws_.find(old)) sidebar_.updateDoc(*o, false);
-            sidebar_.updateDoc(*ws_.active(), true);
             sidebar_.selectDoc(sel.front());
         } else {
             activateDoc(sel.front());   // the table shows the active log: a real switch, which keeps its position
@@ -846,9 +840,9 @@ void MainWindow::onBatch(BatchMsg* raw) {
             d->flush();
             d->lastFlush = GetTickCount64();
         }
-        sidebar_.updateDoc(*d, active);
+        sidebar_.updateDoc(*d);
     } else if (!loading(*d) && r.added == 0) {
-        sidebar_.updateDoc(*d, active);
+        sidebar_.updateDoc(*d);
     }
     // Initial load finished: remember how long it took (reload and added files start again)
     if (!d->loadMs && !loading(*d)) d->loadMs = GetTickCount64() - d->loadStart;
@@ -918,7 +912,7 @@ void MainWindow::setPaused(bool p) {
     if (!d) return;
     d->paused = p;
     if (!p && d->hasPending()) flushView(snapshot());
-    sidebar_.updateDoc(*d, true);
+    sidebar_.updateDoc(*d);
     syncToolbar();
     refreshChips();
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -941,7 +935,7 @@ void MainWindow::setViewCleared(bool clear) {
     }
     d->selection.retainVisible(d->view());
     restore(snap, clear ? Keep::Anchor : Keep::Selection);
-    sidebar_.updateDoc(*d, true);
+    sidebar_.updateDoc(*d);
     syncToolbar();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -1065,7 +1059,7 @@ void MainWindow::applyRowSearch() {
         d.setRowSearch(want);
         d.selection.retainVisible(d.view());   // hidden rows are no longer selected
         if (active) restore(snap, Keep::Selection);
-        sidebar_.updateDoc(d, active);
+        sidebar_.updateDoc(d);
     }
     markFindDirty();
 }
@@ -1199,7 +1193,7 @@ void MainWindow::applySuspension(Doc& d) {
     d.setSuspended(std::move(want));
     d.selection.retainVisible(d.view());
     if (active) restore(snap, Keep::Selection);
-    sidebar_.updateDoc(d, active);
+    sidebar_.updateDoc(d);
 }
 
 void MainWindow::editInFind(const SidebarRef& ref) {
@@ -1493,6 +1487,7 @@ void MainWindow::restore(const Snapshot& sn, Keep keep) {
         else if (n) ListView_EnsureVisible(list_, 0, FALSE);
     }
     InvalidateRect(list_, nullptr, FALSE);
+    updateSidebarBold();   // another log, or selected rows filtered out
     refreshChips();
     InvalidateRect(hwnd_, &headerRc_, FALSE);
     InvalidateRect(hwnd_, &statusRc_, FALSE);
@@ -2086,7 +2081,36 @@ void MainWindow::toolbarMenu(POINT pt) {
     }
 }
 
+void MainWindow::updateSidebarBold() {
+    std::set<unsigned> docs;
+    std::set<Sidebar::FileKey> files;
+    if (const Doc* d = doc()) {
+        const auto sources = d->selection.sources(d->model());
+        if (temp_) {
+            // The files of the combined view were copied from the selected logs, so equal paths are enough
+            std::set<std::filesystem::path> from;
+            for (auto s : sources)
+                if (s < d->files().size()) from.insert(d->files()[s]);
+            for (unsigned id : tempDocs_) {
+                const auto* o = ws_.find(id);
+                if (!o) continue;
+                for (std::size_t k = 0; k < o->files().size(); ++k)
+                    if (from.count(o->files()[k])) {
+                        docs.insert(id);
+                        files.insert({id, k});
+                    }
+            }
+        } else {
+            docs.insert(d->id());   // every row comes from this log, selected or not
+            for (auto s : sources) files.insert({d->id(), s});
+        }
+    }
+    sidebar_.setBold(std::move(docs), std::move(files));
+}
+
 void MainWindow::selectionChanged() {
+    updateSidebarBold();
+    if (temp_) sidebar_.showBold();   // with many logs the one in question is often scrolled out of view
     updateDetailSelection();
     InvalidateRect(list_, nullptr, FALSE);
     InvalidateRect(hwnd_, &statusRc_, FALSE);
@@ -2756,7 +2780,7 @@ void MainWindow::changeFilter(Doc& d, lv::FilterState f) {
     d.setFilter(std::move(f));
     d.selection.retainVisible(d.view());
     rememberFilter(d);
-    sidebar_.updateDoc(d, false);   // counters; the caller rebuilds the tree
+    sidebar_.updateDoc(d);   // counters; the caller rebuilds the tree
 }
 
 void MainWindow::rememberFilter(const Doc& d) {
@@ -3607,6 +3631,7 @@ void MainWindow::setSidebarVisible(bool v) {
 void MainWindow::rebuildSidebar(const std::optional<SidebarRef>& prefer) {
     // Here, because every way to open, close, merge or split logs ends here
     if (logSort_ != LogSort::Own) ws_.sortByTitle(logSort_ == LogSort::NameDescending);
+    updateSidebarBold();   // before: the items are inserted with their state
     sidebar_.rebuild(ws_, prefer);
     layoutSidebarCaption();
 }

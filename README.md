@@ -225,6 +225,8 @@ Jedes offene Log behält seinen eigenen Zustand: Filter, Suche, Sortierung, Paus
 
 Unter jedem Log stehen bei zusammengeführten Logs zuerst die Dateien (in ihrer Quellfarbe), dann seine aktiven Filter als Kindknoten: die Schnellfilter (Suchfeld, Spaltenfilter, Level-Badges) und zusätzliche Filterregeln, die per Einfügen und Kombinieren entstehen.
 
+**Fett** ist im Baum, woher die in der Tabelle selektierten Zeilen kommen: das angezeigte Log und bei zusammengeführten Logs die Datei(en) der selektierten Zeilen. In der temporär kombinierten Ansicht (siehe unten) sind es die Logs der selektierten Zeilen, ohne Selektion keines; liegt keines davon im sichtbaren Bereich, scrollt der Baum beim Selektieren dorthin.
+
 | Aktion im Baum | Wirkung |
 |---|---|
 | Checkbox / Leertaste | Filter aus-/einschalten |

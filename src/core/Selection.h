@@ -87,6 +87,9 @@ public:
     /// @brief Keeps only visible entries (after a filter change), so copy and status bar do not count hidden ones.
     void retainVisible(const LogView& view);
 
+    /// @brief Sources (index in the LogModel, ascending) that at least one selected entry comes from.
+    std::vector<std::uint16_t> sources(const LogModel& model) const;
+
     std::optional<std::uint32_t> anchor() const { return anchor_; }   ///< Anchor entry, if any.
     Column anchorColumn() const { return anchorColumn_; }             ///< Column of the anchor (cell selection).
     bool removing() const { return remove_; }                         ///< The current range deselects.
